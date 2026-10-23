@@ -1,0 +1,95 @@
+import { Fragment, useEffect, useRef, useState, type CSSProperties } from "react";
+import { miniBtnStyle, miniPrimaryBtnStyle } from "./feudal3dPanelStyles";
+
+/** 与建模页「更多」相同：fixed 下拉，避开上层 overflow 裁切 */
+const menuStyle: CSSProperties = {
+  position: "fixed",
+  zIndex: 1200,
+  display: "flex",
+  flexDirection: "column",
+  gap: 4,
+  minWidth: 168,
+  width: "max-content",
+  maxWidth: "min(240px, calc(100vw - 24px))",
+  padding: 8,
+  background: "#fff",
+  border: "1px solid #d9dfe8",
+  borderRadius: 10,
+  boxShadow: "0 8px 24px rgba(31,41,55,0.14)",
+  boxSizing: "border-box",
+};
+const itemStyle: CSSProperties = { ...miniBtnStyle, display: "block", width: "100%", boxSizing: "border-box", textAlign: "left" };
+const itemPrimaryStyle: CSSProperties = { ...miniPrimaryBtnStyle, display: "block", width: "100%", boxSizing: "border-box", textAlign: "left" };
+
+const sectionStyle: CSSProperties = {
+  fontSize: 11,
+  fontWeight: 600,
+  color: "#86909c",
+  padding: "6px 4px 0",
+};
+
+export type Feudal3dOverflowItem = {
+  id: string;
+  label: string;
+  title?: string;
+  disabled?: boolean;
+  primary?: boolean;
+  section?: string;
+  run: () => void;
+};
+
+export default function Feudal3dOverflowMenu({ label, title, hint, items }: {
+  label: string;
+  title?: string;
+  /** 菜单里的说明，不占页面上的位置 */
+  hint?: string;
+  items: Feudal3dOverflowItem[];
+}) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!open) { setPos(null); return; }
+    const place = () => {
+      const el = ref.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const menuWidth = 176;
+      const pad = 8;
+      let left = rect.left;
+      if (left + menuWidth > window.innerWidth - pad) left = Math.max(pad, rect.right - menuWidth);
+      if (left < pad) left = pad;
+      setPos({ top: rect.bottom + 4, left });
+    };
+    place();
+    let armed = false;
+    const arm = window.setTimeout(() => { armed = true; }, 120);
+    const onDoc = (event: PointerEvent) => {
+      if (!armed) return;
+      if (ref.current && event.target instanceof Node && ref.current.contains(event.target)) return;
+      setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    document.addEventListener("pointerdown", onDoc);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.clearTimeout(arm);
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+      document.removeEventListener("pointerdown", onDoc);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+  return <div ref={ref} style={{ position: "relative", display: "inline-flex", flexShrink: 0 }}>
+    <button type="button" style={open ? miniPrimaryBtnStyle : miniBtnStyle} title={title} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(v => !v)}>{label}{open ? "▴" : "▾"}</button>
+    {open && pos ? <div role="menu" style={{ ...menuStyle, top: pos.top, left: pos.left, maxHeight: `calc(100dvh - ${pos.top + 8}px)`, overflowY: "auto" }}>
+      {hint ? <div style={{ fontSize: 12, color: "#b45309", fontWeight: 600, whiteSpace: "pre-wrap", padding: "0 2px 4px" }}>{hint}</div> : null}
+      {items.map((item, index) => <Fragment key={item.id}>
+        {item.section && item.section !== items[index - 1]?.section ? <div style={sectionStyle}>{item.section}</div> : null}
+        <button type="button" role="menuitem" disabled={item.disabled} title={item.title} style={item.primary && !item.disabled ? itemPrimaryStyle : itemStyle} onClick={() => { setOpen(false); item.run(); }}>{item.label}</button>
+      </Fragment>)}
+    </div> : null}
+  </div>;
+}

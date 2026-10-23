@@ -1,0 +1,25 @@
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+  background: #f2f4f8;
+  color: #1d2129;
+}
+
+#root {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+@media (pointer: coarse) {
+  .feudal3d-page button {
+    min-height: 40px;
+  }
+
+  .feudal3d-page input:not([type="range"]),
+  .feudal3d-page select {
+    min-height: 40px;
+  }
+}
