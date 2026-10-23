@@ -46,7 +46,7 @@ import {
  * - 拉伸：实时预览深度与方向，确认后生成新实体（可撤销）
  * - 倒圆角：选中侧面 → 点选平行于拉伸方向的边线 → 设半径生成圆角（可撤销）
  * - 测量：点选两个平面，显示沿法向的垂直距离（须平行）
- * - 视图：画布拖动旋转、滚轮/双指缩放、双指平移；右侧按钮：适应窗口、正交/透视。空格打开视图定向（前/后/左/右/上/下/等轴测/正视于）。
+ * - 视图：画布拖动旋转，按住 Shift 上下拖缩放，按住 Ctrl 拖平移；滚轮/双指缩放、双指平移。右侧按钮：适应窗口、正交/透视。空格打开视图定向（前/后/左/右/上/下/等轴测/正视于）。
  *   标准手柄：左摇杆旋转、右摇杆平移、扳机缩放，A 选画面中心。
  *   实体建模（「实体」工作区 / 特征建模编辑）自动用正交投影（视锥随视距派生，切换取景不变）
  *
@@ -1632,7 +1632,7 @@ export class Feudal3dEngine {
     this.orthoCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 8000);
     this.applyCam();
 
-    // 灯光与地面网格
+    // 灯光。视口不画地面网格
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x6b7280, 1.05));
     const key = new THREE.DirectionalLight(0xffffff, 1.5);
     key.position.set(140, 240, 160);
@@ -1640,9 +1640,6 @@ export class Feudal3dEngine {
     const fill = new THREE.DirectionalLight(0xffffff, 0.45);
     fill.position.set(-160, 100, -120);
     this.scene.add(fill);
-    const grid = new THREE.GridHelper(600, 30, 0x9fb0c0, 0xd9dfe7);
-    grid.position.y = -0.05;
-    this.scene.add(grid);
 
     // 草图显示对象（画在面上方一点，关闭深度测试保证可见）
     this.sketchLine = new THREE.LineSegments(
@@ -10421,6 +10418,35 @@ export class Feudal3dEngine {
     return e.pointerType === "touch" || e.pointerType === "pen" || e.button === 0;
   }
 
+  /** 旋转视图时的修饰键：Shift 缩放，Ctrl / ⌘ 平移。触屏仍走双指 */
+  private viewDragMode(e: PointerEvent): "pan" | "zoom" | null {
+    if (e.pointerType === "touch" || e.button !== 0) return null;
+    if (e.ctrlKey || e.metaKey) return "pan";
+    if (e.shiftKey) return "zoom";
+    return null;
+  }
+
+  /**
+   * Shift/Ctrl 拖动被当成视图操作，没拖开时补回原来的点按。
+   * 返回 true 表示这次点击已经处理完。
+   */
+  private replayViewNavClick(e: PointerEvent): boolean {
+    if ((this.mode === "extrude" || this.mode === "baseFlange") && this.pickExtrudeRegion(e)) return true;
+    if (this.mode !== "select" || !this.pendingSketch) return false;
+    const hit = this.regionHitAt(e);
+    if ((e.ctrlKey || e.metaKey) && hit != null) {
+      if (this.regionSel.has(hit)) this.regionSel.delete(hit);
+      else this.regionSel.add(hit);
+      const n = this.regionSel.size;
+      this.msg(n ? `已选 ${n} 块，在其中一块里按住上下拖就一起拉伸（往下是切除）` : "已取消分块选择");
+      this.paintRegionFills();
+      this.emit();
+      return true;
+    }
+    if (hit != null && this.openClosedProfile(hit)) return true;
+    return false;
+  }
+
   private coarsePointer(e: PointerEvent) {
     return e.pointerType === "touch" || e.pointerType === "pen";
   }
@@ -10651,6 +10677,22 @@ export class Feudal3dEngine {
         }
       }
     } else {
+      // 旋转视图：Shift 上下拖缩放，Ctrl 拖平移。没拖开的点按仍走原来的选择
+      const viewNav = this.viewDragMode(e);
+      if (viewNav) {
+        this.dragInfo = {
+          startX: e.clientX,
+          startY: e.clientY,
+          x: e.clientX,
+          y: e.clientY,
+          moved: false,
+          pan: viewNav === "pan",
+          zoom: viewNav === "zoom",
+          coarse: this.coarsePointer(e),
+        };
+        this.canvas.style.cursor = viewNav === "zoom" ? "ns-resize" : "move";
+        return;
+      }
       if (this.isPrimaryPointer(e)) {
         const dimEnd = this.hitDimEndHandle(e);
         if (dimEnd) {
@@ -10832,7 +10874,8 @@ export class Feudal3dEngine {
         if (total > this.tapSlop(!!this.dragInfo.coarse)) this.dragInfo.moved = true;
       }
       if (this.dragInfo.moved) {
-        if (this.dragInfo.pan) this.panBy(dx, dy);
+        if (this.dragInfo.zoom) this.zoomBy(Math.exp((dy / SKETCH_SHIFT_ZOOM_PX) * Math.log(1.12)));
+        else if (this.dragInfo.pan) this.panBy(dx, dy);
         else this.rotateBy(dx, dy);
       }
     }
@@ -11019,7 +11062,13 @@ export class Feudal3dEngine {
     }
 
     if (this.dragInfo) {
-      if (!this.dragInfo.moved && this.isPrimaryPointer(e)) {
+      const navigating = !!(this.dragInfo.pan || this.dragInfo.zoom);
+      if (!this.dragInfo.moved && this.isPrimaryPointer(e) && e.type !== "pointercancel") {
+        if (navigating && this.replayViewNavClick(e)) {
+          this.dragInfo = null;
+          this.canvas.style.cursor = "default";
+          return;
+        }
         if (this.mode === "select") this.noteSelectClick(e);
         else if (this.mode === "extrude" && this.isBackgroundClick(e)) this.exitCurrentEdit();
         else if (this.mode === "edgeFillet") this.pickEdgeAt(e);
@@ -11027,6 +11076,7 @@ export class Feudal3dEngine {
         else if (this.mode === "measure") this.pickMeasureAt(e);
       }
       this.dragInfo = null;
+      if (navigating) this.canvas.style.cursor = "default";
     }
   };
 

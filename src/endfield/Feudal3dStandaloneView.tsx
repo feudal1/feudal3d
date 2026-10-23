@@ -4,6 +4,23 @@ import { useEffect, useLayoutEffect, useMemo } from "react";
 import * as THREE from "three";
 import type { Feudal3dMeshHandoff } from "./showInFeudal3d";
 
+function ViewDragModifiers() {
+  const gl = useThree((s) => s.gl);
+  const controls = useThree((s) => s.controls) as { mouseButtons?: { LEFT: number } } | null;
+  useEffect(() => {
+    const el = gl.domElement;
+    const onDown = (event: PointerEvent) => {
+      if (!controls?.mouseButtons || event.button !== 0) return;
+      const pan = event.ctrlKey || event.metaKey;
+      const zoom = event.shiftKey && !pan;
+      controls.mouseButtons.LEFT = pan ? THREE.MOUSE.PAN : zoom ? THREE.MOUSE.DOLLY : THREE.MOUSE.ROTATE;
+    };
+    el.addEventListener("pointerdown", onDown, true);
+    return () => el.removeEventListener("pointerdown", onDown, true);
+  }, [gl, controls]);
+  return null;
+}
+
 function loadMap(url: string, colorSpace: THREE.ColorSpace) {
   const texture = new THREE.TextureLoader().load(url);
   texture.colorSpace = colorSpace;
@@ -89,13 +106,6 @@ function FitCamera({ object }: { object: THREE.Object3D }) {
 }
 
 export function Feudal3dStandaloneView({ handoff, onClose }: { handoff: Feudal3dMeshHandoff; onClose: () => void }) {
-  const span = useMemo(() => {
-    let max = 100;
-    for (const part of handoff.parts) {
-      for (let i = 0; i < part.positions.length; i++) max = Math.max(max, Math.abs(part.positions[i]));
-    }
-    return max * 2.4;
-  }, [handoff]);
   const textured = handoff.parts.some((part) => part.albedoUrl);
 
   return (
@@ -105,9 +115,9 @@ export function Feudal3dStandaloneView({ handoff, onClose }: { handoff: Feudal3d
         <hemisphereLight args={["#ffffff", "#d5dbe3", 0.85]} />
         <directionalLight position={[400, -200, 800]} intensity={1.4} />
         <ambientLight intensity={0.45} />
-        <gridHelper args={[span, 20, "#6b7785", "#c5ced8"]} rotation-x={-Math.PI / 2} />
         <StandaloneMesh handoff={handoff} />
         <OrbitControls makeDefault />
+        <ViewDragModifiers />
       </Canvas>
       <div
         style={{

@@ -11,7 +11,25 @@ import type { StepParseResult } from "./stepParseTypes";
  * 网格化后展示。纯预览不改当前模型；首次使用才加载 occt wasm，不影响页面启动。
  */
 
-type OrbitLike = { target: THREE.Vector3; update: () => void };
+type OrbitLike = { target: THREE.Vector3; update: () => void; mouseButtons?: { LEFT: number } };
+
+/** 左拖旋转；按住 Shift 上下拖缩放，按住 Ctrl 拖平移。要在控件收到按下之前改鼠标键。 */
+function ViewDragModifiers() {
+  const gl = useThree((s) => s.gl);
+  const controls = useThree((s) => s.controls) as OrbitLike | null;
+  useEffect(() => {
+    const el = gl.domElement;
+    const onDown = (event: PointerEvent) => {
+      if (!controls?.mouseButtons || event.button !== 0) return;
+      const pan = event.ctrlKey || event.metaKey;
+      const zoom = event.shiftKey && !pan;
+      controls.mouseButtons.LEFT = pan ? THREE.MOUSE.PAN : zoom ? THREE.MOUSE.DOLLY : THREE.MOUSE.ROTATE;
+    };
+    el.addEventListener("pointerdown", onDown, true);
+    return () => el.removeEventListener("pointerdown", onDown, true);
+  }, [gl, controls]);
+  return null;
+}
 
 /** 载入后把相机对到整个模型包围盒（对齐 MateFaceGlbViewer 的 FaceFocus 口径）。 */
 function FitAll({ box }: { box: THREE.Box3 | null }) {
@@ -117,14 +135,6 @@ export default function Feudal3dStepPreview(props: { onClose: () => void }) {
     return new THREE.Box3().setFromObject(group);
   }, [group]);
 
-  const grid = useMemo(() => {
-    if (!box) return null;
-    const center = box.getCenter(new THREE.Vector3());
-    const radius = Math.max(box.getBoundingSphere(new THREE.Sphere()).radius, 1);
-    const size = Math.pow(10, Math.ceil(Math.log10(radius * 2.4)));
-    return { size, divisions: 20, center };
-  }, [box]);
-
   const triangleCount = useMemo(
     () => (result ? result.meshes.reduce((sum, mesh) => sum + mesh.indices.length / 3, 0) : 0),
     [result],
@@ -198,12 +208,6 @@ export default function Feudal3dStepPreview(props: { onClose: () => void }) {
               <color attach="background" args={["#f8fafc"]} />
               <hemisphereLight intensity={1.4} groundColor="#cbd5e1" />
               <directionalLight position={[300, 420, 500]} intensity={2.2} />
-              {grid ? (
-                <gridHelper
-                  args={[grid.size, grid.divisions, "#cbd5e1", "#e2e8f0"]}
-                  position={[grid.center.x, box ? box.min.y - 0.01 : 0, grid.center.z]}
-                />
-              ) : null}
               <primitive object={group} />
               <FitAll box={box} />
               <OrbitControls
@@ -211,6 +215,7 @@ export default function Feudal3dStepPreview(props: { onClose: () => void }) {
                 enableDamping
                 mouseButtons={{ LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN }}
               />
+              <ViewDragModifiers />
             </Canvas>
           ) : (
             <div
@@ -231,7 +236,7 @@ export default function Feudal3dStepPreview(props: { onClose: () => void }) {
           )}
         </div>
         <div style={{ padding: "6px 14px", borderTop: "1px solid #e2e8f0", fontSize: 11, color: "#94a3b8" }}>
-          左拖旋转 · 中键/右拖平移 · 滚轮缩放；毫米单位，仅网格预览，不影响当前 Feudal3D 模型
+          左拖旋转 · Shift 上下拖缩放 · Ctrl 拖平移 · 滚轮缩放；毫米单位，仅网格预览，不影响当前 Feudal3D 模型
         </div>
       </div>
     </div>

@@ -2322,6 +2322,73 @@ function View({ root, fit, selected, hidden, ghost, isolated, componentNames, fa
       if (controls) controls.noRotate = !!moveModeRef.current;
       setSuppressRotate(false);
     }
+    let nav: { mode: "pan" | "zoom"; x: number; y: number } | null = null;
+    function onNavDown(e: PointerEvent) {
+      if (moveModeRef.current || e.button !== 0 || e.pointerType === "touch") return;
+      const pan = e.ctrlKey || e.metaKey;
+      const zoom = e.shiftKey && !pan;
+      if (!pan && !zoom) return;
+      // 装配用的轨迹球把鼠标键当成按键编号，改 mouseButtons 不会换成缩放/平移，所以这次按下不交给它
+      e.stopImmediatePropagation();
+      const coarse = e.pointerType === "pen";
+      press = { id: e.pointerId, x: e.clientX, y: e.clientY, coarse, dragged: false, hit: pick(e.clientX, e.clientY, coarse) };
+      nav = { mode: zoom ? "zoom" : "pan", x: e.clientX, y: e.clientY };
+      el.style.cursor = zoom ? "ns-resize" : "move";
+    }
+    function onNavMove(e: PointerEvent) {
+      if (!nav || !press || press.id !== e.pointerId) return;
+      const controls = orbit.current as { target?: THREE.Vector3; update?: () => void; minDistance?: number; maxDistance?: number; panSpeed?: number } | null;
+      const target = controls?.target;
+      if (!target) return;
+      const slop = press.coarse ? 18 : 6;
+      if (Math.hypot(e.clientX - press.x, e.clientY - press.y) <= slop) return;
+      press.dragged = true;
+      const dx = e.clientX - nav.x;
+      const dy = e.clientY - nav.y;
+      nav.x = e.clientX;
+      nav.y = e.clientY;
+      if (!dx && !dy) return;
+      if (nav.mode === "zoom") {
+        const factor = Math.exp((dy / 48) * Math.log(1.12));
+        if ((camera as THREE.OrthographicCamera).isOrthographicCamera) {
+          const ortho = camera as THREE.OrthographicCamera;
+          ortho.zoom = THREE.MathUtils.clamp(ortho.zoom / factor, 1e-4, 1e6);
+          ortho.updateProjectionMatrix();
+        } else {
+          const offset = camera.position.clone().sub(target);
+          const len = offset.length() || 1;
+          const next = THREE.MathUtils.clamp(len * factor, controls.minDistance ?? 0, controls.maxDistance ?? Infinity);
+          camera.position.copy(target).add(offset.multiplyScalar(next / len));
+        }
+      } else {
+        const eye = camera.position.clone().sub(target);
+        const w = el.clientWidth || 1;
+        const h = el.clientHeight || 1;
+        let mx = dx / w;
+        let my = dy / h;
+        if ((camera as THREE.OrthographicCamera).isOrthographicCamera) {
+          const ortho = camera as THREE.OrthographicCamera;
+          mx *= (ortho.right - ortho.left) / (ortho.zoom || 1);
+          my *= (ortho.top - ortho.bottom) / (ortho.zoom || 1);
+        } else {
+          const span = eye.length() * (controls.panSpeed ?? 0.3);
+          mx *= span;
+          my *= span;
+        }
+        const shift = new THREE.Vector3().copy(eye).cross(camera.up);
+        if (shift.lengthSq() > 1e-12) shift.setLength(mx);
+        else shift.set(0, 0, 0);
+        shift.add(camera.up.clone().setLength(my));
+        camera.position.add(shift);
+        target.add(shift);
+      }
+      controls.update?.();
+    }
+    function onNavUp() {
+      nav = null;
+      if (moveModeRef.current) return;
+      if (el.style.cursor === "ns-resize" || el.style.cursor === "move") el.style.cursor = "";
+    }
     function onDown(e: PointerEvent) {
       if (e.pointerType !== "touch" && e.pointerType !== "pen" && e.button !== 0) return;
       const coarse = e.pointerType === "touch" || e.pointerType === "pen";
@@ -2350,15 +2417,23 @@ function View({ root, fit, selected, hidden, ghost, isolated, componentNames, fa
       if (pickFacesRef.current) onPickFaceRef.current?.(facePickFromHit(start.hit), componentId, start.hit.line);
       else if (!moveModeRef.current || componentId) onSelectRef.current(componentId);
     }
+    el.addEventListener("pointerdown", onNavDown, true);
     el.addEventListener("pointerdown", onDown);
     el.addEventListener("pointermove", onMove);
+    window.addEventListener("pointermove", onNavMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onUp);
+    window.addEventListener("pointerup", onNavUp);
+    window.addEventListener("pointercancel", onNavUp);
     return () => {
+      el.removeEventListener("pointerdown", onNavDown, true);
       el.removeEventListener("pointerdown", onDown);
       el.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointermove", onNavMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
+      window.removeEventListener("pointerup", onNavUp);
+      window.removeEventListener("pointercancel", onNavUp);
     };
   }, [gl, camera, scene]);
   const lineKey = (lineMarks ?? []).map(line => `${line.key}:${line.a.join()}:${line.b.join()}`).join(";");

@@ -42,7 +42,7 @@ type ReferenceViewApi = {
   deleteSelected: () => void;
 };
 
-/** 打开后的参考模型。左摇杆旋转，右摇杆平移，LB/RB 缩放；鼠标拖动旋转，Ctrl 上下拖缩放，Shift 拖平移，滚轮缩放；点面直接出测量，点「确认保留」留在模型上。 */
+/** 打开后的参考模型。左摇杆旋转，右摇杆平移，LB/RB 缩放；鼠标拖动旋转，Shift 上下拖缩放，Ctrl 拖平移，滚轮缩放；点面直接出测量，点「确认保留」留在模型上。 */
 export default function Feudal3dReferenceModelView({ object, modelName }: { object: THREE.Object3D; modelName?: string }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [hasDraft, setHasDraft] = useState(false);
@@ -638,7 +638,7 @@ export default function Feudal3dReferenceModelView({ object, modelName }: { obje
       lastY = event.clientY;
       pressX = event.clientX;
       pressY = event.clientY;
-      canvas.style.cursor = event.shiftKey ? "move" : event.ctrlKey || event.metaKey ? "ns-resize" : "grabbing";
+      canvas.style.cursor = event.shiftKey && !event.ctrlKey && !event.metaKey ? "ns-resize" : event.ctrlKey || event.metaKey ? "move" : "grabbing";
       try {
         canvas.setPointerCapture(event.pointerId);
       } catch {
@@ -651,13 +651,13 @@ export default function Feudal3dReferenceModelView({ object, modelName }: { obje
       const dy = event.clientY - lastY;
       lastX = event.clientX;
       lastY = event.clientY;
-      if (event.shiftKey) {
-        canvas.style.cursor = "move";
-        panReferenceOrbitPixels(camera, orbit, dx, dy, canvas.clientHeight);
-      } else if (event.ctrlKey || event.metaKey) {
+      if (event.shiftKey && !event.ctrlKey && !event.metaKey) {
         canvas.style.cursor = "ns-resize";
         // 向上拉拉近（放大），向下拉拉远（缩小）
         stepReferenceOrbit(orbit, 0, 0, -dy / 420, 1);
+      } else if (event.ctrlKey || event.metaKey) {
+        canvas.style.cursor = "move";
+        panReferenceOrbitPixels(camera, orbit, dx, dy, canvas.clientHeight);
       } else {
         canvas.style.cursor = "grabbing";
         stepReferenceOrbit(orbit, dx / 80, -dy / 90, 0, 1);
