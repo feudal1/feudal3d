@@ -16,6 +16,8 @@ const PROXY = "/lazystones-proxy";
 const WIDTH_KEY = "feudal3d.lazystones.width";
 const SITE_KEY = "feudal3d.lazystones.site";
 const REF_SITE_KEY = "feudal3d.modelRef.siteId";
+/** 右侧参考面板是否展开（关闭 → 刷新保持关闭，打开 → 刷新保持打开） */
+export const REF_PANEL_OPEN_KEY = "feudal3d.modelRef.panelOpen";
 const MIN_W = 240;
 
 type LazystonesHost = "www" | "m";
@@ -121,6 +123,16 @@ function initialWidth(): number {
   const saved = Number(window.localStorage.getItem(WIDTH_KEY));
   if (Number.isFinite(saved) && saved > 0) return clampWidth(saved);
   return clampWidth(Math.min(560, window.innerWidth * 0.4));
+}
+
+export function initialPanelOpen(): boolean {
+  try {
+    const saved = window.localStorage.getItem(REF_PANEL_OPEN_KEY);
+    return saved === "true";
+  } catch {
+    /* ignore */
+  }
+  return false;
 }
 
 function initialLazystonesHost(): LazystonesHost {

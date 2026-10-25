@@ -34,6 +34,7 @@ import {
   Feudal3dReferencePanel,
   MODEL_REF_SITES,
   initialModelRefSiteId,
+  initialPanelOpen,
   openRefSitePopup,
 } from "./Feudal3dReferencePanel";
 import Feudal3dDailyPracticePanel from "./Feudal3dDailyPracticePanel";
@@ -1118,12 +1119,20 @@ export default function Feudal3dPage() {
   const [showStep, setShowStep] = useState(false);
   const [shotActive, setShotActive] = useState(false);
   /** 右侧模型参考面板（懒石网可内嵌，其它站右半屏打开） */
-  const [refPanelOpen, setRefPanelOpen] = useState(false);
+  const [refPanelOpen, setRefPanelOpen] = useState(initialPanelOpen);
   const [refSiteId, setRefSiteId] = useState(initialModelRefSiteId);
   /** 「更多」菜单里展开的二级子菜单（编辑/创建/导出/参考站点）；整个菜单收起时复位 */
   const [moreSub, setMoreSub] = useState<null | "edit" | "create" | "export" | "sites">(null);
   /** 右侧每日练习面板（参考图 + 分步计时） */
   const [practiceOpen, setPracticeOpen] = useState(false);
+  /** 关闭/打开面板时持久化，刷新后保持状态 */
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("feudal3d.modelRef.panelOpen", String(refPanelOpen));
+    } catch {
+      /* ignore */
+    }
+  }, [refPanelOpen]);
   useEffect(() => {
     if (!topMoreOpen) setMoreSub(null);
   }, [topMoreOpen]);
