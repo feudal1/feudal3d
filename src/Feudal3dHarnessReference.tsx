@@ -32,6 +32,7 @@ function initialViewMode(): ViewMode {
 /**
  * 右上角参考。图由 harness 推送；模型由本地导入（STEP / STL / GLB）。
  * 三杠键打开。模型打开后左摇杆旋转、右摇杆平移、LB/RB 缩放；鼠标拖动旋转、Shift 上下拖缩放、Ctrl 拖平移。B 或再按三杠关闭。
+ * 角落缩略卡带 ✕ 可收起；推送新参考或重新导入模型时自动恢复，收起期间三杠仍能打开大窗。
  */
 export default function Feudal3dHarnessReference() {
   const [ref, setRef] = useState<Feudal3dReference | null>(null);
@@ -39,6 +40,8 @@ export default function Feudal3dHarnessReference() {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
   const [viewMode, setViewMode] = useState<ViewMode>(initialViewMode);
+  // 角落缩略卡被 ✕ 收起后不再显示，直到新参考推送 / 重新导入模型
+  const [thumbHidden, setThumbHidden] = useState(false);
   // 右侧半屏（1/3）要挂到页面外层 flex 行里，建模区才会自动收缩重排
   const [rowEl, setRowEl] = useState<HTMLElement | null>(null);
   useEffect(() => {
@@ -56,6 +59,7 @@ export default function Feudal3dHarnessReference() {
     const onRef = (event: Event) => {
       const next = ((event as CustomEvent).detail ?? null) as Feudal3dReference | null;
       setRef(next);
+      if (next) setThumbHidden(false);
       if (!next && !modelRef.current) setOpen(false);
     };
     window.addEventListener(FEUDAL3D_REFERENCE_EVENT, onRef);
@@ -101,6 +105,7 @@ export default function Feudal3dHarnessReference() {
         if (prev) disposeReferenceObject(prev.root);
         return next;
       });
+      setThumbHidden(false);
       if (opts?.autoOpen !== false) setOpen(true);
       if (opts?.save !== false) {
         void saveReferenceModelCache(file.name, await file.arrayBuffer()).catch(() => undefined);
@@ -181,16 +186,36 @@ export default function Feudal3dHarnessReference() {
   return (
     <>
       <div style={cornerStyle} onDragOver={(event) => event.preventDefault()} onDrop={onDrop}>
-        {model ? (
-          <button type="button" style={thumbButtonStyle} title="查看参考模型（手柄三杠 / Start，打开后左摇杆旋转）" onClick={() => setOpen(true)}>
-            <img src={model.thumbUrl} alt={model.name} style={thumbImageStyle} />
-            <span style={thumbLabelStyle}>{model.name}</span>
-          </button>
-        ) : ref ? (
-          <button type="button" style={thumbButtonStyle} title="查看参考图（手柄三杠 / Start）" onClick={() => setOpen(true)}>
-            <img src={ref.imageUrl} alt={ref.title || "参考图"} style={thumbImageStyle} />
-            <span style={thumbLabelStyle}>{ref.title || "参考"}</span>
-          </button>
+        {!thumbHidden && model ? (
+          <div style={thumbWrapStyle}>
+            <button type="button" style={thumbButtonStyle} title="查看参考模型（手柄三杠 / Start，打开后左摇杆旋转）" onClick={() => setOpen(true)}>
+              <img src={model.thumbUrl} alt={model.name} style={thumbImageStyle} />
+              <span style={thumbLabelStyle}>{model.name}</span>
+            </button>
+            <button
+              type="button"
+              style={thumbCloseStyle}
+              title="收起参考窗口（推送新参考或重新导入模型时会再出现，手柄三杠仍可打开）"
+              onClick={() => setThumbHidden(true)}
+            >
+              ✕
+            </button>
+          </div>
+        ) : !thumbHidden && ref ? (
+          <div style={thumbWrapStyle}>
+            <button type="button" style={thumbButtonStyle} title="查看参考图（手柄三杠 / Start）" onClick={() => setOpen(true)}>
+              <img src={ref.imageUrl} alt={ref.title || "参考图"} style={thumbImageStyle} />
+              <span style={thumbLabelStyle}>{ref.title || "参考"}</span>
+            </button>
+            <button
+              type="button"
+              style={thumbCloseStyle}
+              title="收起参考窗口（推送新参考或重新导入模型时会再出现，手柄三杠仍可打开）"
+              onClick={() => setThumbHidden(true)}
+            >
+              ✕
+            </button>
+          </div>
         ) : null}
         <input ref={fileRef} type="file" accept=".step,.stp,.stl,.glb,.gltf" style={{ display: "none" }} onChange={onFile} />
         {error ? <div style={errorStyle}>{error}</div> : null}
@@ -272,6 +297,26 @@ const cornerStyle: CSSProperties = {
   alignItems: "flex-end",
   gap: 6,
   maxWidth: 168,
+};
+
+const thumbWrapStyle: CSSProperties = {
+  position: "relative",
+};
+
+const thumbCloseStyle: CSSProperties = {
+  position: "absolute",
+  top: 4,
+  right: 4,
+  width: 20,
+  height: 20,
+  padding: 0,
+  border: "1px solid #ffffffaa",
+  borderRadius: "50%",
+  background: "#0f172ab3",
+  color: "#fff",
+  font: "12px/18px system-ui,sans-serif",
+  textAlign: "center",
+  cursor: "pointer",
 };
 
 const thumbButtonStyle: CSSProperties = {
