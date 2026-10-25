@@ -4548,7 +4548,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
             {projectModels.length ? projectModels.map(c => {
               const parent = c.parentId ? snapshot?.components.find(x => x.id === c.parentId) : undefined;
               const tags = [parent ? `子装配「${parent.name}」内` : "顶层", c.fixed ? "固定" : "", c.suppressed ? "压缩" : "", hidden.has(c.id) ? "隐藏" : "", componentIsGhost(c.id) ? "透明" : ""].filter(Boolean).join(" · ");
-              return <button type="button" key={c.id} style={selected === c.id || multiSelectedIds.has(c.id) ? treeItemSelectedStyle : treeItemStyle} title={`选中「${c.name}」`} onClick={() => pickComponent(c.id)}>
+              return <button type="button" key={c.id} style={{ ...(selected === c.id || multiSelectedIds.has(c.id) ? treeItemSelectedStyle : treeItemStyle), boxSizing: "border-box" }} title={`选中「${c.name}」`} onClick={() => pickComponent(c.id)}>
                 <span style={{ minWidth: 0, flex: 1, display: "flex", flexDirection: "column", alignItems: "stretch" }}>
                   <span style={treeItemNameStyle}>◇ {c.name}</span>
                   <span style={{ fontSize: 10.5, color: "#909399", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{tags}</span>
