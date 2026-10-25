@@ -11,6 +11,8 @@ export type Feudal3dOpenSession = {
   path: string;
   activePartId: string;
   parts: Feudal3dOpenPart[];
+  /** 项目文件修改时间。只用于判断模型有没有变，不写入打开记录。 */
+  sourceMtime?: number;
 };
 
 type AssemblyLike = {
@@ -31,8 +33,8 @@ export function partsFromAssembly(snapshot: AssemblyLike): Feudal3dOpenPart[] {
   return parts;
 }
 
-export function openSessionProjectSig(session: { path: string; parts: Feudal3dOpenPart[] }): string {
-  return `${session.path}\n${session.parts.map((part) => part.id).join(",")}`;
+export function openSessionProjectSig(session: { path: string; parts: Feudal3dOpenPart[]; sourceMtime?: number }): string {
+  return `${session.path}\n${session.sourceMtime ?? 0}\n${session.parts.map((part) => part.id).join(",")}`;
 }
 
 export function feudal3dOpenApiUrl(): string {

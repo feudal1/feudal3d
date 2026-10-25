@@ -290,6 +290,19 @@ async function readOpenSession() {
   };
 }
 
+/** 项目文件的修改时间不落盘。页面用它判断要不要重读模型，选中零件不会误触发重载。 */
+async function withSourceMtime(session) {
+  let sourceMtime = 0;
+  if (session.path) {
+    try {
+      sourceMtime = (await fs.stat(session.path)).mtimeMs;
+    } catch {
+      sourceMtime = 0;
+    }
+  }
+  return { ...session, sourceMtime };
+}
+
 async function writeOpenSession(next) {
   const prev = await readOpenSession();
   const candidate = {
@@ -830,7 +843,7 @@ export async function handleFeudal3dApi(req, res) {
     }
     if (feudal3dPath === "/api/feudal3d-open" && req.method === "GET") {
       try {
-        const session = await readOpenSession();
+        const session = await withSourceMtime(await readOpenSession());
         json(res, 200, { success: true, path: FEUDAL3D_OPEN_JSON, session });
       } catch (err) {
         json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err), path: FEUDAL3D_OPEN_JSON });
@@ -846,13 +859,13 @@ export async function handleFeudal3dApi(req, res) {
           return true;
         }
         const kind = body?.kind === "part" ? "part" : "assembly";
-        const session = await writeOpenSession({
+        const session = await withSourceMtime(await writeOpenSession({
           kind,
           name: body?.name,
           path: filePath,
           activePartId: body?.activePartId,
           parts: body?.parts,
-        });
+        }));
         json(res, 200, { success: true, path: FEUDAL3D_OPEN_JSON, session });
       } catch (err) {
         json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
@@ -871,7 +884,7 @@ export async function handleFeudal3dApi(req, res) {
           typeof body.requestId === "string" && body.requestId.trim()
             ? body.requestId.trim()
             : randomUUID();
-        const session = await persistAssemblyOpen(snapshot, body?.path, body?.activePartId);
+        const session = await withSourceMtime(await persistAssemblyOpen(snapshot, body?.path, body?.activePartId));
         feudal3dOpenRequest = { snapshot, requestedAt: Date.now(), requestId, path: session.path };
         json(res, 200, { success: true, requestId, session });
       } catch (err) {
