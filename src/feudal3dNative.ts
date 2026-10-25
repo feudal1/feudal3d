@@ -18,7 +18,7 @@ const oppositeKind: Record<NativeOperation["type"], NativeOperation["type"]> = {
   cutSketch: "addSketch", addSketch: "cutSketch",
   cutRevolve: "addRevolve", addRevolve: "cutRevolve",
 };
-const kindName: Record<NativeOperation["type"], string> = {
+export const kindName: Record<NativeOperation["type"], string> = {
   cutCylinder: "圆孔切除", addCylinder: "圆柱凸台",
   cutBox: "矩形切槽", addBox: "矩形凸台",
   cutSketch: "草图切除", addSketch: "草图凸台",
