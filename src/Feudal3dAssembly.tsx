@@ -9,10 +9,11 @@ import * as THREE from "three";
 import { swBridgeRequest } from "./swMcpClient";
 import type { ReverseCut, ReverseFeature, ReverseReport } from "./feudal3dReverse";
 import type { Feudal3dLoadSpec } from "./feudal3dEngine";
-import { bodyGeometry, copyNativeBody, matrixToTransformSI, reconstructBody, worldMatrix, type NativeBody, type SourceMesh } from "./feudal3dNative";
+import { bodyGeometry, copyNativeBody, inside, kindName, matrixToTransformSI, reconstructBody, worldMatrix, type NativeBody, type NativeOperation, type SourceMesh } from "./feudal3dNative";
 import { Feudal3dSolidClient } from "./feudal3dSolidClient";
 import { groupCoplanarFaces, mateFacesOf, prepareCadDisplay, type CadSurface } from "./feudal3dFaces";
 import { buildSheetGeometry, sheetSpecToSheetPart, type Feudal3dSheetSpec } from "./feudal3dSheet";
+import type { SheetHistoryFeature } from "./feudal3dSheetFeatures";
 import { copyFeudal3dText, feudal3dPartNameOf } from "./feudal3dLog";
 import { getElectronApi } from "./electronApi";
 import { getFeudal3dProjectFilePath, noteFeudal3dFileStat, readFeudal3dProjectText, rememberFeudal3dProjectFileFromInput, savePastedFeudal3dProject, setFeudal3dProjectFilePath, writeFeudal3dProjectJson } from "./feudal3dProjectFile";
@@ -1262,6 +1263,85 @@ type FittedPart = {
   report: ReverseReport | null;
   error?: string;
 };
+
+/** 装配树「展」按钮下挂的零件特征摘要（只读，列清模型里有哪些特征） */
+const featureRowStyle = { fontSize: 11, color: "#334155", lineHeight: 1.5, whiteSpace: "normal" } as const;
+const featureSubStyle = { fontSize: 10.5, color: "#64748b", lineHeight: 1.5, whiteSpace: "normal", paddingLeft: 10 } as const;
+const featMm = (v: number) => Number(v.toFixed(1)).toString();
+
+/** 草图轮廓一行字：内嵌判孔，近圆报直径，否则报宽高（与零件特征树同口径） */
+function sketchLoopLabel(loops: number[][][], j: number): string {
+  const loop = loops[j];
+  const hole = loops.filter((other, k) => k !== j && inside(loop[0], other)).length % 2 === 1;
+  const xs = loop.map(p => p[0]), ys = loop.map(p => p[1]);
+  const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+  const radii = loop.map(p => Math.hypot(p[0] - cx, p[1] - cy));
+  const r = radii.reduce((a, b) => a + b, 0) / radii.length;
+  const circle = loop.length >= 12 && Math.max(...radii) - Math.min(...radii) < Math.max(.004, r * .001);
+  const shape = circle ? `圆 Ø${featMm(r * 2)}` : `${featMm(Math.max(...xs) - Math.min(...xs))}×${featMm(Math.max(...ys) - Math.min(...ys))}`;
+  return `${hole ? "孔轮廓" : "外轮廓"} ${j + 1}（${shape} mm）`;
+}
+
+function operationDimText(op: NativeOperation): string {
+  const prim = op.sketchPrim;
+  if (prim?.kind === "circle") return `Ø${featMm(prim.r * 2)} mm`;
+  if (prim?.kind === "rect") return `${featMm(prim.w)}×${featMm(prim.h)} mm`;
+  if (prim?.kind === "tube") return `${featMm(prim.w)}×${featMm(prim.h)} 壁厚 ${featMm(prim.wall)}`;
+  if (prim?.kind === "hex") return `R${featMm(prim.r)} mm`;
+  if (prim?.kind === "sprocket") return `${prim.teeth} 齿`;
+  if (op.diameter > 0) return `Ø${featMm(op.diameter)} mm`;
+  if (op.width > 0 || op.height > 0) return `${featMm(op.width)}×${featMm(op.height)} mm`;
+  if (op.profile) return `${op.profile.loops.length} 个轮廓`;
+  return "";
+}
+
+function bodyTypeText(body: NativeBody): string {
+  switch (body.type) {
+    case "extrusion": return `拉伸 · 深 ${featMm(body.depth)} mm`;
+    case "revolve": return `旋转 · ${body.profile.length} 点轮廓 · ${body.segments ?? 96} 段`;
+    case "sprocket": return `链轮 · ${body.teeth} 齿 · 深 ${featMm(body.depth)} mm`;
+    default: return "保形导入";
+  }
+}
+
+/** 拟合结果 → 特征树行（只读摘要，编辑仍去「去建模编辑」） */
+function partFeatureRows(fitted: FittedPart): React.ReactNode {
+  if (fitted.error) return <div style={featureRowStyle}>读取失败：{fitted.error}</div>;
+  const rows: React.ReactNode[] = [];
+  const s = fitted.sheet;
+  if (s) {
+    rows.push(<div key="sheet" style={featureRowStyle}>钣金 · 厚 {featMm(s.thickness)} mm</div>);
+    (s.history ?? []).forEach((f, i) => {
+      const detail = f.type === "fillet" && f.radius ? `R${featMm(f.radius)}` : f.type === "cut" && f.diameter ? `Ø${featMm(f.diameter)} mm` : f.type === "linearPattern" && f.pattern ? `${f.pattern.count} 个 × ${featMm(f.pattern.spacing)} mm` : "";
+      rows.push(<div key={`sh${i}`} style={featureSubStyle}>└ {f.name || kindNameText(f.type)}{detail ? ` · ${detail}` : ""}{f.suppressed ? "（已压缩）" : ""}</div>);
+    });
+    if (s.flanges.length) rows.push(<div key="flange" style={featureSubStyle}>└ 折弯 {s.flanges.length} 处</div>);
+    if (s.holes?.length) rows.push(<div key="holes" style={featureSubStyle}>└ 底面孔 {s.holes.length} 个</div>);
+  }
+  (fitted.nativeBodies ?? []).forEach((body, i) => {
+    rows.push(<div key={`b${i}`} style={featureRowStyle}>{i + 1}. {body.name?.trim() || `实体 ${i + 1}`} · {bodyTypeText(body)}</div>);
+    if (body.type === "extrusion") body.loops.forEach((_, j) => {
+      rows.push(<div key={`b${i}l${j}`} style={featureSubStyle}>└ 草图 · {sketchLoopLabel(body.loops, j)}{(body.suppressedLoops ?? []).includes(j) ? "（已填回）" : ""}</div>);
+    });
+    (body.operations ?? []).forEach((op, j) => {
+      const dim = operationDimText(op);
+      rows.push(<div key={`b${i}o${j}`} style={featureSubStyle}>└ {j + 1}. {op.name || kindName[op.type]}{dim ? ` · ${dim}` : ""} · 深 {featMm(op.depth)} mm</div>);
+    });
+  });
+  fitted.features.forEach((f, i) => {
+    const text = f.type === "box"
+      ? `盒特征 ${f.name} · ${featMm(f.max[0] - f.min[0])}×${featMm(f.max[1] - f.min[1])}×${featMm(f.max[2] - f.min[2])} mm`
+      : `圆柱 ${f.name} · Ø${featMm(f.dia)} mm · 长 ${featMm(f.depth)} mm`;
+    rows.push(<div key={`f${i}`} style={featureRowStyle}>{text}</div>);
+  });
+  fitted.cuts.forEach((c, i) => rows.push(<div key={`c${i}`} style={featureSubStyle}>└ 孔位 {c.name} · Ø{featMm(c.dia)} mm</div>));
+  if (!rows.length) return <div style={featureRowStyle}>无特征数据（零件可能还在重建，稍后再点「展」）</div>;
+  return rows;
+}
+
+function kindNameText(type: SheetHistoryFeature["type"]): string {
+  return type === "baseFlange" ? "基体法兰" : type === "edgeFlange" ? "边线法兰" : type === "cut" ? "切除" : type === "fillet" ? "圆角" : "线性阵列";
+}
 
 const bodyMat = new THREE.MeshStandardMaterial({ color: "#b9c6d4", roughness: 0.55, metalness: 0.15, side:THREE.DoubleSide });
 const edgeMat = new THREE.LineBasicMaterial({ color: "#39404a" });
@@ -2774,6 +2854,8 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const [partFold, setPartFold] = useState<"part" | "coord" | null>(null);
   /** 已收起的装配体 id；子级不渲染，顶层收起后整棵树只剩该装配体一行 */
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  /** 已在装配树里展开特征树的零件 id（零件行「展」按钮） */
+  const [featureTreeIds, setFeatureTreeIds] = useState<Set<string>>(() => new Set());
   const [componentQuery, setComponentQuery] = useState("");
   const fittedCache = useRef(new Map<string, FittedPart>());
   const fittedSourceCache = useRef(new Map<string, unknown>());
@@ -2808,6 +2890,8 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const [arraySpacing, setArraySpacing] = useState("100");
   const [arrayCount, setArrayCount] = useState("2");
   const [arrayName, setArrayName] = useState("零件阵列");
+  /** 项目模型列表面板：从当前快照派生，新建/插入/阵列的模型自动进列表 */
+  const [modelsOpen, setModelsOpen] = useState(false);
 
   function rememberProjectPath(p: string) {
     const t = p.trim();
@@ -3088,6 +3172,11 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     setMessage(objects.length === 1 ? `已导出 ${saved}` : `已导出 ${saved}，里面 ${objects.length} 个 STL，每个实体一个文件`);
   }
   function toggleGhostSelected() { toggleGhostIds(ghostIds()); }
+  /** 进入/退出测量（K 键与菜单共用） */
+  function toggleMeasurePlanes() {
+    if (measurePlanes) { setMeasurePlanes(false); setMeasureItems([]); setMessage("已退出测量"); }
+    else { setMeasurePlanes(true); setMeasureItems([]); setMateId(""); setMessage("测量：点平面或边线。贴着边点选线，再点已选项可取消"); }
+  }
   useEffect(() => registerFeudal3dGamepadBack(() => {
     if (recentOpen) { setRecentOpen(false); return true; }
     if (arrayOpen) { setArrayOpen(false); return true; }
@@ -3109,6 +3198,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       { id: "export-3mf", label: "导出 3MF", group: "文件", disabled: !root, run: () => exportAssembly3mf() },
       { id: "export-stl", label: "导出 STL", group: "文件", disabled: !root, run: () => exportAssemblyStl() },
       { id: "tree", label: treeOpen ? "收起装配树" : "展开装配树", group: "视图", run: () => setTreeOpen(on => !on) },
+      { id: "models", label: modelsOpen ? "关闭模型列表" : "项目模型列表", group: "视图", run: () => setModelsOpen(on => !on) },
       { id: "undo", label: "还原上一步", group: "项目", disabled: busy || history.length === 0, run: () => { void undoStep(); } },
       { id: "redo", label: "恢复上一步", group: "项目", disabled: busy || future.length === 0, run: () => { void redoStep(); } },
       { id: "back", label: "返回建模", group: "项目", run: () => onClose() },
@@ -3126,7 +3216,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       { id: "rebuild", label: "重建模型", group: "项目", disabled: !snapshot || busy, run: () => { skipRebuildFor.current = null; setRebuildVersion(v => v + 1); } },
       { id: "clear-multi", label: "清空多选", group: "项目", disabled: multiSelectedIds.size === 0, run: () => { setMultiSelectedIds(new Set()); setSelected(""); setMateId(""); setMessage("已清空多选"); } },
       { id: "mate", label: mateDraft ? "取消新建配合" : "新建配合", group: "配合", disabled: busy || !snapshot?.components.some(c => !c.assembly), run: () => { if (mateDraft) cancelCreateMate(); else beginCreateMate(); } },
-      { id: "measure", label: measurePlanes ? "完成测量" : "测量", group: "配合", disabled: !root || busy, run: () => { if (measurePlanes) { setMeasurePlanes(false); setMeasureItems([]); setMessage("已退出测量"); } else { setMeasurePlanes(true); setMeasureItems([]); setMateId(""); setMessage("测量：点平面或边线。贴着边点选线，再点已选项可取消"); } } },
+      { id: "measure", label: measurePlanes ? "完成测量" : "测量", group: "配合", disabled: !root || busy, run: () => toggleMeasurePlanes() },
       { id: "gap", label: "测量间距", group: "配合", disabled: busy || multiSelectedIds.size !== 2 || !root, run: () => { void measureSelectedDistance(); } },
     ];
     if (measurePlanes) {
@@ -3256,7 +3346,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       });
     }
     return registerFeudal3dGamepadMenu("assembly", actions);
-  }, [persp, moveMode, treeOpen, busy, history.length, future.length, onClose, selected, multiSelectedIds, ghost, snapshot, root, recentOpen, arrayOpen, arrayPartIds, arrayAxis, arraySpacing, arrayCount, mateDraft, mateId, measurePlanes, measureItems.length, multiSelectMode, isolated, ignoreMateConstraints, moveChannel, mateListComponentId, selectedMateIds, hidden, onCopyModel, onPasteModel, onOpenPart]);
+  }, [persp, moveMode, treeOpen, modelsOpen, busy, history.length, future.length, onClose, selected, multiSelectedIds, ghost, snapshot, root, recentOpen, arrayOpen, arrayPartIds, arrayAxis, arraySpacing, arrayCount, mateDraft, mateId, measurePlanes, measureItems.length, multiSelectMode, isolated, ignoreMateConstraints, moveChannel, mateListComponentId, selectedMateIds, hidden, onCopyModel, onPasteModel, onOpenPart]);
 
   // 接口弹入的项目快照（ZCode POST → server 待办 → Feudal3dPage 轮询 → 这里打开）
   useEffect(() => {
@@ -3791,6 +3881,21 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [moveMode]);
+  // K：进入/退出测量。配合草稿或弹窗开着时不进入，避免打断当前操作
+  useEffect(() => {
+    if (!root || busy) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      if (e.key.toLowerCase() !== "k") return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      if (!measurePlanes && (mateDraft || recentOpen || arrayOpen)) return;
+      e.preventDefault();
+      toggleMeasurePlanes();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [root, busy, measurePlanes, mateDraft, recentOpen, arrayOpen]);
   // 选中组件（如 3D 里点零件）时：特征树面板自动展开、切到层级页签，沿父级展开到该节点并滚动
   const revealedFor = useRef("");
   useEffect(() => {
@@ -4207,12 +4312,20 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       return n;
     });
   }
+  function toggleFeatureTree(id: string) {
+    setFeatureTreeIds(old => {
+      const n = new Set(old);
+      if (n.has(id)) n.delete(id); else n.add(id);
+      return n;
+    });
+  }
   const solidSizes = useMemo(() => (root ? assemblySolidSizes(root) : new Map<string, { label: string; size: [number, number, number] }[]>()), [root, rebuildVersion]);
   function tree(parent: string, depth = 0): React.ReactNode { return (children.get(parent) || [])
     .filter(c => !componentSearchIds || componentSearchIds.has(c.id))
     .map(c => {
     const canFold = c.assembly && (children.get(c.id)?.length ?? 0) > 0;
     const folded = canFold && collapsed.has(c.id) && !componentSearchIds;
+    const featureOpen = !c.assembly && featureTreeIds.has(c.id);
     return <div key={c.id}>
     <div data-tree-id={c.id} style={{ ...(selected === c.id || multiSelectedIds.has(c.id) ? treeItemSelectedStyle : treeItemStyle), paddingLeft: depth * 12 + 4 }} onClick={() => pickComponent(c.id)}>
       {canFold ? (
@@ -4224,6 +4337,15 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
           onClick={e => { e.stopPropagation(); toggleFold(c.id); }}
         >{folded ? "▸" : "▾"}</button>
       ) : <span style={{ width: 16, flexShrink: 0 }} />}
+      {c.assembly ? <span style={{ width: 16, flexShrink: 0 }} /> : (
+        <button
+          type="button"
+          aria-label={featureOpen ? `收起 ${c.name} 特征树` : `展开 ${c.name} 特征树`}
+          title={featureOpen ? "收起特征树" : "展开该零件的特征树，看模型里有哪些特征"}
+          style={{ width: 16, flexShrink: 0, padding: 0, border: "none", background: "transparent", color: featureOpen ? "#2563eb" : "#94a3b8", fontSize: 11, lineHeight: 1, cursor: "pointer" }}
+          onClick={e => { e.stopPropagation(); toggleFeatureTree(c.id); }}
+        >展</button>
+      )}
       <button
         type="button"
         aria-label={`透明 ${c.name}`}
@@ -4239,10 +4361,13 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       </span>
       <span style={treeItemTypeStyle}>{[c.fixed ? "固定" : c.suppressed ? "压缩" : "", componentIsGhost(c.id) ? "透明" : ""].filter(Boolean).join(" ")}</span>
     </div>
+    {featureOpen ? <div style={{ marginLeft: depth * 12 + 4 + 85, padding: "2px 0 2px 8px", borderLeft: "2px solid #dbe3ee", display: "flex", flexDirection: "column", gap: 1 }}>{partFeatureRows(fittedCache.current.get(docKeyOf(c)) ?? { features: [], cuts: [], report: null })}</div> : null}
     {folded ? null : tree(c.id, depth + 1)}
   </div>; }); }
   const fitted: FittedPart | null = component && !component.assembly ? fittedCache.current.get(docKeyOf(component)) ?? null : null;
   const hasParts = !!snapshot?.components.some(c => !c.assembly);
+  /** 当前项目隶属的模型（不含子装配体）；列表从快照派生，新建的模型自动加进来 */
+  const projectModels = snapshot?.components.filter(c => !c.assembly) ?? [];
 
   function applyAssemblyView(id: StandardViewId): boolean {
     const planeFace = () => {
@@ -4332,7 +4457,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     </div> : null}
     {asmShot ? <Feudal3dRegionScreenshot autoStart onClosed={() => setAsmShot(false)} /> : null}
     <div style={hintChipStyle}>
-      <div style={{ pointerEvents: "auto", alignSelf: "flex-start" }}>
+      <div style={{ pointerEvents: "auto", alignSelf: "flex-start", display: "flex", gap: 6, alignItems: "flex-start" }}>
           <Feudal3dOverflowMenu
             label="更多"
             title="项目 / 模型 / 视图 / 配合 / 层级"
@@ -4346,6 +4471,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
               { id: "copy", section: "项目", label: "复制模型", title: "复制当前项目到剪贴板，另一台 Feudal3D 可粘贴", disabled: !snapshot || busy, run: () => onCopyModel?.() },
               { id: "paste", section: "项目", label: "粘贴模型", title: "从剪贴板粘贴另一台复制的 Feudal3D 模型", disabled: busy, run: () => onPasteModel?.() },
               { id: "back", section: "项目", label: "返回建模", run: () => onClose() },
+              { id: "models", section: "模型", label: `项目模型列表（${projectModels.length}）`, title: "列出当前项目隶属的所有模型，新建的模型会自动加进列表", primary: modelsOpen, run: () => setModelsOpen(open => !open) },
               { id: "new-part", section: "模型", label: "新建普通模型", disabled: busy, run: () => { void createOrdinary(); } },
               { id: "insert", section: "模型", label: "插入普通模型", disabled: busy || !hasParts, run: () => { void insertOrdinary(); } },
               { id: "array", section: "模型", label: "零件阵列", title: "多选零件并按方向、间距和数量创建阵列子装配体", disabled: busy || !hasParts, run: () => { setArrayPartIds(selected && snapshot?.components.some(c => c.id === selected && !c.assembly) ? new Set([selected]) : new Set()); setArrayOpen(true); } },
@@ -4364,10 +4490,11 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
               { id: "shot", section: "视图", label: "框选截图", run: () => setAsmShot(true) },
               { id: "tree", section: "视图", label: treeOpen ? "收起层级" : "展开层级", primary: treeOpen, run: () => setTreeOpen(open => !open) },
               { id: "mate", section: "配合", label: mateDraft ? "取消新建配合" : "新建配合", title: mateDraft ? "正在新建配合，再点可取消" : "先选择配合类型；重合配合点两个平面，所属装配体整组贴合", disabled: busy || !hasParts, primary: !!mateDraft, run: () => { if (mateDraft) cancelCreateMate(); else beginCreateMate(); } },
-              { id: "measure", section: "配合", label: measurePlanes ? "完成测量" : "测量", title: "点两个平面或两条边线，也可一面一线。贴着边点会选线，点在面中间会选面", disabled: !root || busy, primary: measurePlanes, run: () => { if (measurePlanes) { setMeasurePlanes(false); setMeasureItems([]); setMessage("已退出测量"); } else { setMeasurePlanes(true); setMeasureItems([]); setMateId(""); setMessage("测量：点平面或边线。贴着边点选线，再点已选项可取消"); } } },
+              { id: "measure", section: "配合", label: measurePlanes ? "完成测量" : "测量", title: "点两个平面或两条边线，也可一面一线。贴着边点会选线，点在面中间会选面（快捷键 K，再按退出）", disabled: !root || busy, primary: measurePlanes, run: () => toggleMeasurePlanes() },
               { id: "gap", section: "配合", label: measuringDistance ? "测量中…" : "测量间距", title: "测量所选两件模型三角网格表面之间的最近距离", disabled: busy || measuringDistance || multiSelectedIds.size !== 2 || !root, run: () => { void measureSelectedDistance(); } },
             ]}
           />
+          <button type="button" style={modelsOpen ? miniPrimaryBtnStyle : miniBtnStyle} title="项目模型列表：当前项目里有哪些模型；新建的模型会自动加进来" aria-expanded={modelsOpen} onClick={() => setModelsOpen(open => !open)}>模型 {projectModels.length}</button>
       </div>
       {treeOpen ? (
         <div style={treePanelStyle}>
@@ -4404,6 +4531,35 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
                 ? <div style={{ fontSize: 12, color: "#909399", padding: 6 }}>没有匹配的零件</div>
                 : tree("")
               : <div style={{ fontSize: 12, color: "#909399" }}>空项目，可新建普通模型</div>}
+          </div>
+        </div>
+      ) : null}
+      {modelsOpen ? (
+        <div style={{ ...treePanelStyle, maxHeight: "min(52vh, 480px)" }}>
+          <div style={treeTabRowStyle}>
+            <button type="button" style={treeTabBtnStyle(true)}>项目模型 {projectModels.length}</button>
+            <span style={{ flex: 1 }} />
+            <button type="button" style={{ ...treeTabBtnStyle(false), fontSize: 11 }} onClick={() => setModelsOpen(false)}>收起</button>
+          </div>
+          <div style={{ fontSize: 11, color: "#64748b", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={projectFilePath || snapshot?.name || ""}>
+            {snapshot?.name || "未打开项目"}{projectFilePath ? ` · ${projectFilePath}` : ""}
+          </div>
+          <div style={treeListStyle}>
+            {projectModels.length ? projectModels.map(c => {
+              const parent = c.parentId ? snapshot?.components.find(x => x.id === c.parentId) : undefined;
+              const tags = [parent ? `子装配「${parent.name}」内` : "顶层", c.fixed ? "固定" : "", c.suppressed ? "压缩" : "", hidden.has(c.id) ? "隐藏" : "", componentIsGhost(c.id) ? "透明" : ""].filter(Boolean).join(" · ");
+              return <button type="button" key={c.id} style={selected === c.id || multiSelectedIds.has(c.id) ? treeItemSelectedStyle : treeItemStyle} title={`选中「${c.name}」`} onClick={() => pickComponent(c.id)}>
+                <span style={{ minWidth: 0, flex: 1, display: "flex", flexDirection: "column", alignItems: "stretch" }}>
+                  <span style={treeItemNameStyle}>◇ {c.name}</span>
+                  <span style={{ fontSize: 10.5, color: "#909399", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{tags}</span>
+                </span>
+              </button>;
+            }) : <div style={{ fontSize: 12, color: "#909399" }}>{snapshot ? "项目里还没有模型，点下面的「新建普通模型」加一个" : "先打开或新建项目"}</div>}
+          </div>
+          <div style={treeTabRowStyle}>
+            <button type="button" style={miniPrimaryBtnStyle} disabled={busy} onClick={() => { void createOrdinary(); }}>新建普通模型</button>
+            <span style={{ flex: 1 }} />
+            <button type="button" style={treeTabBtnStyle(false)} onClick={() => setTreeOpen(open => !open)}>{treeOpen ? "收起层级" : "展开层级"}</button>
           </div>
         </div>
       ) : null}
