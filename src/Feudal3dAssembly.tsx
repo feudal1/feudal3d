@@ -3220,7 +3220,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       { id: "ghost-clear", label: "恢复全部实体", group: "视图", disabled: ghost.size === 0, run: () => { setGhost(new Set()); setMessage("已恢复全部实体"); } },
       { id: "export-3mf", label: "导出 3MF", group: "文件", disabled: !root, run: () => exportAssembly3mf() },
       { id: "export-stl", label: "导出 STL", group: "文件", disabled: !root, run: () => exportAssemblyStl() },
-      { id: "tree", label: treeOpen ? "收起装配树" : "展开装配树", group: "视图", run: () => setTreeOpen(on => !on) },
+      { id: "tree", label: treeOpen ? "收起模型树" : "模型树", group: "视图", run: () => setTreeOpen(on => !on) },
       { id: "models", label: modelsOpen ? "关闭模型列表" : "项目模型列表", group: "视图", run: () => setModelsOpen(on => !on) },
       { id: "undo", label: "还原上一步", group: "项目", disabled: busy || history.length === 0, run: () => { void undoStep(); } },
       { id: "redo", label: "恢复上一步", group: "项目", disabled: busy || future.length === 0, run: () => { void redoStep(); } },
@@ -4490,7 +4490,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       <div style={{ pointerEvents: "auto", alignSelf: "flex-start" }}>
           <Feudal3dOverflowMenu
             label="更多"
-            title="项目 / 模型 / 视图 / 配合 / 层级"
+            title="项目 / 模型 / 视图 / 配合"
             hint={[snapshot?.name || "未打开", projectFilePath, message].filter(Boolean).join("\n")}
             items={[
               { id: "new-project", section: "项目", label: "新建项目", title: "新建一个空项目，不覆盖当前已保存的文件", disabled: busy, primary: true, run: () => { void createProject(); } },
@@ -4502,6 +4502,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
               { id: "paste", section: "项目", label: "粘贴模型", title: "从剪贴板粘贴另一台复制的 Feudal3D 模型", disabled: busy, run: () => onPasteModel?.() },
               { id: "back", section: "项目", label: "返回建模", run: () => onClose() },
               { id: "models", section: "模型", label: `项目模型列表（${projectModels.length}）`, title: "列出当前项目隶属的所有模型，新建的模型会自动加进列表", primary: modelsOpen, run: () => setModelsOpen(open => !open) },
+              { id: "tree", section: "模型", label: treeOpen ? "收起模型树" : "模型树", title: "展开左侧模型树（装配层级，含子装配分组），配合「项目模型列表」用", primary: treeOpen, run: () => setTreeOpen(open => !open) },
               { id: "new-part", section: "模型", label: "新建普通模型", disabled: busy, run: () => { void createOrdinary(); } },
               { id: "insert", section: "模型", label: "插入普通模型", disabled: busy || !hasParts, run: () => { void insertOrdinary(); } },
               { id: "array", section: "模型", label: "零件阵列", title: "多选零件并按方向、间距和数量创建阵列子装配体", disabled: busy || !hasParts, run: () => { setArrayPartIds(selected && snapshot?.components.some(c => c.id === selected && !c.assembly) ? new Set([selected]) : new Set()); setArrayOpen(true); } },
@@ -4518,7 +4519,6 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
               { id: "ghost", section: "视图", label: ghostIds().length && ghostIds().every(id => ghost.has(id)) ? "取消透明" : "透明所选", title: "把选中的零件或子装配画成半透明，方便看内部；选中子装配会连同下级一起透明，再点一次恢复", disabled: !ghostIds().length, primary: ghostIds().length > 0 && ghostIds().every(id => ghost.has(id)), run: () => toggleGhostSelected() },
               ...(ghost.size ? [{ id: "ghost-clear", section: "视图", label: "恢复全部", title: "取消所有零件的透明", run: () => { setGhost(new Set()); setMessage("已恢复全部实体"); } }] : []),
               { id: "shot", section: "视图", label: "框选截图", run: () => setAsmShot(true) },
-              { id: "tree", section: "视图", label: treeOpen ? "收起层级" : "展开层级", primary: treeOpen, run: () => setTreeOpen(open => !open) },
               { id: "mate", section: "配合", label: mateDraft ? "取消新建配合" : "新建配合", title: mateDraft ? "正在新建配合，再点可取消" : "先选择配合类型；重合配合点两个平面，所属装配体整组贴合", disabled: busy || !hasParts, primary: !!mateDraft, run: () => { if (mateDraft) cancelCreateMate(); else beginCreateMate(); } },
               { id: "measure", section: "配合", label: measurePlanes ? "完成测量" : "测量", title: "点两个平面或两条边线，也可一面一线。贴着边点会选线，点在面中间会选面（快捷键 K，再按退出）", disabled: !root || busy, primary: measurePlanes, run: () => toggleMeasurePlanes() },
               { id: "gap", section: "配合", label: measuringDistance ? "测量中…" : "测量间距", title: "测量所选两件模型三角网格表面之间的最近距离", disabled: busy || measuringDistance || multiSelectedIds.size !== 2 || !root, run: () => { void measureSelectedDistance(); } },
@@ -4528,7 +4528,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       {treeOpen ? (
         <div style={treePanelStyle}>
           <div style={treeTabRowStyle}>
-            <button type="button" style={treeTabBtnStyle(true)}>层级 {snapshot?.components.length || 0}</button>
+            <button type="button" style={treeTabBtnStyle(true)}>模型树 {snapshot?.components.length || 0}</button>
             <span style={{ flex: 1 }} />
             {foldableIds.length ? (
               <button
@@ -4588,7 +4588,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
           <div style={treeTabRowStyle}>
             <button type="button" style={miniPrimaryBtnStyle} disabled={busy} onClick={() => { void createOrdinary(); }}>新建普通模型</button>
             <span style={{ flex: 1 }} />
-            <button type="button" style={treeTabBtnStyle(false)} onClick={() => setTreeOpen(open => !open)}>{treeOpen ? "收起层级" : "展开层级"}</button>
+            <button type="button" style={treeTabBtnStyle(false)} onClick={() => setTreeOpen(open => !open)}>{treeOpen ? "收起模型树" : "模型树"}</button>
           </div>
         </div>
       ) : null}
