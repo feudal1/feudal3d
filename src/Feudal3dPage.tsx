@@ -1184,6 +1184,21 @@ export default function Feudal3dPage() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // K：进入/退出测量（enterMeasure 自带切换）。草图里不生效，避免误按键丢掉进行中的草图
+  useEffect(() => {
+    if (assemblyOpen || st.mode === "sketch") return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+      if (event.key.toLowerCase() !== "k") return;
+      const el = event.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+      event.preventDefault();
+      eng()?.enterMeasure();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [assemblyOpen, st.mode]);
+
   // Ctrl+Z 撤销，Ctrl+Y / Ctrl+Shift+Z 恢复。草图由引擎接管；装配和 native 零件各自有历史
   useEffect(() => {
     if (assemblyOpen || nativePart || st.mode === "sketch") return;
@@ -2216,7 +2231,7 @@ export default function Feudal3dPage() {
                       ) : (
                         <button type="button" role="menuitem" style={topMoreItemStyle} title="点选侧边倒圆角" disabled={!st.hasSelection} onClick={() => { setTopMoreOpen(false); eng()?.enterEdgeFillet(); }}>倒圆角</button>
                       )}
-                      <button type="button" role="menuitem" style={topMoreItemStyle} title="点选两个平面，测量垂直距离" onClick={() => { setTopMoreOpen(false); eng()?.enterMeasure(); }}>测量</button>
+                      <button type="button" role="menuitem" style={topMoreItemStyle} title="点选两个平面，测量垂直距离（快捷键 K，再按退出）" onClick={() => { setTopMoreOpen(false); eng()?.enterMeasure(); }}>测量</button>
                     </div>
                   ) : null}
                   <button type="button" role="menuitem" style={moreSub === "export" ? topMoreItemPrimaryStyle : topMoreItemStyle} aria-expanded={moreSub === "export"} onClick={() => setMoreSub(moreSub === "export" ? null : "export")}>导出{moreSub === "export" ? "▴" : "▸"}</button>
