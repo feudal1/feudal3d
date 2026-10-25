@@ -2517,7 +2517,14 @@ function View({ root, fit, selected, hidden, ghost, isolated, componentNames, fa
       if (start.coarse) releaseRotate();
       if (e.type === "pointercancel") return;
       const slop = start.coarse ? 18 : 6;
-      if (!start.hit || Math.hypot(e.clientX - start.x, e.clientY - start.y) > slop) return;
+      const dist = Math.hypot(e.clientX - start.x, e.clientY - start.y);
+      // 空白处轻点：未命中任何模型 → 取消选中（多选/单选/隔离一起清），实体菜单随之收起
+      // 移动 / 配合 / 测量模式下不当作"取消"，保持原有行为
+      if (!start.hit && dist <= slop) {
+        if (!moveModeRef.current && !pickFacesRef.current) onSelectRef.current("");
+        return;
+      }
+      if (!start.hit || dist > slop) return;
       const componentId = String(start.hit.object.userData.componentId || "");
       if (pickFacesRef.current) onPickFaceRef.current?.(facePickFromHit(start.hit), componentId, start.hit.line);
       else if (!moveModeRef.current || componentId) onSelectRef.current(componentId);
@@ -3615,7 +3622,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       return;
     }
     if (multiSelectMode && !mateDraft) {
-      if (!id) return;
+      if (!id) { setMultiSelectedIds(new Set()); setSelected(""); setIsolated(null); setMateId(""); return; }
       const next = new Set(multiSelectedIds);
       if (next.has(id)) next.delete(id); else next.add(id);
       setMultiSelectedIds(next);
