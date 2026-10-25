@@ -22,7 +22,7 @@ import Feudal3dRecentProjectsDialog from "./Feudal3dRecentProjectsDialog";
 import Feudal3dRegionScreenshot from "./Feudal3dRegionScreenshot";
 import { registerScreenshotRegionPicker } from "./feudal3dScreenshotPicker";
 import { getInstanceId } from "./instanceScope";
-import {cardStyle,hintChipStyle,miniBtnStyle,miniDangerBtnStyle,miniPrimaryBtnStyle,msgStyle,titleStyle,treeItemNameStyle,treeItemSelectedStyle,treeItemStyle,treeItemTypeStyle,treeListStyle,treePanelStyle,treeTabBtnStyle,treeTabRowStyle} from "./feudal3dPanelStyles";
+import {cardStyle,hintChipStyle,miniBtnStyle,miniDangerBtnStyle,miniPrimaryBtnStyle,msgStyle,titleStyle,treeItemNameStyle,treeItemSelectedStyle,treeItemStyle,treeItemTypeStyle,treeListStyle,treePanelStyle,treeTabBtnStyle,treeTabRowStyle,popupMenuStyle,popupMenuItemStyle,popupMenuPrimaryItemStyle,popupMenuSectionStyle} from "./feudal3dPanelStyles";
 import { claimFeudal3dGamepad, FEUDAL3D_GAMEPAD_HINT, Feudal3dGamepadCrosshair, Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, feudal3dAimClient, feudal3dAimNdc, feudal3dGamepadTyping, handleFeudal3dGamepadMenu, readFeudal3dGamepad, registerFeudal3dGamepadBack, registerFeudal3dGamepadMenu, stepFeudal3dPointer, type Feudal3dGamepadMenuAction } from "./feudal3dGamepad";
 import { assemblyAxisProbe, hingeAxisMoves, rigidDeltaMoves, solvePlanarHinges, type AssemblyAxisChannel } from "./feudal3dHinge";
 import { applyMotorAngle, defaultMotorAxis, type AssemblyMotor, type MotorAxis } from "./feudal3dMotor";
@@ -2867,6 +2867,25 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const [viewAlign, setViewAlign] = useState<AssemblyViewAlign | null>(null);
   const [isolated,setIsolated]=useState<string|null>(null);
   const [treeOpen,setTreeOpen]=useState(false);
+  /** 模型树实体菜单：点零件行在选中之外弹出（编辑模型 / 透明 / 隐藏 / 删除）；移动/多选/配合模式不弹 */
+  const [entityMenu, setEntityMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const entityMenuRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!entityMenu) return;
+    let armed = false;
+    const arm = window.setTimeout(() => { armed = true; }, 120);
+    const onDoc = (event: PointerEvent) => {
+      if (armed && !(entityMenuRef.current && event.target instanceof Node && entityMenuRef.current.contains(event.target))) setEntityMenu(null);
+    };
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setEntityMenu(null); };
+    document.addEventListener("pointerdown", onDoc);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.clearTimeout(arm);
+      document.removeEventListener("pointerdown", onDoc);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [entityMenu]);
   if (closeAsmLevelOnLoad) {
     closeAsmLevelOnLoad = false;
     if (treeOpen) setTreeOpen(false);
@@ -2915,6 +2934,8 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const [arrayName, setArrayName] = useState("零件阵列");
   /** 项目模型列表面板：从当前快照派生，新建/插入/阵列的模型自动进列表 */
   const [modelsOpen, setModelsOpen] = useState(false);
+  // 模型树和项目模型列表都收起时，实体菜单一并收起
+  useEffect(() => { if (!treeOpen && !modelsOpen) setEntityMenu(null); }, [treeOpen, modelsOpen]);
 
   function rememberProjectPath(p: string) {
     const t = p.trim();
@@ -4357,7 +4378,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     const folded = canFold && collapsed.has(c.id) && !componentSearchIds;
     const featureOpen = !c.assembly && featureTreeIds.has(c.id);
     return <div key={c.id}>
-    <div data-tree-id={c.id} style={{ ...(selected === c.id || multiSelectedIds.has(c.id) ? treeItemSelectedStyle : treeItemStyle), paddingLeft: depth * 12 + 4 }} onClick={() => pickComponent(c.id)}>
+    <div data-tree-id={c.id} style={{ ...(selected === c.id || multiSelectedIds.has(c.id) ? treeItemSelectedStyle : treeItemStyle), paddingLeft: depth * 12 + 4 }} title={c.assembly ? undefined : "单击选中并弹出实体菜单（编辑模型 / 透明 / 隐藏 / 删除）"} onClick={e => { pickComponent(c.id); if (!c.assembly && !moveMode && !multiSelectMode && !mateDraft) setEntityMenu({ id: c.id, x: e.clientX, y: e.clientY }); }}>
       {canFold ? (
         <button
           type="button"
@@ -4577,7 +4598,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
             {projectModels.length ? projectModels.map(c => {
               const parent = c.parentId ? snapshot?.components.find(x => x.id === c.parentId) : undefined;
               const tags = [parent ? `子装配「${parent.name}」内` : "顶层", c.fixed ? "固定" : "", c.suppressed ? "压缩" : "", hidden.has(c.id) ? "隐藏" : "", componentIsGhost(c.id) ? "透明" : ""].filter(Boolean).join(" · ");
-              return <button type="button" key={c.id} style={{ ...(selected === c.id || multiSelectedIds.has(c.id) ? treeItemSelectedStyle : treeItemStyle), boxSizing: "border-box" }} title={`选中「${c.name}」`} onClick={() => pickComponent(c.id)}>
+              return <button type="button" key={c.id} style={{ ...(selected === c.id || multiSelectedIds.has(c.id) ? treeItemSelectedStyle : treeItemStyle), boxSizing: "border-box" }} title={`选中「${c.name}」；并弹出实体菜单（编辑模型 / 透明 / 隐藏 / 删除）`} onClick={e => { pickComponent(c.id); if (!moveMode && !multiSelectMode && !mateDraft) setEntityMenu({ id: c.id, x: e.clientX, y: e.clientY }); }}>
                 <span style={{ minWidth: 0, flex: 1, display: "flex", flexDirection: "column", alignItems: "stretch" }}>
                   <span style={treeItemNameStyle}>◇ {c.name}</span>
                   <span style={{ fontSize: 10.5, color: "#909399", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{tags}</span>
@@ -4592,6 +4613,34 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
           </div>
         </div>
       ) : null}
+
+      {/* 实体菜单：模型树 / 项目模型列表里点零件行弹出（编辑模型 / 透明 / 隐藏 / 删除），点外面或 Escape 收起 */}
+      {entityMenu && (treeOpen || modelsOpen) ? (() => {
+        const comp = snapshot?.components.find(c => c.id === entityMenu.id);
+        if (!comp || comp.assembly) return null;
+        const part = fittedCache.current.get(docKeyOf(comp));
+        const width = 176, pad = 8;
+        let left = Math.min(entityMenu.x, window.innerWidth - width - pad);
+        if (left < pad) left = pad;
+        let top = Math.min(entityMenu.y, window.innerHeight - 220);
+        if (top < pad) top = pad;
+        const close = () => setEntityMenu(null);
+        return (
+          <div ref={entityMenuRef} role="menu" aria-label={`实体菜单 ${comp.name}`} style={{ ...popupMenuStyle, top, left }}>
+            <div style={popupMenuSectionStyle}>{comp.name} · 零件</div>
+            <button type="button" role="menuitem" style={popupMenuPrimaryItemStyle} title={part ? "去建模页编辑这个零件（草图 / 特征 / 钣金）" : "此零件还没有拟合出可编辑的建模数据"} disabled={!part} onClick={() => {
+              close();
+              if (!part || !snapshot) return;
+              if (part.sheet) { onOpenPart?.({ name: comp.name, features: [], sheet: part.sheet, partKey: docKeyOf(comp), sourcePath: snapshot.sourcePath, capturedAt: snapshot.capturedAt }); return; }
+              if (part.nativeBodies) { onOpenPart?.({ name: comp.name, features: [], nativeBodies: part.nativeBodies.map(copyNativeBody), partKey: docKeyOf(comp), sourcePath: snapshot.sourcePath, capturedAt: snapshot.capturedAt }); return; }
+              onOpenPart?.({ name: comp.name, features: part.features });
+            }}>编辑模型</button>
+            <button type="button" role="menuitem" style={popupMenuItemStyle} title="把这个零件画成半透明，方便看内部；再点一次恢复" disabled={comp.suppressed} onClick={() => { close(); toggleGhostIds([comp.id]); }}>{componentIsGhost(comp.id) ? "取消透明" : "透明"}</button>
+            <button type="button" role="menuitem" style={popupMenuItemStyle} title={hidden.has(comp.id) ? "重新显示这个零件" : "暂时隐藏这个零件（不删除，树里的显示勾可恢复）"} disabled={comp.suppressed} onClick={() => { close(); setHidden(old => { const next = new Set(old); if (next.has(comp.id)) next.delete(comp.id); else next.add(comp.id); return next; }); }}>{hidden.has(comp.id) ? "显示" : "隐藏"}</button>
+            <button type="button" role="menuitem" style={popupMenuItemStyle} title="从项目中删除该零件；子装配连子件、相关配合一并移除（确认后删除）" disabled={busy} onClick={() => { close(); void deleteSelected(); }}>删除零件</button>
+          </div>
+        );
+      })() : null}
     </div>
     {mateDraft || chosenMate || component || mateListComponent || measurePlanes ? (
       <div style={{ position: "absolute", right: 12, top: 12, width: 268, maxWidth: "min(268px, calc(100% - 24px))", maxHeight: "calc(100% - 24px)", overflowY: "auto", zIndex: 40, display: "flex", flexDirection: "column", gap: 8, pointerEvents: "none" }}>

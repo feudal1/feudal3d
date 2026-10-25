@@ -156,6 +156,45 @@ export const miniDangerBtnStyle: CSSProperties = {
   color: "#dc2626",
 };
 
+/** 弹出菜单容器（特征树实体菜单等）：观感与「更多」菜单一致 */
+export const popupMenuStyle: CSSProperties = {
+  position: "fixed",
+  zIndex: 1200,
+  display: "flex",
+  flexDirection: "column",
+  gap: 4,
+  minWidth: 176,
+  width: "max-content",
+  maxWidth: "min(240px, calc(100vw - 24px))",
+  padding: 8,
+  background: "#fff",
+  border: "1px solid #d9dfe8",
+  borderRadius: 10,
+  boxShadow: "0 8px 24px rgba(31,41,55,0.14)",
+  boxSizing: "border-box",
+  overflow: "visible",
+};
+export const popupMenuItemStyle: CSSProperties = {
+  ...miniBtnStyle,
+  display: "block",
+  width: "100%",
+  boxSizing: "border-box",
+  textAlign: "left",
+};
+export const popupMenuPrimaryItemStyle: CSSProperties = {
+  ...miniPrimaryBtnStyle,
+  display: "block",
+  width: "100%",
+  boxSizing: "border-box",
+  textAlign: "left",
+};
+export const popupMenuSectionStyle: CSSProperties = {
+  fontSize: 11,
+  fontWeight: 600,
+  color: "#86909c",
+  padding: "6px 4px 0",
+};
+
 /** 草图底栏：纵向分层（L1 绘制+完成 / L2 编辑 / L3 变换入口） */
 export const sketchBarStackStyle: CSSProperties = {
   position: "absolute",
