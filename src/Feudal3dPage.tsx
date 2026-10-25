@@ -57,7 +57,7 @@ import { readFeudal3dProjectText, savePastedFeudal3dProject, setFeudal3dProjectF
  * 矩形/圆形自动生成尺寸标注与放置位置标注（距面左下角），点击标注可直接改数值/位置。
  * 选中侧面可进入倒圆角：点选平行于拉伸方向的边线，设半径生成圆角（可撤销）。
  * 测量：点选两个平面，显示沿法向的垂直距离（须平行）。
- * 特征编辑：单击实体面只选中（底栏给删除/透明操作）；Ctrl 加选多个面或特征树上的实体，Delete 一起删除；双击实体面显示该特征参数（如拉伸长度），不进入草图；新草图是单击面后再点「草图」。修改已有特征的草图走特征树点选。
+ * 特征编辑：单击实体面只选中（底栏给删除/透明操作）；Ctrl 加选多个面或特征树上的实体，Delete 一起删除；双击实体面显示该特征参数（如拉伸长度），不进入草图；新草图是单击面后再点「草图」。特征树里点实体行弹出实体菜单，「编辑模型」进入该实体的修改（草图/深度），另有透明、删除。
  * 草图模式左上角「更多」旁有「退出草图」键（Esc 同效）。
  * 名称在编辑面板里改；删除在选中面的底栏里（圆角在树面板删）。
  * 左侧特征树：树形视图（特征，以及画过的草图；没拉伸的草图也在里面）+ AI 可读的代码视图。
@@ -570,6 +570,9 @@ function featureTypeLabel(f:Feudal3dFeatureInfo):string {
   if(f.sheetFeature?.suppressed)return '已压缩';
   return ({box:'基体',extrude:'拉伸',fillet:'圆角',baseFlange:'基体法兰',edgeFlange:'边线法兰',cut:'切除',linearPattern:'线性阵列',cutExtrude:'切除'})[f.type];
 }
+
+/** 特征树实体菜单：native = 装配零件特征树的 base: 实体行，feature = 经典特征树的特征行 */
+type TreeEntityMenu = { kind: "native"; id: string; x: number; y: number } | { kind: "feature"; id: number; x: number; y: number };
 
 const bottomBarStyle: CSSProperties = {
   position: "absolute",
@@ -1094,6 +1097,9 @@ export default function Feudal3dPage() {
     if (treeOpen) setTreeOpen(false);
   }
   const [treeTab, setTreeTab] = useState<"tree" | "code">("tree");
+  /** 特征树点实体弹出的实体菜单（编辑模型 / 透明 / 删除）；Ctrl 加选仍是原行为 */
+  const [entityMenu, setEntityMenu] = useState<TreeEntityMenu | null>(null);
+  const entityMenuRef = useRef<HTMLDivElement | null>(null);
   /** 长说明默认隐藏，在「更多 → 操作说明」里展开 */
   const [hintOpen, setHintOpen] = useState(false);
   /** 顶栏低频入口：复刻SW/装配/最近/工程图/截图/日志 */
@@ -1170,6 +1176,27 @@ export default function Feudal3dPage() {
       window.removeEventListener("keydown", onKey);
     };
   }, [topMoreOpen]);
+
+  // 实体菜单：点外面 / Escape 收起（armed 避开刚弹出的这一次按下）；特征树收起时一并收起
+  useEffect(() => {
+    if (!entityMenu) return;
+    let armed = false;
+    const arm = window.setTimeout(() => { armed = true; }, 120);
+    const onDoc = (event: PointerEvent) => {
+      if (armed && !(entityMenuRef.current && event.target instanceof Node && entityMenuRef.current.contains(event.target))) setEntityMenu(null);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setEntityMenu(null);
+    };
+    document.addEventListener("pointerdown", onDoc);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.clearTimeout(arm);
+      document.removeEventListener("pointerdown", onDoc);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [entityMenu]);
+  useEffect(() => { if (!treeOpen) setEntityMenu(null); }, [treeOpen]);
 
   // F9：展开/收起特征树（同 SolidWorks 设计树快捷键）
   useEffect(() => {
@@ -2401,10 +2428,14 @@ export default function Feudal3dPage() {
                         ...(picked ? treeItemSelectedStyle : treeItemStyle),
                         paddingLeft: n.depth ? 22 : 8,
                       }}
-                      title={n.sketch ? `${n.name} · ${n.detail || "草图"}。点它继续编辑` : n.id.startsWith("base:") ? "单击编辑；Ctrl 加选多个实体，Delete 一起删除" : n.name}
+                      title={n.sketch ? `${n.name} · ${n.detail || "草图"}。点它继续编辑` : n.id.startsWith("base:") ? "单击弹出实体菜单（编辑模型 / 删除实体）；Ctrl 加选多个实体，Delete 一起删除" : n.name}
                       onClick={(event) => {
                         if ((event.ctrlKey || event.metaKey) && n.id.startsWith("base:")) {
                           eng()?.toggleNativeBody(n.body);
+                          return;
+                        }
+                        if (n.id.startsWith("base:")) {
+                          setEntityMenu({ kind: "native", id: n.id, x: event.clientX, y: event.clientY });
                           return;
                         }
                         nativeActions.current?.select(n.id);
@@ -2433,8 +2464,14 @@ export default function Feudal3dPage() {
                       <button
                         type="button"
                         style={selected ? treeItemSelectedStyle : treeItemStyle}
-                        title={`${featureSummary(f)}\nbbox [${f.bbox.min.join(", ")}] → [${f.bbox.max.join(", ")}]\n单击编辑；Ctrl 加选多个，Delete 一起删除`}
-                        onClick={(event) => eng()?.selectFeature(f.id, event.ctrlKey || event.metaKey)}
+                        title={`${featureSummary(f)}\nbbox [${f.bbox.min.join(", ")}] → [${f.bbox.max.join(", ")}]\n单击弹出实体菜单（编辑模型 / 删除）；Ctrl 加选多个，Delete 一起删除`}
+                        onClick={(event) => {
+                          if (event.ctrlKey || event.metaKey) {
+                            eng()?.selectFeature(f.id, true);
+                            return;
+                          }
+                          setEntityMenu({ kind: "feature", id: f.id, x: event.clientX, y: event.clientY });
+                        }}
                       >
                         <span style={treeItemNameStyle}>{f.name}</span>
                         <span style={treeItemTypeStyle}>
@@ -2558,6 +2595,45 @@ export default function Feudal3dPage() {
                 onClose={() => eng()?.clearFeatureSelection()}
               />
             ) : null}
+
+            {/* 实体菜单：点特征树里的实体行弹出（编辑模型 / 透明 / 删除），点外面或 Escape 收起 */}
+            {entityMenu ? (() => {
+              const width = 176, pad = 8;
+              let left = Math.min(entityMenu.x, window.innerWidth - width - pad);
+              if (left < pad) left = pad;
+              let top = Math.min(entityMenu.y, window.innerHeight - 180);
+              if (top < pad) top = pad;
+              const close = () => setEntityMenu(null);
+              if (entityMenu.kind === "native") {
+                const node = nativeSnap?.nodes.find((item) => item.id === entityMenu.id);
+                if (!node) return null;
+                return (
+                  <div ref={entityMenuRef} role="menu" aria-label={`实体菜单 ${node.name}`} style={{ ...topMoreMenuStyle, top, left }}>
+                    <div style={menuSectionStyle}>{node.name} · 实体</div>
+                    <button type="button" role="menuitem" style={topMoreItemPrimaryStyle} title="编辑这个实体：回它的草图改尺寸、深度和位置" disabled={nativeSnap?.busy} onClick={() => { close(); nativeActions.current?.select(node.id); }}>编辑模型</button>
+                    <button type="button" role="menuitem" style={topMoreItemStyle} title="删除这个实体（确认后删除，装配零件编辑里可撤销）" disabled={nativeSnap?.busy} onClick={() => { close(); nativeActions.current?.deleteBodies([node.body]); }}>删除实体</button>
+                  </div>
+                );
+              }
+              const feat = st.features.find((item) => item.id === entityMenu.id);
+              if (!feat) return null;
+              return (
+                <div ref={entityMenuRef} role="menu" aria-label={`实体菜单 ${feat.name}`} style={{ ...topMoreMenuStyle, top, left }}>
+                  <div style={menuSectionStyle}>{feat.name} · {featureTypeLabel(feat)}</div>
+                  <button type="button" role="menuitem" style={topMoreItemPrimaryStyle} title="编辑这个实体：改草图、深度、方向，或改名" onClick={() => { close(); eng()?.selectFeature(feat.id); }}>编辑模型</button>
+                  <button type="button" role="menuitem" style={topMoreItemStyle} title="把这个实体画成半透明，方便看被挡住的结构；再点一次恢复" onClick={() => { close(); eng()?.toggleGhostFeature(feat.id); }}>透明 / 取消透明</button>
+                  <button type="button" role="menuitem" style={topMoreItemStyle} title="删除这个实体，其上的圆角特征一并删除" onClick={() => {
+                    close();
+                    const hosts = st.features.filter((feature) => feature.type === "box" || feature.type === "extrude" || feature.type === "baseFlange");
+                    const removesAll = hosts.length > 0 && hosts.every((feature) => feature.id === feat.id);
+                    const msg = removesAll
+                      ? `删除 ${feat.name}？模型将没有任何实体，之后可在上视基准面上重新画草图，或用「重置模型」恢复基座。`
+                      : `删除 ${feat.name}？其上的圆角特征将一并删除。`;
+                    if (window.confirm(msg)) eng()?.deleteFeature(feat.id);
+                  }}>删除实体</button>
+                </div>
+              );
+            })() : null}
           </div>
         ) : null}
       </div>

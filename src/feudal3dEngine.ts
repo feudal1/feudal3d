@@ -2063,6 +2063,20 @@ export class Feudal3dEngine {
       this.msg("先选中要透明的实体");
       return;
     }
+    this.toggleGhostSolid(solid);
+  }
+
+  /** 特征树实体菜单：按特征号透明/恢复，不依赖当前选择（selectFeature 二次点击会取消选择）。 */
+  toggleGhostFeature(id: number) {
+    const solid = this.findFeature(id)?.solid;
+    if (!solid) {
+      this.msg("先选中要透明的实体");
+      return;
+    }
+    this.toggleGhostSolid(solid);
+  }
+
+  private toggleGhostSolid(solid: Solid) {
     const on = this.ghostSolids.has(solid);
     if (on) this.ghostSolids.delete(solid);
     else this.ghostSolids.add(solid);
