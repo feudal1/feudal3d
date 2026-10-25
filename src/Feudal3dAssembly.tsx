@@ -1264,10 +1264,15 @@ type FittedPart = {
   error?: string;
 };
 
-/** 装配树「展」按钮下挂的零件特征摘要（只读，列清模型里有哪些特征） */
+/** 特征树里点中的部位：零件 + 实体/特征下标（不给下标 = 整件），3D 里蓝色发光高亮 */
+type FeatureFocus = { componentId: string; bodyIndex?: number; featureIndex?: number };
+
+/** 装配树「展」按钮下挂的零件特征摘要（点击行在 3D 里高亮该部位） */
 const featureRowStyle = { fontSize: 11, color: "#334155", lineHeight: 1.5, whiteSpace: "normal" } as const;
 const featureSubStyle = { fontSize: 10.5, color: "#64748b", lineHeight: 1.5, whiteSpace: "normal", paddingLeft: 10 } as const;
 const featMm = (v: number) => Number(v.toFixed(1)).toString();
+const sameFeaturePick = (a: { bodyIndex?: number; featureIndex?: number } | null, b: { bodyIndex?: number; featureIndex?: number }) =>
+  !!a && (a.bodyIndex ?? undefined) === (b.bodyIndex ?? undefined) && (a.featureIndex ?? undefined) === (b.featureIndex ?? undefined);
 
 /** 草图轮廓一行字：内嵌判孔，近圆报直径，否则报宽高（与零件特征树同口径） */
 function sketchLoopLabel(loops: number[][][], j: number): string {
@@ -1304,37 +1309,47 @@ function bodyTypeText(body: NativeBody): string {
   }
 }
 
-/** 拟合结果 → 特征树行（只读摘要，编辑仍去「去建模编辑」） */
-function partFeatureRows(fitted: FittedPart): React.ReactNode {
+/** 拟合结果 → 特征树行；点行在 3D 里高亮所属部位（实体级；草图/操作高亮所属实体，钣金高亮整件） */
+function partFeatureRows(fitted: FittedPart, activePick: FeatureFocus | null, onPick: (pick: { bodyIndex?: number; featureIndex?: number }) => void): React.ReactNode {
   if (fitted.error) return <div style={featureRowStyle}>读取失败：{fitted.error}</div>;
   const rows: React.ReactNode[] = [];
+  /** 行可点：选中行蓝底，未选中行悬停手型；title 提示再点取消 */
+  const row = (key: string, sub: boolean, pick: { bodyIndex?: number; featureIndex?: number }, text: React.ReactNode) => {
+    const on = sameFeaturePick(activePick, pick);
+    return <div
+      key={key}
+      title="点击在 3D 里高亮该部位；再点一次取消"
+      onClick={e => { e.stopPropagation(); onPick(pick); }}
+      style={{ ...(sub ? featureSubStyle : featureRowStyle), cursor: "pointer", borderRadius: 4, padding: "0 4px", marginLeft: sub ? -4 : 0, ...(on ? { background: "#dbeafe", color: "#1d4ed8", fontWeight: 600 } : {}) }}
+    >{text}</div>;
+  };
   const s = fitted.sheet;
   if (s) {
-    rows.push(<div key="sheet" style={featureRowStyle}>钣金 · 厚 {featMm(s.thickness)} mm</div>);
+    rows.push(row("sheet", false, {}, <>钣金 · 厚 {featMm(s.thickness)} mm</>));
     (s.history ?? []).forEach((f, i) => {
       const detail = f.type === "fillet" && f.radius ? `R${featMm(f.radius)}` : f.type === "cut" && f.diameter ? `Ø${featMm(f.diameter)} mm` : f.type === "linearPattern" && f.pattern ? `${f.pattern.count} 个 × ${featMm(f.pattern.spacing)} mm` : "";
-      rows.push(<div key={`sh${i}`} style={featureSubStyle}>└ {f.name || kindNameText(f.type)}{detail ? ` · ${detail}` : ""}{f.suppressed ? "（已压缩）" : ""}</div>);
+      rows.push(row(`sh${i}`, true, {}, <>└ {f.name || kindNameText(f.type)}{detail ? ` · ${detail}` : ""}{f.suppressed ? "（已压缩）" : ""}</>));
     });
-    if (s.flanges.length) rows.push(<div key="flange" style={featureSubStyle}>└ 折弯 {s.flanges.length} 处</div>);
-    if (s.holes?.length) rows.push(<div key="holes" style={featureSubStyle}>└ 底面孔 {s.holes.length} 个</div>);
+    if (s.flanges.length) rows.push(row("flange", true, {}, <>└ 折弯 {s.flanges.length} 处</>));
+    if (s.holes?.length) rows.push(row("holes", true, {}, <>└ 底面孔 {s.holes.length} 个</>));
   }
   (fitted.nativeBodies ?? []).forEach((body, i) => {
-    rows.push(<div key={`b${i}`} style={featureRowStyle}>{i + 1}. {body.name?.trim() || `实体 ${i + 1}`} · {bodyTypeText(body)}</div>);
+    rows.push(row(`b${i}`, false, { bodyIndex: i }, <>{i + 1}. {body.name?.trim() || `实体 ${i + 1}`} · {bodyTypeText(body)}</>));
     if (body.type === "extrusion") body.loops.forEach((_, j) => {
-      rows.push(<div key={`b${i}l${j}`} style={featureSubStyle}>└ 草图 · {sketchLoopLabel(body.loops, j)}{(body.suppressedLoops ?? []).includes(j) ? "（已填回）" : ""}</div>);
+      rows.push(row(`b${i}l${j}`, true, { bodyIndex: i }, <>└ 草图 · {sketchLoopLabel(body.loops, j)}{(body.suppressedLoops ?? []).includes(j) ? "（已填回）" : ""}</>));
     });
     (body.operations ?? []).forEach((op, j) => {
       const dim = operationDimText(op);
-      rows.push(<div key={`b${i}o${j}`} style={featureSubStyle}>└ {j + 1}. {op.name || kindName[op.type]}{dim ? ` · ${dim}` : ""} · 深 {featMm(op.depth)} mm</div>);
+      rows.push(row(`b${i}o${j}`, true, { bodyIndex: i }, <>└ {j + 1}. {op.name || kindName[op.type]}{dim ? ` · ${dim}` : ""} · 深 {featMm(op.depth)} mm</>));
     });
   });
   fitted.features.forEach((f, i) => {
     const text = f.type === "box"
       ? `盒特征 ${f.name} · ${featMm(f.max[0] - f.min[0])}×${featMm(f.max[1] - f.min[1])}×${featMm(f.max[2] - f.min[2])} mm`
       : `圆柱 ${f.name} · Ø${featMm(f.dia)} mm · 长 ${featMm(f.depth)} mm`;
-    rows.push(<div key={`f${i}`} style={featureRowStyle}>{text}</div>);
+    rows.push(row(`f${i}`, false, { featureIndex: i }, text));
   });
-  fitted.cuts.forEach((c, i) => rows.push(<div key={`c${i}`} style={featureSubStyle}>└ 孔位 {c.name} · Ø{featMm(c.dia)} mm</div>));
+  fitted.cuts.forEach((c, i) => rows.push(row(`c${i}`, true, {}, `└ 孔位 ${c.name} · Ø${featMm(c.dia)} mm`)));
   if (!rows.length) return <div style={featureRowStyle}>无特征数据（零件可能还在重建，稍后再点「展」）</div>;
   return rows;
 }
@@ -4457,7 +4472,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     </div> : null}
     {asmShot ? <Feudal3dRegionScreenshot autoStart onClosed={() => setAsmShot(false)} /> : null}
     <div style={hintChipStyle}>
-      <div style={{ pointerEvents: "auto", alignSelf: "flex-start", display: "flex", gap: 6, alignItems: "flex-start" }}>
+      <div style={{ pointerEvents: "auto", alignSelf: "flex-start" }}>
           <Feudal3dOverflowMenu
             label="更多"
             title="项目 / 模型 / 视图 / 配合 / 层级"
@@ -4494,7 +4509,6 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
               { id: "gap", section: "配合", label: measuringDistance ? "测量中…" : "测量间距", title: "测量所选两件模型三角网格表面之间的最近距离", disabled: busy || measuringDistance || multiSelectedIds.size !== 2 || !root, run: () => { void measureSelectedDistance(); } },
             ]}
           />
-          <button type="button" style={modelsOpen ? miniPrimaryBtnStyle : miniBtnStyle} title="项目模型列表：当前项目里有哪些模型；新建的模型会自动加进来" aria-expanded={modelsOpen} onClick={() => setModelsOpen(open => !open)}>模型 {projectModels.length}</button>
       </div>
       {treeOpen ? (
         <div style={treePanelStyle}>
