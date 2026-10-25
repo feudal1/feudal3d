@@ -1893,7 +1893,7 @@ function applyComponentGhost(mesh: THREE.Mesh, on: boolean) {
   }
 }
 
-function View({ root, fit, selected, hidden, ghost, isolated, componentNames, facePicks, pickFaces, pickLines, lineMarks, moveMode, moveTargetId, canMove, constrainDelta, onMoveCommit, onMoveBlocked, onSelect, onPickFace, focusKey, focusPoints, onCameraOrientation, align }: { root: THREE.Group | null; fit: number; selected: string[]; hidden: Set<string>; ghost: Set<string>; isolated:string|null; componentNames: { id: string; name: string }[]; facePicks?: (MateFacePick & { slot?: number })[]; pickFaces?: boolean; pickLines?: boolean; lineMarks?: MeasureLine[]; moveMode?: boolean; moveTargetId?: string; canMove?: (id: string) => boolean; constrainDelta?: (id: string, delta: THREE.Matrix4) => THREE.Matrix4 | null; onMoveCommit?: (id: string, delta: THREE.Matrix4) => Promise<boolean> | boolean | void; onMoveBlocked?: () => void; onSelect: (id: string) => void; onPickFace?: (face: MateFacePick | null, componentId: string, line?: MeasureLine | null) => void; focusKey?: string; focusPoints?: MateFocusPoint[]; onCameraOrientation?: (q: THREE.Quaternion) => void; align?: AssemblyViewAlign | null }) {
+function View({ root, fit, selected, hidden, ghost, isolated, componentNames, facePicks, pickFaces, pickLines, lineMarks, moveMode, moveTargetId, canMove, constrainDelta, onMoveCommit, onMoveBlocked, onSelect, onPickFace, focusKey, focusPoints, onCameraOrientation, align, featureFocus }: { root: THREE.Group | null; fit: number; selected: string[]; hidden: Set<string>; ghost: Set<string>; isolated:string|null; componentNames: { id: string; name: string }[]; facePicks?: (MateFacePick & { slot?: number })[]; pickFaces?: boolean; pickLines?: boolean; lineMarks?: MeasureLine[]; moveMode?: boolean; moveTargetId?: string; canMove?: (id: string) => boolean; constrainDelta?: (id: string, delta: THREE.Matrix4) => THREE.Matrix4 | null; onMoveCommit?: (id: string, delta: THREE.Matrix4) => Promise<boolean> | boolean | void; onMoveBlocked?: () => void; onSelect: (id: string) => void; onPickFace?: (face: MateFacePick | null, componentId: string, line?: MeasureLine | null) => void; focusKey?: string; focusPoints?: MateFocusPoint[]; onCameraOrientation?: (q: THREE.Quaternion) => void; align?: AssemblyViewAlign | null; featureFocus?: FeatureFocus | null }) {
   const { camera, size, gl, scene } = useThree();
   const orbit = useRef<any>(null);
   const gestureRef = useRef<MoveGesture | null>(null);
@@ -2347,16 +2347,22 @@ function View({ root, fit, selected, hidden, ghost, isolated, componentNames, fa
             if (outline) mesh.add(outline);
           }
         } else if (mesh.geometry.userData.colorOwner === mesh.uuid) resetMeshColors(mesh);
+        // 特征树点中的部位：蓝色发光（优先于零件选中的橙色），实体/特征下标对得上才算命中
+        const ffHit = !!featureFocus && featureFocus.componentId === id && !pickFaces && !mine.length && (
+          featureFocus.bodyIndex !== undefined ? Number(mesh.userData.bodyIndex ?? 0) === featureFocus.bodyIndex
+            : featureFocus.featureIndex !== undefined ? mesh.userData.featureIndex === featureFocus.featureIndex
+              : true
+        );
         for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
           if ("emissive" in material) {
-            const glow = active && !mine.length && !pickFaces;
-            (material as THREE.MeshStandardMaterial).emissive.set(glow ? "#bd6400" : "#000000");
-            (material as THREE.MeshStandardMaterial).emissiveIntensity = glow ? .5 : 0;
+            const glow = active && !mine.length && !pickFaces && !ffHit;
+            (material as THREE.MeshStandardMaterial).emissive.set(ffHit ? "#1d4ed8" : glow ? "#bd6400" : "#000000");
+            (material as THREE.MeshStandardMaterial).emissiveIntensity = ffHit ? .85 : glow ? .5 : 0;
           }
         }
       }
     });
-  }, [root, selected, hidden, ghost, isolated, facePicks, pickFaces]);
+  }, [root, selected, hidden, ghost, isolated, facePicks, pickFaces, featureFocus]);
   const markers = useMemo(() => {
     if (!focusPoints?.length) return null;
     const group = new THREE.Group();
@@ -2871,6 +2877,8 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   /** 已在装配树里展开特征树的零件 id（零件行「展」按钮） */
   const [featureTreeIds, setFeatureTreeIds] = useState<Set<string>>(() => new Set());
+  /** 特征树里点中的部位，3D 里蓝色发光；点 3D 或树行回到零件级选择时清除 */
+  const [featureFocus, setFeatureFocus] = useState<FeatureFocus | null>(null);
   const [componentQuery, setComponentQuery] = useState("");
   const fittedCache = useRef(new Map<string, FittedPart>());
   const fittedSourceCache = useRef(new Map<string, unknown>());
@@ -3570,6 +3578,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     finally { setMateDraft(null); }
   }
   function pickComponent(id: string) {
+    setFeatureFocus(null);
     if (moveMode) {
       if (!id || !snapshot) return;
       let target = id;
@@ -4334,6 +4343,12 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       return n;
     });
   }
+  /** 特征树点行：3D 高亮该部位（再点取消）；顺带选中所属零件，多选模式下不动选择 */
+  function pickFeature(componentId: string, pick: { bodyIndex?: number; featureIndex?: number }) {
+    const same = !!featureFocus && featureFocus.componentId === componentId && sameFeaturePick(featureFocus, pick);
+    setFeatureFocus(same ? null : { componentId, ...pick });
+    if (!same && !multiSelectMode) { setSelected(componentId); setMateId(""); }
+  }
   const solidSizes = useMemo(() => (root ? assemblySolidSizes(root) : new Map<string, { label: string; size: [number, number, number] }[]>()), [root, rebuildVersion]);
   function tree(parent: string, depth = 0): React.ReactNode { return (children.get(parent) || [])
     .filter(c => !componentSearchIds || componentSearchIds.has(c.id))
@@ -4376,7 +4391,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       </span>
       <span style={treeItemTypeStyle}>{[c.fixed ? "固定" : c.suppressed ? "压缩" : "", componentIsGhost(c.id) ? "透明" : ""].filter(Boolean).join(" ")}</span>
     </div>
-    {featureOpen ? <div style={{ marginLeft: depth * 12 + 4 + 85, padding: "2px 0 2px 8px", borderLeft: "2px solid #dbe3ee", display: "flex", flexDirection: "column", gap: 1 }}>{partFeatureRows(fittedCache.current.get(docKeyOf(c)) ?? { features: [], cuts: [], report: null })}</div> : null}
+    {featureOpen ? <div style={{ marginLeft: depth * 12 + 4 + 85, padding: "2px 0 2px 8px", borderLeft: "2px solid #dbe3ee", display: "flex", flexDirection: "column", gap: 1 }}>{partFeatureRows(fittedCache.current.get(docKeyOf(c)) ?? { features: [], cuts: [], report: null }, featureFocus?.componentId === c.id ? featureFocus : null, pick => pickFeature(c.id, pick))}</div> : null}
     {folded ? null : tree(c.id, depth + 1)}
   </div>; }); }
   const fitted: FittedPart | null = component && !component.assembly ? fittedCache.current.get(docKeyOf(component)) ?? null : null;
@@ -4431,7 +4446,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       <OrthoCamera active={!persp} />
       <hemisphereLight args={["#ffffff", "#667788", 2]} />
       <directionalLight position={[5, 8, 5]} intensity={2} />
-      {root && <View root={root} fit={fit} align={viewAlign} selected={highlights} hidden={hidden} ghost={ghost} isolated={isolated} componentNames={snapshot?.components.map(c => ({ id: c.id, name: c.name })) ?? []} facePicks={measurePlanes ? measureItems.flatMap((item, slot) => item.kind === "face" ? [{ ...item.face, slot }] : []) : mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER" ? mateDraft.faces : shownMateFaces} pickFaces={measurePlanes || mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} pickLines={measurePlanes} lineMarks={measureItems.flatMap((item, slot) => item.kind === "line" ? [{ ...item.line, slot }] : [])} moveMode={moveMode && !mateDraft && !busy && !measurePlanes} moveTargetId={moveTargetId} canMove={canMoveComponent} constrainDelta={constrainMoveDelta} onMoveCommit={commitMoveMatrix} onMoveBlocked={() => setMessage("重合配合已锁住贴合方向，不能沿法向把面分开；可以在面上滑动，或绕法向转动")} onSelect={pickComponent} onPickFace={measurePlanes ? pickMeasurePlane : pickMateFace} focusKey={chosenMate && !mateDraft ? chosenMate.id : ""} focusPoints={shownMateFocus} onCameraOrientation={onCameraOrientation} />}
+      {root && <View root={root} fit={fit} align={viewAlign} selected={highlights} hidden={hidden} ghost={ghost} isolated={isolated} componentNames={snapshot?.components.map(c => ({ id: c.id, name: c.name })) ?? []} facePicks={measurePlanes ? measureItems.flatMap((item, slot) => item.kind === "face" ? [{ ...item.face, slot }] : []) : mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER" ? mateDraft.faces : shownMateFaces} pickFaces={measurePlanes || mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} pickLines={measurePlanes} lineMarks={measureItems.flatMap((item, slot) => item.kind === "line" ? [{ ...item.line, slot }] : [])} moveMode={moveMode && !mateDraft && !busy && !measurePlanes} moveTargetId={moveTargetId} canMove={canMoveComponent} constrainDelta={constrainMoveDelta} onMoveCommit={commitMoveMatrix} onMoveBlocked={() => setMessage("重合配合已锁住贴合方向，不能沿法向把面分开；可以在面上滑动，或绕法向转动")} onSelect={pickComponent} onPickFace={measurePlanes ? pickMeasurePlane : pickMateFace} focusKey={chosenMate && !mateDraft ? chosenMate.id : ""} focusPoints={shownMateFocus} onCameraOrientation={onCameraOrientation} featureFocus={featureFocus} />}
       <AssemblyGamepad moveMode={moveMode && !mateDraft && !busy && !measurePlanes} pickFaces={measurePlanes || mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} pickLines={measurePlanes} onFit={() => setFit(f => f + 1)} onTogglePersp={() => setPersp(p => !p)} onCancel={() => { if (measurePlanes) { setMeasurePlanes(false); setMeasureItems([]); setMessage("已退出测量"); } else if (moveMode) { setMoveMode(false); setMessage("已退出移动模式"); } }} onHint={setMessage} onSelect={pickComponent} onPickFace={measurePlanes ? pickMeasurePlane : pickMateFace} />
     </Canvas>
     <Feudal3dViewOrientation suspended={recentOpen || arrayOpen || asmShot} onPick={applyAssemblyView} />
