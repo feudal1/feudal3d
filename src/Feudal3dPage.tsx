@@ -1386,6 +1386,24 @@ export default function Feudal3dPage() {
     });
   }, []);
 
+  const assemblyOpenSeenRef = useRef("");
+  useEffect(() => {
+    const onOpen = (event: Event) => {
+      const data = (event as CustomEvent<{ snapshot?: unknown; requestId?: string }>).detail;
+      if (!data?.snapshot) return;
+      if (data.requestId && assemblyOpenSeenRef.current === data.requestId) return;
+      if (data.requestId) assemblyOpenSeenRef.current = data.requestId;
+      // 推送的装配要换掉零件页里的旧实体，否则从装配返回会把旧模型写回去。
+      setNativePart(null);
+      setPendingPart(null);
+      setCaptureAssembly(false);
+      setAssemblyOpen(true);
+      setAssemblyIncoming(data.snapshot);
+    };
+    window.addEventListener("feudal3d-open-assembly", onOpen);
+    return () => window.removeEventListener("feudal3d-open-assembly", onOpen);
+  }, []);
+
   useEffect(() => {
     let alive = true;
     const timer = window.setInterval(async () => {
@@ -1393,18 +1411,7 @@ export default function Feudal3dPage() {
         const res = await fetch(feudal3dAssemblyOpenApiUrl());
         const data = (await res.json()) as { command?: string; snapshot?: unknown; requestId?: string };
         if (!alive || data?.command !== "openAssemblyProject" || !data.snapshot) return;
-        const seenKey = "feudal3d-open-request-seen";
-        if (data.requestId) {
-          if (sessionStorage.getItem(seenKey) === data.requestId) return;
-          sessionStorage.setItem(seenKey, data.requestId);
-        }
-        // A pushed project replaces the part editor's in-memory snapshot too.
-        // Otherwise returning from assembly can redisplay/save the old mesh.
-        setNativePart(null);
-        setPendingPart(null);
-        setCaptureAssembly(false);
-        setAssemblyOpen(true);
-        setAssemblyIncoming(data.snapshot);
+        window.dispatchEvent(new CustomEvent("feudal3d-open-assembly", { detail: data }));
       } catch {
         /* server 未启动时静默 */
       }

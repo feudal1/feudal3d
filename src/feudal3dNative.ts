@@ -46,7 +46,7 @@ export type NativeBody = (
   | { type:"revolve"; name:string; origin:number[]; x:number[]; axis:number[]; profile:number[][]; segments?:number }
   | { type:"sprocket"; name:string; origin:number[]; x:number[]; y:number[]; axis:number[]; depth:number; teeth:number; chamfer?:number; tipR?:number; cx?:number; cy?:number; pitch?:number }
   | { type:"importedBody"; name:string; positions:number[]; indices:number[]; scale:number[] }
-) & { operations?:NativeOperation[]; evaluated?:EvaluatedBody; planeOffset?: number };
+) & { operations?:NativeOperation[]; evaluated?:EvaluatedBody; planeOffset?: number; color?: string };
 
 /** Source boundary and evaluated arrays are immutable; copying history must not duplicate them. */
 /** 刚体平移（mm，世界坐标）。导入体顶点要按比例反算，求值网格按世界坐标平移。 */

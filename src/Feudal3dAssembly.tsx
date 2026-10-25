@@ -1266,12 +1266,15 @@ const bodyMat = new THREE.MeshStandardMaterial({ color: "#b9c6d4", roughness: 0.
 const edgeMat = new THREE.LineBasicMaterial({ color: "#39404a" });
 const cutMat = new THREE.MeshStandardMaterial({ color: "#e25822", transparent: true, opacity: 0.5, roughness: 0.4 });
 
-function cadMesh(geometry: THREE.BufferGeometry, material: THREE.Material): THREE.Mesh {
-  const mesh = new THREE.Mesh(prepareCadDisplay(geometry), material);
+function cadMesh(geometry: THREE.BufferGeometry, material: THREE.Material, tint?: string): THREE.Mesh {
+  const mat = tint ? (material as THREE.MeshStandardMaterial).clone() : material;
+  if (tint) (mat as THREE.MeshStandardMaterial).color.set("#ffffff");
+  const mesh = new THREE.Mesh(prepareCadDisplay(geometry), mat);
   const geo = mesh.geometry;
   if (!geo.getAttribute("color")) {
     const colors = new Float32Array(geo.getAttribute("position").count * 3);
-    for (let i = 0; i < colors.length; i += 3) { colors[i] = 0.725; colors[i + 1] = 0.776; colors[i + 2] = 0.831; }
+    const c = new THREE.Color(tint ?? "#b9c6d4");
+    for (let i = 0; i < colors.length; i += 3) { colors[i] = c.r; colors[i + 1] = c.g; colors[i + 2] = c.b; }
     geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   }
   (mesh.material as THREE.MeshStandardMaterial).vertexColors = true;
@@ -1617,7 +1620,7 @@ function buildPartGroup(fitted: FittedPart): THREE.Group {
   if(fitted.nativeBodies){
     fitted.nativeBodies.forEach((body,bodyIndex)=>{
       try{
-        const mesh=cadMesh(bodyGeometry(body),bodyMat);mesh.userData.bodyIndex=bodyIndex;g.add(mesh);
+        const mesh=cadMesh(bodyGeometry(body),bodyMat,body.color);mesh.userData.bodyIndex=bodyIndex;g.add(mesh);
       }catch(e){console.warn("零件实体绘制失败",body.name,e);}
     });
     return g;
@@ -2840,10 +2843,13 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   useEffect(() => () => { onLiveSnapshotRef.current?.(null); }, []);
 
   const initialCapture=useRef<Promise<AssemblySnapshot>|null>(null);
+  /** 接口推送的项目优先于「上次记住的文件」，避免打开简易机器人时被升降台盖回去。 */
+  const externalOpenRef = useRef(false);
   useEffect(() => {
     let alive=true;
+    if (incomingSnapshot) { externalOpenRef.current = true; return () => { alive = false; }; }
     if(captureOnOpen){setBusy(true);setMessage("正在读取当前 SolidWorks 模型的真实边界、装配层级和配合…");initialCapture.current??=readCurrent();}
-    (captureOnOpen?initialCapture.current!:loadCurrentProject()).then(async s=>{if(!alive)return;if(s){await save(s);if(!alive)return;setSnapshot(s);setHidden(new Set(s.components.filter(c=>c.hidden).map(c=>c.id)));}setMessage(s?"已打开项目":"点「更多」里的新建项目开始，或打开已有项目");}).catch(e=>{if(alive)setMessage(String(e));}).finally(()=>{if(alive)setBusy(false);});
+    (captureOnOpen?initialCapture.current!:loadCurrentProject()).then(async s=>{if(!alive||externalOpenRef.current)return;if(s){await save(s);if(!alive||externalOpenRef.current)return;setSnapshot(s);setHidden(new Set(s.components.filter(c=>c.hidden).map(c=>c.id)));}setMessage(s?"已打开项目":"点「更多」里的新建项目开始，或打开已有项目");}).catch(e=>{if(alive)setMessage(String(e));}).finally(()=>{if(alive)setBusy(false);});
     return()=>{alive=false;};
   },[captureOnOpen]);
 
@@ -3220,10 +3226,13 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   // 接口弹入的项目快照（ZCode POST → server 待办 → Feudal3dPage 轮询 → 这里打开）
   useEffect(() => {
     if (incomingSnapshot === null || incomingSnapshot === undefined) return;
+    externalOpenRef.current = true;
     let alive = true;
     void (async () => {
       try {
-        await accept(validate(incomingSnapshot));
+        const snap = validate(incomingSnapshot);
+        await accept(snap);
+        if (/\.f3d\.json$/i.test(snap.sourcePath)) rememberProjectPath(snap.sourcePath);
         if (alive) setMessage("已通过接口打开项目");
       } catch (e) {
         if (alive) setMessage(`接口打开项目失败：${String(e)}`);
