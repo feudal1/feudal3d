@@ -13,7 +13,8 @@ import { bodyGeometry, copyNativeBody, inside, kindName, matrixToTransformSI, re
 import { Feudal3dSolidClient } from "./feudal3dSolidClient";
 import { groupCoplanarFaces, mateFacesOf, prepareCadDisplay, type CadSurface } from "./feudal3dFaces";
 import { buildSheetGeometry, sheetSpecToSheetPart, type Feudal3dSheetSpec } from "./feudal3dSheet";
-import type { SheetHistoryFeature } from "./feudal3dSheetFeatures";
+import { matchesSheetFeature, type SheetHistoryFeature } from "./feudal3dSheetFeatures";
+import { partialFeatureGeometry } from "./feudal3dFeatureHighlight";
 import { copyFeudal3dText, feudal3dPartNameOf } from "./feudal3dLog";
 import { getElectronApi } from "./electronApi";
 import { getFeudal3dProjectFilePath, noteFeudal3dFileStat, readFeudal3dProjectText, rememberFeudal3dProjectFileFromInput, savePastedFeudal3dProject, setFeudal3dProjectFilePath, writeFeudal3dProjectJson } from "./feudal3dProjectFile";
@@ -1264,15 +1265,26 @@ type FittedPart = {
   error?: string;
 };
 
-/** 特征树里点中的部位：零件 + 实体/特征下标（不给下标 = 整件），3D 里蓝色发光高亮 */
-type FeatureFocus = { componentId: string; bodyIndex?: number; featureIndex?: number };
+/** 特征树点中的部位。子行带 loop/op/cut/钣金下标，只高亮那一块；不带则高亮整件 */
+type FeaturePick = {
+  bodyIndex?: number;
+  featureIndex?: number;
+  loopIndex?: number;
+  opIndex?: number;
+  cutIndex?: number;
+  sheetHistoryIndex?: number;
+  sheetMark?: "flange" | "holes";
+};
+type FeatureFocus = FeaturePick & { componentId: string };
 
 /** 装配树「展」按钮下挂的零件特征摘要（点击行在 3D 里高亮该部位） */
 const featureRowStyle = { fontSize: 11, color: "#334155", lineHeight: 1.5, whiteSpace: "normal" } as const;
 const featureSubStyle = { fontSize: 10.5, color: "#64748b", lineHeight: 1.5, whiteSpace: "normal", paddingLeft: 10 } as const;
 const featMm = (v: number) => Number(v.toFixed(1)).toString();
-const sameFeaturePick = (a: { bodyIndex?: number; featureIndex?: number } | null, b: { bodyIndex?: number; featureIndex?: number }) =>
-  !!a && (a.bodyIndex ?? undefined) === (b.bodyIndex ?? undefined) && (a.featureIndex ?? undefined) === (b.featureIndex ?? undefined);
+const featurePickKeys = ["bodyIndex", "featureIndex", "loopIndex", "opIndex", "cutIndex", "sheetHistoryIndex", "sheetMark"] as const;
+const sameFeaturePick = (a: FeaturePick | null, b: FeaturePick) => !!a && featurePickKeys.every(k => a[k] === b[k]);
+const isPartialFeaturePick = (p: FeaturePick | null | undefined) =>
+  !!p && (p.loopIndex !== undefined || p.opIndex !== undefined || p.cutIndex !== undefined || p.sheetHistoryIndex !== undefined || p.sheetMark !== undefined);
 
 /** 草图轮廓一行字：内嵌判孔，近圆报直径，否则报宽高（与零件特征树同口径） */
 function sketchLoopLabel(loops: number[][][], j: number): string {
@@ -1309,12 +1321,12 @@ function bodyTypeText(body: NativeBody): string {
   }
 }
 
-/** 拟合结果 → 特征树行；点行在 3D 里高亮所属部位（实体级；草图/操作高亮所属实体，钣金高亮整件） */
-function partFeatureRows(fitted: FittedPart, activePick: FeatureFocus | null, onPick: (pick: { bodyIndex?: number; featureIndex?: number }) => void): React.ReactNode {
+/** 拟合结果 → 特征树行。点父行高亮整件；点子行只高亮该轮廓、凸台/切除或钣金区域 */
+function partFeatureRows(fitted: FittedPart, activePick: FeatureFocus | null, onPick: (pick: FeaturePick) => void): React.ReactNode {
   if (fitted.error) return <div style={featureRowStyle}>读取失败：{fitted.error}</div>;
   const rows: React.ReactNode[] = [];
   /** 行可点：选中行蓝底，未选中行悬停手型；title 提示再点取消 */
-  const row = (key: string, sub: boolean, pick: { bodyIndex?: number; featureIndex?: number }, text: React.ReactNode) => {
+  const row = (key: string, sub: boolean, pick: FeaturePick, text: React.ReactNode) => {
     const on = sameFeaturePick(activePick, pick);
     return <div
       key={key}
@@ -1328,19 +1340,19 @@ function partFeatureRows(fitted: FittedPart, activePick: FeatureFocus | null, on
     rows.push(row("sheet", false, {}, <>钣金 · 厚 {featMm(s.thickness)} mm</>));
     (s.history ?? []).forEach((f, i) => {
       const detail = f.type === "fillet" && f.radius ? `R${featMm(f.radius)}` : f.type === "cut" && f.diameter ? `Ø${featMm(f.diameter)} mm` : f.type === "linearPattern" && f.pattern ? `${f.pattern.count} 个 × ${featMm(f.pattern.spacing)} mm` : "";
-      rows.push(row(`sh${i}`, true, {}, <>└ {f.name || kindNameText(f.type)}{detail ? ` · ${detail}` : ""}{f.suppressed ? "（已压缩）" : ""}</>));
+      rows.push(row(`sh${i}`, true, { sheetHistoryIndex: i }, <>└ {f.name || kindNameText(f.type)}{detail ? ` · ${detail}` : ""}{f.suppressed ? "（已压缩）" : ""}</>));
     });
-    if (s.flanges.length) rows.push(row("flange", true, {}, <>└ 折弯 {s.flanges.length} 处</>));
-    if (s.holes?.length) rows.push(row("holes", true, {}, <>└ 底面孔 {s.holes.length} 个</>));
+    if (s.flanges.length) rows.push(row("flange", true, { sheetMark: "flange" }, <>└ 折弯 {s.flanges.length} 处</>));
+    if (s.holes?.length) rows.push(row("holes", true, { sheetMark: "holes" }, <>└ 底面孔 {s.holes.length} 个</>));
   }
   (fitted.nativeBodies ?? []).forEach((body, i) => {
     rows.push(row(`b${i}`, false, { bodyIndex: i }, <>{i + 1}. {body.name?.trim() || `实体 ${i + 1}`} · {bodyTypeText(body)}</>));
     if (body.type === "extrusion") body.loops.forEach((_, j) => {
-      rows.push(row(`b${i}l${j}`, true, { bodyIndex: i }, <>└ 草图 · {sketchLoopLabel(body.loops, j)}{(body.suppressedLoops ?? []).includes(j) ? "（已填回）" : ""}</>));
+      rows.push(row(`b${i}l${j}`, true, { bodyIndex: i, loopIndex: j }, <>└ 草图 · {sketchLoopLabel(body.loops, j)}{(body.suppressedLoops ?? []).includes(j) ? "（已填回）" : ""}</>));
     });
     (body.operations ?? []).forEach((op, j) => {
       const dim = operationDimText(op);
-      rows.push(row(`b${i}o${j}`, true, { bodyIndex: i }, <>└ {j + 1}. {op.name || kindName[op.type]}{dim ? ` · ${dim}` : ""} · 深 {featMm(op.depth)} mm</>));
+      rows.push(row(`b${i}o${j}`, true, { bodyIndex: i, opIndex: j }, <>└ {j + 1}. {op.name || kindName[op.type]}{dim ? ` · ${dim}` : ""} · 深 {featMm(op.depth)} mm</>));
     });
   });
   fitted.features.forEach((f, i) => {
@@ -1349,7 +1361,7 @@ function partFeatureRows(fitted: FittedPart, activePick: FeatureFocus | null, on
       : `圆柱 ${f.name} · Ø${featMm(f.dia)} mm · 长 ${featMm(f.depth)} mm`;
     rows.push(row(`f${i}`, false, { featureIndex: i }, text));
   });
-  fitted.cuts.forEach((c, i) => rows.push(row(`c${i}`, true, {}, `└ 孔位 ${c.name} · Ø${featMm(c.dia)} mm`)));
+  fitted.cuts.forEach((c, i) => rows.push(row(`c${i}`, true, { cutIndex: i }, `└ 孔位 ${c.name} · Ø${featMm(c.dia)} mm`)));
   if (!rows.length) return <div style={featureRowStyle}>无特征数据（零件可能还在重建，稍后再点「展」）</div>;
   return rows;
 }
@@ -1745,6 +1757,7 @@ function buildPartGroup(fitted: FittedPart): THREE.Group {
     mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n);
     mesh.position.set(cut.o[0] + n.x * cut.depth / 2, cut.o[1] + n.y * cut.depth / 2, cut.o[2] + n.z * cut.depth / 2);
     mesh.userData.isCut = true;
+    mesh.userData.cutIndex = fitted.cuts.indexOf(cut);
     g.add(mesh);
   }
   return g;
@@ -1893,7 +1906,50 @@ function applyComponentGhost(mesh: THREE.Mesh, on: boolean) {
   }
 }
 
-function View({ root, fit, selected, hidden, ghost, isolated, componentNames, facePicks, pickFaces, pickLines, lineMarks, moveMode, moveTargetId, canMove, constrainDelta, onMoveCommit, onMoveBlocked, onSelect, onPickFace, focusKey, focusPoints, onCameraOrientation, align, featureFocus }: { root: THREE.Group | null; fit: number; selected: string[]; hidden: Set<string>; ghost: Set<string>; isolated:string|null; componentNames: { id: string; name: string }[]; facePicks?: (MateFacePick & { slot?: number })[]; pickFaces?: boolean; pickLines?: boolean; lineMarks?: MeasureLine[]; moveMode?: boolean; moveTargetId?: string; canMove?: (id: string) => boolean; constrainDelta?: (id: string, delta: THREE.Matrix4) => THREE.Matrix4 | null; onMoveCommit?: (id: string, delta: THREE.Matrix4) => Promise<boolean> | boolean | void; onMoveBlocked?: () => void; onSelect: (id: string) => void; onPickFace?: (face: MateFacePick | null, componentId: string, line?: MeasureLine | null) => void; focusKey?: string; focusPoints?: MateFocusPoint[]; onCameraOrientation?: (q: THREE.Quaternion) => void; align?: AssemblyViewAlign | null; featureFocus?: FeatureFocus | null }) {
+/** 钣金子特征：只把对应区域/孔壁/圆角的顶点涂成蓝色。 */
+function paintSheetFeature(mesh: THREE.Mesh, sheet: Feudal3dSheetSpec, pick: FeaturePick): boolean {
+  const region = mesh.geometry.getAttribute("sheetRegion");
+  const color = mesh.geometry.getAttribute("color") as THREE.BufferAttribute | undefined;
+  if (!region || !color) return false;
+  const feature = pick.sheetHistoryIndex != null ? sheet.history?.[pick.sheetHistoryIndex] : undefined;
+  if (pick.sheetHistoryIndex != null && !feature) return false;
+  const hole = mesh.geometry.getAttribute("sheetHole");
+  const rounded = mesh.geometry.getAttribute("sheetRounded");
+  const tint = new THREE.Color("#1d4ed8");
+  let hit = 0;
+  for (let i = 0; i < color.count; i++) {
+    const r = region.getX(i);
+    const h = hole?.getX(i) ?? -1;
+    const rd = rounded?.getX(i) ?? -1;
+    const on = feature
+      ? matchesSheetFeature(feature, r, h, rd)
+      : pick.sheetMark === "flange" ? r > 0
+        : pick.sheetMark === "holes" ? h >= 0 && r === 0
+          : false;
+    if (!on) continue;
+    color.setXYZ(i, tint.r, tint.g, tint.b);
+    hit++;
+  }
+  color.needsUpdate = true;
+  return hit > 0;
+}
+
+function featureOverlayMaterial() {
+  return new THREE.MeshBasicMaterial({
+    color: "#2563eb",
+    transparent: true,
+    opacity: 0.72,
+    depthTest: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+}
+
+function View({ root, fit, selected, hidden, ghost, isolated, componentNames, facePicks, pickFaces, pickLines, lineMarks, moveMode, moveTargetId, canMove, constrainDelta, onMoveCommit, onMoveBlocked, onSelect, onPickFace, focusKey, focusPoints, onCameraOrientation, align, featureFocus, featureSource }: { root: THREE.Group | null; fit: number; selected: string[]; hidden: Set<string>; ghost: Set<string>; isolated:string|null; componentNames: { id: string; name: string }[]; facePicks?: (MateFacePick & { slot?: number })[]; pickFaces?: boolean; pickLines?: boolean; lineMarks?: MeasureLine[]; moveMode?: boolean; moveTargetId?: string; canMove?: (id: string) => boolean; constrainDelta?: (id: string, delta: THREE.Matrix4) => THREE.Matrix4 | null; onMoveCommit?: (id: string, delta: THREE.Matrix4) => Promise<boolean> | boolean | void; onMoveBlocked?: () => void; onSelect: (id: string) => void; onPickFace?: (face: MateFacePick | null, componentId: string, line?: MeasureLine | null) => void; focusKey?: string; focusPoints?: MateFocusPoint[]; onCameraOrientation?: (q: THREE.Quaternion) => void; align?: AssemblyViewAlign | null; featureFocus?: FeatureFocus | null; featureSource?: FittedPart | null }) {
   const { camera, size, gl, scene } = useThree();
   const orbit = useRef<any>(null);
   const gestureRef = useRef<MoveGesture | null>(null);
@@ -2346,23 +2402,70 @@ function View({ root, fit, selected, hidden, ghost, isolated, componentNames, fa
             const outline = mateFaceOutline(mesh, p.faceId, color);
             if (outline) mesh.add(outline);
           }
+        } else if (featureFocus && featureFocus.componentId === id && !pickFaces && (featureFocus.sheetHistoryIndex !== undefined || featureFocus.sheetMark) && mesh.geometry.getAttribute("sheetRegion") && featureSource?.sheet) {
+          ensureMeshColorOwner(mesh);
+          resetMeshColors(mesh);
+          paintSheetFeature(mesh, featureSource.sheet, featureFocus);
         } else if (mesh.geometry.userData.colorOwner === mesh.uuid) resetMeshColors(mesh);
-        // 特征树点中的部位：蓝色发光（优先于零件选中的橙色），实体/特征下标对得上才算命中
-        const ffHit = !!featureFocus && featureFocus.componentId === id && !pickFaces && !mine.length && (
+        // 父行：整件蓝色发光。子行只涂对应区域或另挂体积，避免整件一起亮，也不跟零件选中的橙色叠在一起
+        const partial = !!featureFocus && featureFocus.componentId === id && isPartialFeaturePick(featureFocus);
+        const cutHit = !!featureFocus && partial && featureFocus.cutIndex !== undefined && mesh.userData.cutIndex === featureFocus.cutIndex && !pickFaces && !mine.length;
+        const ffHit = !!featureFocus && featureFocus.componentId === id && !pickFaces && !mine.length && !partial && (
           featureFocus.bodyIndex !== undefined ? Number(mesh.userData.bodyIndex ?? 0) === featureFocus.bodyIndex
             : featureFocus.featureIndex !== undefined ? mesh.userData.featureIndex === featureFocus.featureIndex
               : true
         );
         for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
           if ("emissive" in material) {
-            const glow = active && !mine.length && !pickFaces && !ffHit;
-            (material as THREE.MeshStandardMaterial).emissive.set(ffHit ? "#1d4ed8" : glow ? "#bd6400" : "#000000");
-            (material as THREE.MeshStandardMaterial).emissiveIntensity = ffHit ? .85 : glow ? .5 : 0;
+            const glow = active && !mine.length && !pickFaces && !ffHit && !cutHit && !partial;
+            (material as THREE.MeshStandardMaterial).emissive.set(ffHit || cutHit ? "#1d4ed8" : glow ? "#bd6400" : "#000000");
+            (material as THREE.MeshStandardMaterial).emissiveIntensity = ffHit || cutHit ? .85 : glow ? .5 : 0;
           }
         }
       }
     });
-  }, [root, selected, hidden, ghost, isolated, facePicks, pickFaces, featureFocus]);
+  }, [root, selected, hidden, ghost, isolated, facePicks, pickFaces, featureFocus, featureSource]);
+  useEffect(() => {
+    if (!root) return;
+    const focus = featureFocus;
+    const body = focus && focus.bodyIndex != null ? featureSource?.nativeBodies?.[focus.bodyIndex] : undefined;
+    let geo: THREE.BufferGeometry | null = null;
+    if (focus && (focus.loopIndex != null || focus.opIndex != null)) {
+      try { geo = partialFeatureGeometry(body, focus); }
+      catch (e) { console.warn("部位高亮几何失败", e); }
+    }
+    const overlays: THREE.Mesh[] = [];
+    if (geo && focus && focus.bodyIndex != null) {
+      root.traverse(n => {
+        const mesh = n as THREE.Mesh;
+        if (!mesh.isMesh || mesh.userData.isCut || mesh.userData.isFeatureFocus) return;
+        if (mesh.userData.componentId !== focus.componentId) return;
+        if (Number(mesh.userData.bodyIndex ?? -1) !== focus.bodyIndex) return;
+        const overlay = new THREE.Mesh(geo!, featureOverlayMaterial());
+        overlay.userData.isFeatureFocus = true;
+        overlay.raycast = () => {};
+        overlay.renderOrder = 3;
+        const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo!, 25), new THREE.LineBasicMaterial({ color: "#1e3a8a", transparent: true, depthTest: true, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }));
+        edges.raycast = () => {};
+        edges.userData.isFeatureFocus = true;
+        overlay.add(edges);
+        mesh.add(overlay);
+        overlays.push(overlay);
+      });
+    }
+    return () => {
+      for (const overlay of overlays) {
+        overlay.parent?.remove(overlay);
+        overlay.traverse(obj => {
+          const item = obj as THREE.Mesh;
+          if (obj !== overlay) item.geometry?.dispose();
+          const mat = item.material;
+          if (mat && !Array.isArray(mat)) mat.dispose();
+        });
+      }
+      geo?.dispose();
+    };
+  }, [root, featureFocus, featureSource]);
   const markers = useMemo(() => {
     if (!focusPoints?.length) return null;
     const group = new THREE.Group();
@@ -4372,11 +4475,16 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     });
   }
   /** 特征树点行：3D 高亮该部位（再点取消）；顺带选中所属零件，多选模式下不动选择 */
-  function pickFeature(componentId: string, pick: { bodyIndex?: number; featureIndex?: number }) {
+  function pickFeature(componentId: string, pick: FeaturePick) {
     const same = !!featureFocus && featureFocus.componentId === componentId && sameFeaturePick(featureFocus, pick);
     setFeatureFocus(same ? null : { componentId, ...pick });
     if (!same && !multiSelectMode) { setSelected(componentId); setMateId(""); }
   }
+  const featureSource = (() => {
+    if (!featureFocus || !snapshot) return null;
+    const comp = snapshot.components.find(c => c.id === featureFocus.componentId);
+    return comp ? fittedCache.current.get(docKeyOf(comp)) ?? null : null;
+  })();
   const solidSizes = useMemo(() => (root ? assemblySolidSizes(root) : new Map<string, { label: string; size: [number, number, number] }[]>()), [root, rebuildVersion]);
   function tree(parent: string, depth = 0): React.ReactNode { return (children.get(parent) || [])
     .filter(c => !componentSearchIds || componentSearchIds.has(c.id))
@@ -4474,7 +4582,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       <OrthoCamera active={!persp} />
       <hemisphereLight args={["#ffffff", "#667788", 2]} />
       <directionalLight position={[5, 8, 5]} intensity={2} />
-      {root && <View root={root} fit={fit} align={viewAlign} selected={highlights} hidden={hidden} ghost={ghost} isolated={isolated} componentNames={snapshot?.components.map(c => ({ id: c.id, name: c.name })) ?? []} facePicks={measurePlanes ? measureItems.flatMap((item, slot) => item.kind === "face" ? [{ ...item.face, slot }] : []) : mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER" ? mateDraft.faces : shownMateFaces} pickFaces={measurePlanes || mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} pickLines={measurePlanes} lineMarks={measureItems.flatMap((item, slot) => item.kind === "line" ? [{ ...item.line, slot }] : [])} moveMode={moveMode && !mateDraft && !busy && !measurePlanes} moveTargetId={moveTargetId} canMove={canMoveComponent} constrainDelta={constrainMoveDelta} onMoveCommit={commitMoveMatrix} onMoveBlocked={() => setMessage("重合配合已锁住贴合方向，不能沿法向把面分开；可以在面上滑动，或绕法向转动")} onSelect={pickComponent} onPickFace={measurePlanes ? pickMeasurePlane : pickMateFace} focusKey={chosenMate && !mateDraft ? chosenMate.id : ""} focusPoints={shownMateFocus} onCameraOrientation={onCameraOrientation} featureFocus={featureFocus} />}
+      {root && <View root={root} fit={fit} align={viewAlign} selected={highlights} hidden={hidden} ghost={ghost} isolated={isolated} componentNames={snapshot?.components.map(c => ({ id: c.id, name: c.name })) ?? []} facePicks={measurePlanes ? measureItems.flatMap((item, slot) => item.kind === "face" ? [{ ...item.face, slot }] : []) : mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER" ? mateDraft.faces : shownMateFaces} pickFaces={measurePlanes || mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} pickLines={measurePlanes} lineMarks={measureItems.flatMap((item, slot) => item.kind === "line" ? [{ ...item.line, slot }] : [])} moveMode={moveMode && !mateDraft && !busy && !measurePlanes} moveTargetId={moveTargetId} canMove={canMoveComponent} constrainDelta={constrainMoveDelta} onMoveCommit={commitMoveMatrix} onMoveBlocked={() => setMessage("重合配合已锁住贴合方向，不能沿法向把面分开；可以在面上滑动，或绕法向转动")} onSelect={pickComponent} onPickFace={measurePlanes ? pickMeasurePlane : pickMateFace} focusKey={chosenMate && !mateDraft ? chosenMate.id : ""} focusPoints={shownMateFocus} onCameraOrientation={onCameraOrientation} featureFocus={featureFocus} featureSource={featureSource} />}
       <AssemblyGamepad moveMode={moveMode && !mateDraft && !busy && !measurePlanes} pickFaces={measurePlanes || mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} pickLines={measurePlanes} onFit={() => setFit(f => f + 1)} onTogglePersp={() => setPersp(p => !p)} onCancel={() => { if (measurePlanes) { setMeasurePlanes(false); setMeasureItems([]); setMessage("已退出测量"); } else if (moveMode) { setMoveMode(false); setMessage("已退出移动模式"); } }} onHint={setMessage} onSelect={pickComponent} onPickFace={measurePlanes ? pickMeasurePlane : pickMateFace} />
     </Canvas>
     <Feudal3dViewOrientation suspended={recentOpen || arrayOpen || asmShot} onPick={applyAssemblyView} />
