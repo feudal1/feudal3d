@@ -110,6 +110,8 @@ const FEUDAL3D_LAST_JSON = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_last.json");
 const FEUDAL3D_PROJECT_DIRS = ["C:\\my_data\\feudal3d_projects", "E:\\my_data\\feudal3d_projects"];
 /** 最近打开的项目路径。跟 feudal3d_last.json 一样落在 my_data，不进 git，所以别的保存位置也能记下来 */
 const FEUDAL3D_RECENT_JSON = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_recent.json");
+/** 当前打开的装配和零件。落在 my_data，工作助手和独立 Feudal3D 读同一份 */
+const FEUDAL3D_OPEN_JSON = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_open.json");
 const FEUDAL3D_RECENT_MAX = 40;
 
 function feudal3dProjectDirs() {
@@ -233,7 +235,118 @@ async function listFeudal3dProjects() {
   }
   return [...byKey.values()].sort((a, b) => (b.openedAt || b.mtimeMs) - (a.openedAt || a.mtimeMs));
 }
-/** feudal3d 装配项目「打开」待办：外部工具（ZCode 等）POST 快照进来，前端 Feudal3D 页轮询弹出并打开 */
+
+function emptyOpenSession() {
+  return { rev: 0, openedAt: 0, kind: "empty", name: "", path: "", activePartId: "", parts: [] };
+}
+
+function normalizeOpenParts(raw) {
+  if (!Array.isArray(raw)) return [];
+  const parts = [];
+  for (const row of raw) {
+    if (!row || typeof row !== "object") continue;
+    const id = String(row.id ?? "").trim();
+    const name = String(row.name ?? "").trim();
+    if (!id || !name) continue;
+    parts.push({ id, name, partKey: String(row.partKey ?? "") });
+    if (parts.length >= 4000) break;
+  }
+  return parts;
+}
+
+function partsFromAssemblySnapshot(snapshot) {
+  return normalizeOpenParts(
+    (Array.isArray(snapshot?.components) ? snapshot.components : [])
+      .filter((row) => row && !row.assembly)
+      .map((row) => {
+        const rawPath = String(row.path ?? "");
+        const partKey = rawPath.startsWith("feudal3d:") ? rawPath.slice("feudal3d:".length) : rawPath;
+        return { id: row.id, name: row.name, partKey };
+      }),
+  );
+}
+
+function sameOpenSession(a, b) {
+  if (a.kind !== b.kind || a.name !== b.name || a.path !== b.path || a.activePartId !== b.activePartId) return false;
+  if (a.parts.length !== b.parts.length) return false;
+  return a.parts.every((part, index) => {
+    const other = b.parts[index];
+    return part.id === other.id && part.name === other.name && part.partKey === other.partKey;
+  });
+}
+
+async function readOpenSession() {
+  const data = await readJsonFileOrNull(FEUDAL3D_OPEN_JSON);
+  if (!data || typeof data !== "object" || Array.isArray(data)) return emptyOpenSession();
+  const kind = data.kind === "assembly" || data.kind === "part" ? data.kind : "empty";
+  return {
+    rev: Number.isFinite(Number(data.rev)) ? Number(data.rev) : 0,
+    openedAt: Number.isFinite(Number(data.openedAt)) ? Number(data.openedAt) : 0,
+    kind,
+    name: String(data.name ?? ""),
+    path: String(data.path ?? ""),
+    activePartId: String(data.activePartId ?? ""),
+    parts: normalizeOpenParts(data.parts),
+  };
+}
+
+async function writeOpenSession(next) {
+  const prev = await readOpenSession();
+  const candidate = {
+    kind: next.kind === "part" ? "part" : "assembly",
+    name: String(next.name ?? "").slice(0, 200),
+    path: String(next.path ?? ""),
+    activePartId: String(next.activePartId ?? "").slice(0, 200),
+    parts: normalizeOpenParts(next.parts),
+  };
+  if (candidate.kind !== "empty" && prev.kind !== "empty" && sameOpenSession(prev, candidate)) return prev;
+  const session = { rev: prev.rev + 1, openedAt: Date.now(), ...candidate };
+  await writeJsonAtomic(FEUDAL3D_OPEN_JSON, session);
+  if (session.path) await rememberFeudal3dRecentPaths([session.path], session.openedAt);
+  return session;
+}
+
+async function resolveOpenProjectPath(snapshot, requestedPath) {
+  const requested = String(requestedPath ?? "").trim();
+  if (requested && path.isAbsolute(requested) && /\.f3d\.json$/i.test(requested)) return path.resolve(requested);
+  const stem = feudal3dSafeStem(snapshot?.name);
+  return path.join(FEUDAL3D_VIEW_DIR, "feudal3d_projects", `${stem}.f3d.json`);
+}
+
+/** 把外部推来的装配记进打开记录。文件已在磁盘上时不覆盖，页面按路径读取。 */
+async function persistAssemblyOpen(snapshot, requestedPath, activePartId) {
+  const filePath = await resolveOpenProjectPath(snapshot, requestedPath);
+  let exists = false;
+  try {
+    const st = await fs.stat(filePath);
+    exists = st.isFile();
+  } catch {
+    exists = false;
+  }
+  let source = snapshot;
+  if (!exists) {
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    const stored = { ...snapshot, sourcePath: filePath };
+    delete stored.thumbnail;
+    delete stored.thumbnailFile;
+    await fs.writeFile(filePath, JSON.stringify(stored));
+  } else {
+    try {
+      source = JSON.parse(await fs.readFile(filePath, "utf8"));
+    } catch {
+      source = snapshot;
+    }
+  }
+  return writeOpenSession({
+    kind: "assembly",
+    name: String(source?.name || snapshot?.name || path.basename(filePath).replace(/\.f3d\.json$/i, "")),
+    path: filePath,
+    activePartId,
+    parts: partsFromAssemblySnapshot(source),
+  });
+}
+
+/** feudal3d 装配项目「打开」待办：外部工具（ZCode 等）POST 快照进来，同时写入打开记录 */
 let feudal3dOpenRequest = null;
 const feudal3dViewWaiters = [];
 const feudal3dCaptureWaiters = [];
@@ -715,6 +828,37 @@ export async function handleFeudal3dApi(req, res) {
       }
       return true;
     }
+    if (feudal3dPath === "/api/feudal3d-open" && req.method === "GET") {
+      try {
+        const session = await readOpenSession();
+        json(res, 200, { success: true, path: FEUDAL3D_OPEN_JSON, session });
+      } catch (err) {
+        json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err), path: FEUDAL3D_OPEN_JSON });
+      }
+      return true;
+    }
+    if (feudal3dPath === "/api/feudal3d-open" && req.method === "PUT") {
+      try {
+        const body = await readJsonBody(req);
+        const filePath = path.resolve(String(body?.path ?? "").trim());
+        if (!path.isAbsolute(filePath) || !/\.f3d\.json$/i.test(filePath)) {
+          json(res, 400, { success: false, message: "path 须为 .f3d.json 绝对路径" });
+          return true;
+        }
+        const kind = body?.kind === "part" ? "part" : "assembly";
+        const session = await writeOpenSession({
+          kind,
+          name: body?.name,
+          path: filePath,
+          activePartId: body?.activePartId,
+          parts: body?.parts,
+        });
+        json(res, 200, { success: true, path: FEUDAL3D_OPEN_JSON, session });
+      } catch (err) {
+        json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
+      }
+      return true;
+    }
     if (feudal3dPath === "/api/feudal3d-assembly-open" && (req.method === "POST" || req.method === "PUT")) {
       try {
         const body = await readJsonBody(req);
@@ -727,8 +871,9 @@ export async function handleFeudal3dApi(req, res) {
           typeof body.requestId === "string" && body.requestId.trim()
             ? body.requestId.trim()
             : randomUUID();
-        feudal3dOpenRequest = { snapshot, requestedAt: Date.now(), requestId };
-        json(res, 200, { success: true, requestId });
+        const session = await persistAssemblyOpen(snapshot, body?.path, body?.activePartId);
+        feudal3dOpenRequest = { snapshot, requestedAt: Date.now(), requestId, path: session.path };
+        json(res, 200, { success: true, requestId, session });
       } catch (err) {
         json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
       }

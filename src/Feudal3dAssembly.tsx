@@ -16,6 +16,7 @@ import { buildSheetGeometry, sheetSpecToSheetPart, type Feudal3dSheetSpec } from
 import { copyFeudal3dText, feudal3dPartNameOf } from "./feudal3dLog";
 import { getElectronApi } from "./electronApi";
 import { getFeudal3dProjectFilePath, noteFeudal3dFileStat, readFeudal3dProjectText, rememberFeudal3dProjectFileFromInput, savePastedFeudal3dProject, setFeudal3dProjectFilePath, writeFeudal3dProjectJson } from "./feudal3dProjectFile";
+import { partsFromAssembly, saveFeudal3dOpenSession, type Feudal3dOpenSession } from "./feudal3dOpenSession";
 import Feudal3dRecentProjectsDialog from "./Feudal3dRecentProjectsDialog";
 import Feudal3dRegionScreenshot from "./Feudal3dRegionScreenshot";
 import { registerScreenshotRegionPicker } from "./feudal3dScreenshotPicker";
@@ -2746,7 +2747,7 @@ function lockedMoveChannels(s: AssemblySnapshot, selectedId: string, respectMate
 /** 模块重载时把已打开的层级树收起一次，页面上只留「更多」 */
 let closeAsmLevelOnLoad = true;
 
-export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=false, incomingSnapshot, onIncomingConsumed, initialRecentOpen=false, onLiveSnapshot, onCopyModel, onPasteModel }: { onClose: () => void; onOpenPart?: (part: Feudal3dPartHandoff) => void; captureOnOpen?:boolean; incomingSnapshot?: unknown; onIncomingConsumed?: () => void; initialRecentOpen?: boolean; onLiveSnapshot?: (snapshot: AssemblySnapshot | null) => void; onCopyModel?: () => void; onPasteModel?: () => void }) {
+export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=false, incomingSnapshot, onIncomingConsumed, initialRecentOpen=false, onLiveSnapshot, onCopyModel, onPasteModel, focusPartId="", onOpenRecorded }: { onClose: () => void; onOpenPart?: (part: Feudal3dPartHandoff) => void; captureOnOpen?:boolean; incomingSnapshot?: unknown; onIncomingConsumed?: () => void; initialRecentOpen?: boolean; onLiveSnapshot?: (snapshot: AssemblySnapshot | null) => void; onCopyModel?: () => void; onPasteModel?: () => void; focusPartId?: string; onOpenRecorded?: (session: Feudal3dOpenSession) => void }) {
   const [snapshot, setSnapshot] = useState<AssemblySnapshot | null>(null);
   const [root, setRoot] = useState<THREE.Group | null>(null);
   const [busy, setBusy] = useState(false); const [message, setMessage] = useState("正在读取已保存的装配…");
@@ -2814,6 +2815,24 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     setFeudal3dProjectFilePath(t);
     setProjectFilePath(t);
   }
+  const onOpenRecordedRef = useRef(onOpenRecorded);
+  onOpenRecordedRef.current = onOpenRecorded;
+  async function recordOpen(snap: AssemblySnapshot, activePartId: string) {
+    const filePath = getFeudal3dProjectFilePath();
+    if (!/\.f3d\.json$/i.test(filePath)) return;
+    try {
+      const session = await saveFeudal3dOpenSession({
+        kind: "assembly",
+        name: snap.name || "未命名项目",
+        path: filePath,
+        activePartId,
+        parts: partsFromAssembly(snap),
+      });
+      onOpenRecordedRef.current?.(session);
+    } catch (err) {
+      setMessage(`打开记录没写上：${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
   useEffect(()=>()=>{root?.traverse(o=>{if(o instanceof THREE.Mesh){for(const m of Array.isArray(o.material)?o.material:[o.material])m.dispose();}});},[root]);
   useEffect(() => () => {
     solidClient.current.dispose("装配视图已关闭");
@@ -2824,6 +2843,22 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const onLiveSnapshotRef = useRef(onLiveSnapshot);
   onLiveSnapshotRef.current = onLiveSnapshot;
   useEffect(() => { snapshotRef.current = snapshot; onLiveSnapshotRef.current?.(snapshot); }, [snapshot]);
+  useEffect(() => {
+    if (!focusPartId || !snapshot?.components.some((row) => row.id === focusPartId)) return;
+    setSelected((current) => (current === focusPartId ? current : focusPartId));
+  }, [focusPartId, snapshot]);
+  const selectionReadyRef = useRef(false);
+  const openPartSig = snapshot?.components.filter((row) => !row.assembly).map((row) => row.id).join(",") ?? "";
+  useEffect(() => {
+    if (!snapshot || !openPartSig) return;
+    if (!selectionReadyRef.current) {
+      selectionReadyRef.current = true;
+      return;
+    }
+    const activePartId = selected;
+    const timer = window.setTimeout(() => { void recordOpen(snapshot, activePartId); }, 300);
+    return () => window.clearTimeout(timer);
+  }, [selected, openPartSig]);
   useEffect(() => {
     const covered = (id: string) => {
       for (const h of hidden) if (id === h || id.startsWith(h + "/")) return true;
@@ -3233,6 +3268,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
         const snap = validate(incomingSnapshot);
         await accept(snap);
         if (/\.f3d\.json$/i.test(snap.sourcePath)) rememberProjectPath(snap.sourcePath);
+        await recordOpen(snap, focusPartId);
         if (alive) setMessage("已通过接口打开项目");
       } catch (e) {
         if (alive) setMessage(`接口打开项目失败：${String(e)}`);
@@ -3263,6 +3299,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       const saved = await savePastedFeudal3dProject(next, name);
       await accept(next);
       setProjectFilePath(saved.path);
+      await recordOpen(next, "");
       setMultiSelectedIds(new Set());
       setMultiSelectMode(false);
       setSelectedMateIds(new Set());
@@ -3298,8 +3335,10 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     try {
       const text = await readFeudal3dProjectText(p);
       await noteFeudal3dFileStat(p);
-      await accept(validate(JSON.parse(text)));
+      const snap = validate(JSON.parse(text));
+      await accept(snap);
       rememberProjectPath(p);
+      await recordOpen(snap, "");
       setRecentOpen(false);
       setMessage(`已打开 ${p}`);
     } catch (e) {
@@ -4259,7 +4298,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     <Feudal3dGamepadCrosshair />
     <Feudal3dGamepadMenuOverlay />
     <Feudal3dGamepadRadialOverlay />
-    <input hidden ref={upload} type="file" accept=".json,.f3d.json" onChange={async e => { try { const f = e.target.files?.[0]; if (f) { rememberFeudal3dProjectFileFromInput(f); const disk = getFeudal3dProjectFilePath(); if (disk) setProjectFilePath(disk); await accept(validate(JSON.parse(await f.text()))); setMessage(disk ? `已打开 ${disk}` : "已打开项目（未拿到磁盘路径，DXF 无法写到 f3d 同目录）"); } } catch (err) { setMessage(String(err)); } e.target.value = ""; }} />
+    <input hidden ref={upload} type="file" accept=".json,.f3d.json" onChange={async e => { try { const f = e.target.files?.[0]; if (f) { rememberFeudal3dProjectFileFromInput(f); const disk = getFeudal3dProjectFilePath(); if (disk) setProjectFilePath(disk); const snap = validate(JSON.parse(await f.text())); await accept(snap); if (disk) await recordOpen(snap, ""); setMessage(disk ? `已打开 ${disk}` : "已打开项目（未拿到磁盘路径，DXF 无法写到 f3d 同目录）"); } } catch (err) { setMessage(String(err)); } e.target.value = ""; }} />
     {recentOpen ? <Feudal3dRecentProjectsDialog busy={busy} onClose={() => setRecentOpen(false)} onOpen={(p) => { void openProjectAt(p); }} /> : null}
     {arrayOpen ? <div style={{ position: "absolute", inset: 0, zIndex: 100, background: "#0f172a66", display: "grid", placeItems: "center", padding: 16 }}>
       <div style={{ ...cardStyle, width: 390, maxWidth: "100%", maxHeight: "90%", overflow: "auto", padding: 14 }}>

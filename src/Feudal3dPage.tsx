@@ -26,7 +26,8 @@ import { Feudal3dStandaloneView } from "./endfield/Feudal3dStandaloneView";
 import { clearFeudal3dMeshHandoff, FEUDAL3D_EDIT_EVENT, peekFeudal3dMesh, takeFeudal3dEdit, type Feudal3dEditRequest } from "./endfield/showInFeudal3d";
 import { getFeudal3dLog, subscribeFeudal3dLog, appendFeudal3dLog, copyFeudal3dText, feudal3dPartNameOf } from "./feudal3dLog";
 import { FEUDAL3D_VIEW_EVENT, setAgentPageState, type Feudal3dView } from "./agentPageApi";
-import { FEUDAL3D_DEMO_DOCUMENT, feudal3dAssemblyOpenApiUrl, loadLastFeudal3dDocument, saveLastFeudal3dDocument } from "./feudal3dDocument";
+import { FEUDAL3D_DEMO_DOCUMENT, loadLastFeudal3dDocument, saveLastFeudal3dDocument } from "./feudal3dDocument";
+import { loadFeudal3dOpenSession, openSessionProjectSig, type Feudal3dOpenSession } from "./feudal3dOpenSession";
 import { onDocChanged } from "./docBus";
 import { sheetKFactor } from "./feudal3dSheet";
 import {
@@ -48,7 +49,7 @@ import {
   thumbnailFromProject,
   type Feudal3dClipboardProject,
 } from "./feudal3dClipboard";
-import { savePastedFeudal3dProject, setFeudal3dProjectFilePath } from "./feudal3dProjectFile";
+import { readFeudal3dProjectText, savePastedFeudal3dProject, setFeudal3dProjectFilePath } from "./feudal3dProjectFile";
 
 /**
  * Feudal3D：自研三维建模页（面向平板触摸操作）。
@@ -1074,6 +1075,9 @@ export default function Feudal3dPage() {
   const [clipNote, setClipNote] = useState("");
   const liveProjectRef = useRef<AssemblySnapshot | null>(null);
   const [assemblyIncoming, setAssemblyIncoming] = useState<unknown>(null);
+  const [openFocusPartId, setOpenFocusPartId] = useState("");
+  const [openBooted, setOpenBooted] = useState(false);
+  const appliedOpenSigRef = useRef("");
   const [nativePart,setNativePart]=useState<Feudal3dPartHandoff|null>(null);
   const nativeActions = useRef<NativePartActions | null>(null);
   const [nativeSnap, setNativeSnap] = useState<NativePartSnap | null>(null);
@@ -1406,16 +1410,37 @@ export default function Feudal3dPage() {
 
   useEffect(() => {
     let alive = true;
-    const timer = window.setInterval(async () => {
+    let pulling = false;
+    const pull = async () => {
+      if (pulling) return;
+      pulling = true;
       try {
-        const res = await fetch(feudal3dAssemblyOpenApiUrl());
-        const data = (await res.json()) as { command?: string; snapshot?: unknown; requestId?: string };
-        if (!alive || data?.command !== "openAssemblyProject" || !data.snapshot) return;
-        window.dispatchEvent(new CustomEvent("feudal3d-open-assembly", { detail: data }));
+        const session = await loadFeudal3dOpenSession();
+        if (!alive || !session?.path || session.kind === "empty") return;
+        const sig = openSessionProjectSig(session);
+        if (sig !== appliedOpenSigRef.current) {
+          const text = await readFeudal3dProjectText(session.path);
+          if (!alive) return;
+          const project = JSON.parse(text) as { sourcePath?: string };
+          if (!/\.f3d\.json$/i.test(String(project.sourcePath ?? ""))) project.sourcePath = session.path;
+          appliedOpenSigRef.current = sig;
+          setNativePart(null);
+          setPendingPart(null);
+          setCaptureAssembly(false);
+          setAssemblyIncoming(project);
+          setAssemblyOpen(true);
+        }
+        const nextFocus = session.activePartId || "";
+        setOpenFocusPartId((current) => (current === nextFocus ? current : nextFocus));
       } catch {
-        /* server 未启动时静默 */
+        /* 打开记录暂时读不到时保持当前画面 */
+      } finally {
+        pulling = false;
+        if (alive) setOpenBooted(true);
       }
-    }, 2000);
+    };
+    void pull();
+    const timer = window.setInterval(() => { void pull(); }, 2000);
     return () => { alive = false; window.clearInterval(timer); };
   }, []);
 
@@ -2027,12 +2052,17 @@ export default function Feudal3dPage() {
           }}
         />
       ) : null}
-      {assemblyOpen && (
+      {openBooted && assemblyOpen && (
         <Feudal3dAssembly
           captureOnOpen={captureAssembly}
           incomingSnapshot={assemblyIncoming}
           onIncomingConsumed={() => setAssemblyIncoming(null)}
           initialRecentOpen={recentOnAssembly}
+          focusPartId={openFocusPartId}
+          onOpenRecorded={(session: Feudal3dOpenSession) => {
+            appliedOpenSigRef.current = openSessionProjectSig(session);
+            setOpenFocusPartId(session.activePartId || "");
+          }}
           onLiveSnapshot={(snap) => { liveProjectRef.current = snap; }}
           onCopyModel={() => { void copyModel(); }}
           onPasteModel={() => { void pasteModel(); }}
