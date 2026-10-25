@@ -30,7 +30,12 @@ export function setFeudal3dProjectFilePath(filePath: string): void {
 const RECENT_KEY = "feudal3d-recent-projects";
 const RECENT_MAX = 40;
 /** 项目文件常驻目录；窗口里和「最近打开」合并，按修改时间补上没记进列表的文件 */
-const PROJECT_DIRS = ["C:\\my_data\\feudal3d_projects", "E:\\my_data\\feudal3d_projects"];
+const PROJECT_DIRS = [
+  "C:\\my_data\\feudal3d_projects",
+  "E:\\my_data\\feudal3d_projects",
+  "E:\\code\\ts-assistant\\models\\四旋翼",
+  "E:\\code\\ts-assistant\\models\\简易机器人",
+];
 
 export type Feudal3dRecentEntry = { path: string; openedAt: number };
 

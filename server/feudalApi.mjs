@@ -106,8 +106,9 @@ const FEUDAL3D_VIEW_DIR = (process.env.SW_DATA_DIR ?? "E:\\my_data").trim() || "
 const FEUDAL3D_VIEW_IMAGE = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_view.png");
 const FEUDAL3D_VIEW_JSON = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_view.json");
 const FEUDAL3D_LAST_JSON = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_last.json");
-/** 浏览器没有本机读盘能力时，经 chat-proxy 列出这两处的 .f3d.json */
+/** 浏览器没有本机读盘能力时，经 chat-proxy 列出这几处的 .f3d.json。models 与 ts-assistant 仓库放在一起。 */
 const FEUDAL3D_PROJECT_DIRS = ["C:\\my_data\\feudal3d_projects", "E:\\my_data\\feudal3d_projects"];
+const FEUDAL3D_MODELS_DIR = path.resolve(__dirname, "../../ts-assistant/models");
 /** 最近打开的项目路径。跟 feudal3d_last.json 一样落在 my_data，不进 git，所以别的保存位置也能记下来 */
 const FEUDAL3D_RECENT_JSON = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_recent.json");
 /** 当前打开的装配和零件。落在 my_data，工作助手和独立 Feudal3D 读同一份 */
@@ -116,9 +117,40 @@ const FEUDAL3D_RECENT_MAX = 40;
 
 function feudal3dProjectDirs() {
   const local = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_projects");
-  const dirs = [...FEUDAL3D_PROJECT_DIRS];
+  const dirs = [...FEUDAL3D_PROJECT_DIRS, FEUDAL3D_MODELS_DIR];
   if (!dirs.some((dir) => path.resolve(dir).toLowerCase() === path.resolve(local).toLowerCase())) dirs.push(local);
   return dirs;
+}
+
+/** 目录本身和下一层子目录里的 .f3d.json。模型按项目分子目录时也能被列出来。 */
+async function collectFeudal3dProjectFiles(dir, visit) {
+  let entries;
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  const nested = [];
+  for (const ent of entries) {
+    const filePath = path.join(dir, ent.name);
+    if (ent.isDirectory()) {
+      nested.push(filePath);
+      continue;
+    }
+    if (ent.isFile() && /\.f3d\.json$/i.test(ent.name)) await visit(filePath);
+  }
+  for (const sub of nested) {
+    let names;
+    try {
+      names = await fs.readdir(sub, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const ent of names) {
+      if (!ent.isFile() || !/\.f3d\.json$/i.test(ent.name)) continue;
+      await visit(path.join(sub, ent.name));
+    }
+  }
 }
 
 function feudal3dSafeStem(name) {
@@ -167,22 +199,9 @@ async function ensureFeudal3dRecentDoc() {
   }
   const seeded = [];
   for (const dir of feudal3dProjectDirs()) {
-    let names;
-    try {
-      names = await fs.readdir(dir);
-    } catch {
-      continue;
-    }
-    for (const name of names) {
-      if (!/\.f3d\.json$/i.test(name)) continue;
-      const filePath = path.join(dir, name);
-      try {
-        const st = await fs.stat(filePath);
-        if (st.isFile()) seeded.push({ path: filePath, openedAt: 0 });
-      } catch {
-        /* 跳过 */
-      }
-    }
+    await collectFeudal3dProjectFiles(dir, async (filePath) => {
+      seeded.push({ path: filePath, openedAt: 0 });
+    });
   }
   await writeFeudal3dRecentDoc(seeded);
 }
@@ -206,23 +225,15 @@ async function listFeudal3dProjects() {
   };
   for (const row of await readFeudal3dRecentDoc()) put(row.path, { openedAt: row.openedAt });
   for (const dir of feudal3dProjectDirs()) {
-    let names;
-    try {
-      names = await fs.readdir(dir);
-    } catch {
-      continue;
-    }
-    for (const name of names) {
-      if (!/\.f3d\.json$/i.test(name)) continue;
-      const filePath = path.join(dir, name);
+    await collectFeudal3dProjectFiles(dir, async (filePath) => {
       try {
         const st = await fs.stat(filePath);
-        if (!st.isFile()) continue;
+        if (!st.isFile()) return;
         put(filePath, { mtimeMs: st.mtimeMs, size: st.size, exists: true });
       } catch {
         /* 跳过读不到的文件 */
       }
-    }
+    });
   }
   for (const row of [...byKey.values()]) {
     if (row.mtimeMs) continue;
