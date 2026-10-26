@@ -2,6 +2,7 @@ import {groupCadFaces,type CadSurface} from "./feudal3dFaces";
 import { circularOutline, leadAwayFrom, regionAtPoint, sketchRegions, type SketchRegion } from "./sketchRegions";
 import { applyDimKey, evalDimExpr, sanitizeDimExpr } from "./dimExpr";
 import {bodyGeometry, copyNativeBody, frameNormal, nativeFeatureOnPlane, offsetExtrudeStart, signedExtrudeDepth, type NativeBody,type NativeOperation} from "./feudal3dNative";
+import { operationHighlightGeometry } from "./feudal3dFeatureHighlight";
 import {subtractGeometry} from "./feudal3dCsg";
 import { sprocketGeometry, sprocketLoop, sprocketTipRadius, SPROCKET_08B } from "./feudal3dSprocket";
 import type {Feudal3dBodyPick} from "./Feudal3dBodyEditor";
@@ -1189,6 +1190,8 @@ export class Feudal3dEngine {
   private nativePick: ((pick:Feudal3dBodyPick)=>void) | null = null;
   /** 双击零件特征面：在模型上画出可点的尺寸，不弹参数窗 */
   private nativeDim: { body: number; opId?: string } | null = null;
+  /** 查看某个凸台/切除时，叠在模型上的这块特征自己的范围（与装配里点特征行相同） */
+  private nativeFeatureOverlay: THREE.Mesh | null = null;
   /** 双击零件特征面：只通知要改哪个特征，不进入草图 */
   private nativeFeatureEdit: ((pick: { body: number; opId?: string }) => void) | null = null;
   setNativeFeatureEdit(callback: ((pick: { body: number; opId?: string }) => void) | null) { this.nativeFeatureEdit = callback; }
@@ -1304,8 +1307,10 @@ export class Feudal3dEngine {
   private snapshotSolidSizes(): Feudal3dSolidSize[] {
     const solids = this.modelSolids();
     const out: Feudal3dSolidSize[] = [];
-    solids.forEach((solid, index) => {
+    solids.forEach((solid, listIndex) => {
       const size = aabbSizeMm(solid.mesh.geometry);
+      const bodyIndex = solid.mesh.userData.bodyIndex;
+      const index = typeof bodyIndex === "number" ? bodyIndex : listIndex;
       if (size) out.push({ name: this.meshExportName(solid, index), size, index });
     });
     return out;
@@ -2472,6 +2477,9 @@ export class Feudal3dEngine {
   private beginSketchEdit(onOrigin: boolean) {
     if (!this.sketch) return;
     if (this.moveMode) this.setMoveMode(false);
+    this.nativeDim = null;
+    this.clearNativeFeatureOverlay();
+    this.refreshNativeBodyHighlight();
     this.sketchIntent = "edit";
     this.dimDatum = null;
     this.dimEndDrag = null;
@@ -3991,13 +3999,63 @@ export class Feudal3dEngine {
   }
 
   private refreshNativeBodyHighlight() {
+    const viewing = this.mode === "select" ? this.nativeDim : null;
     for (const solid of this.nativeSolids) {
       const material = solid.mesh.material as THREE.MeshStandardMaterial;
       const index = solid.mesh.userData.bodyIndex;
+      const whole = !!viewing && viewing.opId == null && viewing.body === index;
       const on = typeof index === "number" && this.selectedBodyIndexes.includes(index);
-      material.emissive.set("#f59e0b");
-      material.emissiveIntensity = on ? 0.35 : 0;
+      material.emissive.set(whole ? "#1d4ed8" : "#f59e0b");
+      material.emissiveIntensity = whole ? 0.85 : on ? 0.35 : 0;
     }
+  }
+
+  private clearNativeFeatureOverlay() {
+    const overlay = this.nativeFeatureOverlay;
+    if (!overlay) return;
+    overlay.parent?.remove(overlay);
+    overlay.traverse((obj) => {
+      const item = obj as THREE.Mesh;
+      if (obj !== overlay) item.geometry?.dispose();
+      const mat = item.material;
+      if (mat && !Array.isArray(mat)) mat.dispose();
+    });
+    overlay.geometry.dispose();
+    this.nativeFeatureOverlay = null;
+  }
+
+  /** 查看追加特征时画出它自己的体积。基体整件改用蓝色发光，避免和实体网格重合闪烁。 */
+  private syncNativeFeatureOverlay() {
+    const target = this.mode === "select" ? this.nativeDim : null;
+    if (!target?.opId) return;
+    const body = this.nativeBodies[target.body];
+    const solid = this.nativeSolids[target.body];
+    const op = body?.operations?.find((item) => item.id === target.opId);
+    if (!op || !solid) return;
+    let geo: THREE.BufferGeometry | null = null;
+    try { geo = operationHighlightGeometry(op); } catch { geo = null; }
+    if (!geo) return;
+    const overlay = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+      color: "#2563eb",
+      transparent: true,
+      opacity: 0.72,
+      depthTest: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    }));
+    overlay.raycast = () => {};
+    overlay.renderOrder = 3;
+    overlay.userData.isFeatureFocus = true;
+    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 25), new THREE.LineBasicMaterial({ color: "#1e3a8a", transparent: true, depthTest: true, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }));
+    edges.raycast = () => {};
+    edges.userData.isFeatureFocus = true;
+    overlay.add(edges);
+    solid.mesh.add(overlay);
+    this.nativeFeatureOverlay = overlay;
   }
 
   /** 取消选择（仅选择模式）：面、实体与基准面一并清掉 */
@@ -8478,6 +8536,7 @@ export class Feudal3dEngine {
 
   /** 重建尺寸标注：选择模式下选中特征 → 显示该特征的标注；草图/拉伸态显示当前图元标注 */
   private updateDims() {
+    this.clearNativeFeatureOverlay();
     for (const child of [...this.dimGroup.children]) {
       this.dimGroup.remove(child);
       const obj = child as THREE.Mesh | THREE.Line;
@@ -8490,6 +8549,7 @@ export class Feudal3dEngine {
     this.dimEndHandles = [];
     if (this.mode === "measure") {
       this.buildMeasureDims();
+      this.refreshNativeBodyHighlight();
       this.dimsActive = this.dimGroup.children.length > 0 || this.dimLabels.length > 0;
       this.dimGroup.visible = this.dimsActive;
       this.paintDimEndHandles();
@@ -8501,6 +8561,7 @@ export class Feudal3dEngine {
         : null;
     if (feat) {
       this.buildFeatureDims(feat);
+      this.refreshNativeBodyHighlight();
       this.dimsActive = this.dimGroup.children.length > 0 || this.dimLabels.length > 0;
       this.dimGroup.visible = this.dimsActive;
       this.paintDimEndHandles();
@@ -8508,11 +8569,14 @@ export class Feudal3dEngine {
     }
     if (this.mode === "select" && this.nativeDim) {
       this.buildNativeDims();
+      this.syncNativeFeatureOverlay();
+      this.refreshNativeBodyHighlight();
       this.dimsActive = this.dimGroup.children.length > 0 || this.dimLabels.length > 0;
       this.dimGroup.visible = this.dimsActive;
       this.paintDimEndHandles();
       return;
     }
+    this.refreshNativeBodyHighlight();
     // 草图模式下：点到线/面选中后才显示尺寸（拉伸等编辑态保持常显）
     const sketchSelected = this.sketchHasSelection();
     const show =

@@ -1,6 +1,8 @@
 import {useEffect,useRef,useState,type MutableRefObject} from "react";
+import type {BufferGeometry} from "three";
 import {type Feudal3dEngine,type Feudal3dMode,type Feudal3dSolidSize,type Feudal3dTool} from "./feudal3dEngine";
-import {formatAabbMm} from "./feudal3d3mf";
+import {aabbSizeMm, formatAabbMm} from "./feudal3d3mf";
+import {operationHighlightGeometry} from "./feudal3dFeatureHighlight";
 import {loadCurrentProject,save,type Feudal3dPartHandoff} from "./Feudal3dAssembly";
 import {getFeudal3dProjectFilePath,publishOpenFeudal3dProject} from "./feudal3dProjectFile";
 import {bodyGeometry,copyNativeBody,extrudeDepthSign,frameNormal,offsetExtrudeStart,signedExtrudeDepth,toggleNativeOperationKind,translateNativeBody,type NativeBody,type NativeOperation,type NativeSketchPrim} from "./feudal3dNative";
@@ -14,6 +16,31 @@ import {Feudal3dSolidClient} from "./feudal3dSolidClient";
 export type NativePartNodeSnap = { id: string; body: number; name: string; type: string; hasOp: boolean; size?: string; depth?: number; lengthMm?: number; depthSign?: 1 | -1; planeOffset?: number; sketch?: boolean; detail?: string };
 
 function trimMm(v: number) { return String(Math.round(v * 10) / 10); }
+function loopRangeText(loops: number[][][] | undefined): string {
+  const loop = loops?.[0];
+  if (!loop || loop.length < 3) return "";
+  const xs = loop.map((p) => p[0]);
+  const ys = loop.map((p) => p[1]);
+  const x0 = Math.min(...xs);
+  const x1 = Math.max(...xs);
+  const y0 = Math.min(...ys);
+  const y1 = Math.max(...ys);
+  const cx = (x0 + x1) / 2;
+  const cy = (y0 + y1) / 2;
+  const radii = loop.map((p) => Math.hypot(p[0] - cx, p[1] - cy));
+  const r = radii.reduce((a, b) => a + b, 0) / radii.length;
+  const circle = loop.length >= 12 && Math.max(...radii) - Math.min(...radii) < Math.max(0.004, r * 0.001);
+  return circle ? `圆 ⌀${trimMm(r * 2)}` : `${trimMm(x1 - x0)} × ${trimMm(y1 - y0)}`;
+}
+function geometryExtent(geometry: BufferGeometry | null): [number, number, number] | null {
+  if (!geometry) return null;
+  try { return aabbSizeMm(geometry); }
+  finally { geometry.dispose(); }
+}
+function operationExtent(op: NativeOperation): [number, number, number] | null {
+  try { return geometryExtent(operationHighlightGeometry(op)); }
+  catch { return null; }
+}
 function sketchPrimDetail(prim: NativeSketchPrim): string {
   if (prim.kind === "rect") return `矩形 ${trimMm(prim.w)} × ${trimMm(prim.h)}`;
   if (prim.kind === "circle") return `圆 ⌀${trimMm(prim.r * 2)}`;
@@ -26,8 +53,11 @@ function opHasSketch(op: NativeOperation) { return !!(op.profile || op.sketchPri
 function sketchDetail(body: NativeBody, op?: NativeOperation): string {
   if (op?.sketchPrim) return sketchPrimDetail(op.sketchPrim);
   if (!op && body.type === "sprocket") return `链轮 ${body.teeth} 齿`;
-  const loops = op?.profile?.loops.length ?? (body.type === "extrusion" ? body.loops.length : body.type === "revolve" ? 1 : 0);
-  return loops > 1 ? `${loops} 个轮廓` : "轮廓";
+  const loops = op?.profile?.loops ?? (body.type === "extrusion" ? body.loops : body.type === "revolve" ? [body.profile] : undefined);
+  const span = loopRangeText(loops);
+  const count = loops?.length ?? 0;
+  if (count > 1) return span ? `${count} 个轮廓 · ${span}` : `${count} 个轮廓`;
+  return span || "轮廓";
 }
 type PartTreeNode = { id: string; body: number; name: string; type: string; hasOp: boolean; op?: string; sketch?: boolean; depth?: number; lengthMm?: number; depthSign?: 1 | -1; planeOffset?: number; detail?: string };
 function bodyLengthMm(body: NativeBody): number | undefined {
@@ -327,8 +357,11 @@ export default function Feudal3dNativePartEditor({part,engine,onClose,mode,tool,
     canUndo: history.current.undo.length > 0,
     canRedo: history.current.redo.length > 0,
     nodes: nodes.map(n => {
-      const size = n.id.startsWith("base:") ? solidSizes.find(item => item.index === n.body) : undefined;
-      return { id: n.id, body: n.body, name: n.name, type: n.type, hasOp: n.hasOp, size: size ? formatAabbMm(size.size) : undefined, depth: n.depth, lengthMm: n.lengthMm, depthSign: n.depthSign, planeOffset: n.planeOffset, sketch: n.sketch, detail: n.detail };
+      const body = bodies[n.body];
+      const solid = n.id.startsWith("base:") ? solidSizes.find(item => item.index === n.body) : undefined;
+      const op = !n.sketch && n.op && body ? body.operations?.find(item => item.id === n.op) : undefined;
+      const extent = solid?.size ?? (op ? operationExtent(op) : null);
+      return { id: n.id, body: n.body, name: n.name, type: n.type, hasOp: n.hasOp, size: extent ? `包围框 ${formatAabbMm(extent)}` : undefined, depth: n.depth, lengthMm: n.lengthMm, depthSign: n.depthSign, planeOffset: n.planeOffset, sketch: n.sketch, detail: n.detail };
     }),
     code: JSON.stringify(bodies.map(b => b.type === "importedBody" ? { type: b.type, name: b.name, scale: b.scale, operations: b.operations } : b), null, 2),
   } satisfies NativePartSnap);

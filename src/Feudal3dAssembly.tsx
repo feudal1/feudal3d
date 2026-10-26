@@ -12,6 +12,7 @@ import type { Feudal3dLoadSpec } from "./feudal3dEngine";
 import { bodyGeometry, copyNativeBody, inside, kindName, matrixToTransformSI, reconstructBody, worldMatrix, type NativeBody, type NativeOperation, type SourceMesh } from "./feudal3dNative";
 import { Feudal3dSolidClient } from "./feudal3dSolidClient";
 import { groupCoplanarFaces, mateFacesOf, prepareCadDisplay, type CadSurface } from "./feudal3dFaces";
+import { refFacesOf, worldRefSurface } from "./feudal3dReferenceMeasure";
 import { buildSheetGeometry, sheetSpecToSheetPart, type Feudal3dSheetSpec } from "./feudal3dSheet";
 import { matchesSheetFeature, type SheetHistoryFeature } from "./feudal3dSheetFeatures";
 import { loopHighlightGeometry, operationHighlightGeometry, partialFeatureGeometry } from "./feudal3dFeatureHighlight";
@@ -36,7 +37,7 @@ type MoveChannel = "tx" | "ty" | "tz" | "rx" | "ry" | "rz";
 type Direction = MoveChannel;
 type MateEntity = { componentId: string; type: string; parametersSI?: number[]; surfaceParametersSI?: number[]; parametersFrame?: "world" | "local"; persistentReference?: string; reportedType?: number; referenceUnavailable?: boolean; surfaceType?: number; bodyIndex?: number; faceId?: number };
 type Mate = { id: string; scope: string; name: string; type: string; alignment: string; suppressed: boolean; dimensionSI?: number; entities: MateEntity[] };
-type MateFacePick = { componentId: string; bodyIndex: number; faceId: number; kind: CadSurface["kind"]; parametersSI: number[] };
+type MateFacePick = { componentId: string; bodyIndex: number; faceId: number; kind: CadSurface["kind"]; parametersSI: number[]; radiusMm?: number };
 type PartRow = { bodies?: number; mesh?: SourceMesh; bodyMeshes?:SourceMesh[]; nativeBodies?:NativeBody[]; sheet?: Feudal3dSheetSpec; cylinders?: { axisM: number[]; centerM: number[]; rMm: number; lenMm: number }[] };
 export type AssemblySnapshot = {
   format: "feudal3d-assembly-2";
@@ -1398,7 +1399,11 @@ function partFeatureRows(fitted: FittedPart, activePick: FeatureFocus | null, on
   (fitted.nativeBodies ?? []).forEach((body, i) => {
     const size = evaluatedSizeMm(body.evaluated?.positions);
     const bodyName = body.name?.trim() || `实体 ${i + 1}`;
-    rows.push(row(`b${i}`, false, { bodyIndex: i }, <>{i + 1}. {bodyName} · {bodyTypeText(body)}{size ? ` · 包围框 ${formatAabbMm(size)}` : ""}</>, bodyName, () => size));
+    const bodyOn = sameFeaturePick(activePick, { bodyIndex: i });
+    rows.push(row(`b${i}`, false, { bodyIndex: i }, <>
+      <span style={{ display: "block" }}>{i + 1}. {bodyName} · {bodyTypeText(body)}</span>
+      {bodyOn && size ? <span style={{ display: "block", fontSize: 10.5, fontWeight: 500, lineHeight: 1.35 }}>包围框 {formatAabbMm(size)}</span> : null}
+    </>, bodyName, () => size));
     if (body.type === "extrusion") body.loops.forEach((_, j) => {
       const label = sketchLoopLabel(body.loops, j);
       rows.push(row(`b${i}l${j}`, true, { bodyIndex: i, loopIndex: j }, <>└ 草图 · {label}{(body.suppressedLoops ?? []).includes(j) ? "（已填回）" : ""}</>, `草图 · ${label}`, () => geometrySizeMm(loopHighlightGeometry(body, j))));
@@ -1447,6 +1452,32 @@ function cadMesh(geometry: THREE.BufferGeometry, material: THREE.Material, tint?
   lines.raycast = () => {};
   mesh.add(lines);
   return mesh;
+}
+
+/** 圆柱面按参考窗口的光滑分组上色；配合平面仍走共面分组。 */
+function paintRefFace(mesh: THREE.Mesh, faceId: number, css: string) {
+  const attr = mesh.geometry.getAttribute("color") as THREE.BufferAttribute | undefined;
+  if (!attr || mesh.geometry.getIndex()) return;
+  const grouped = refFacesOf(mesh.geometry);
+  const c = new THREE.Color(css);
+  for (let t = 0; t < grouped.triFace.length; t++) {
+    if (grouped.triFace[t] !== faceId) continue;
+    for (let v = 0; v < 3; v++) attr.setXYZ(t * 3 + v, c.r, c.g, c.b);
+  }
+  attr.needsUpdate = true;
+}
+
+function refFaceOutline(mesh: THREE.Mesh, faceId: number, css: string): THREE.LineSegments | null {
+  const face = refFacesOf(mesh.geometry).faces.get(faceId);
+  if (!face?.tris.length) return null;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(face.tris.slice(), 3));
+  const lines = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 28), new THREE.LineBasicMaterial({ color: css, depthTest: false, transparent: true }));
+  geo.dispose();
+  lines.userData.isMateFaceOutline = true;
+  lines.raycast = () => {};
+  lines.renderOrder = 5;
+  return lines;
 }
 
 function paintMeshFaces(mesh: THREE.Mesh, faces: number[], css: string) {
@@ -1673,9 +1704,68 @@ function planeLineMm(face: MateFacePick, line: MeasureLine): { mm: number; cross
   return { mm: Math.min(Math.abs(da), Math.abs(db)), crossed: false };
 }
 
+/** 点中的三角若属于圆柱面，按参考窗口同一套分组取出整段圆柱（半径为毫米）。 */
+function cylinderMeasureFace(mesh: THREE.Mesh, faceIndex: number): MateFacePick | null {
+  const componentId = String(mesh.userData.componentId || "");
+  if (!componentId) return null;
+  const faces = refFacesOf(mesh.geometry);
+  if (faceIndex < 0 || faceIndex >= faces.triFace.length) return null;
+  const faceId = faces.triFace[faceIndex];
+  const face = faces.faces.get(faceId);
+  if (!face || face.surface.kind !== "cylinder") return null;
+  mesh.updateWorldMatrix(true, false);
+  const world = worldRefSurface(mesh, face.surface);
+  if (world.kind !== "cylinder" || !(world.radius > 0)) return null;
+  return {
+    componentId,
+    bodyIndex: Number(mesh.userData.bodyIndex ?? 0),
+    faceId,
+    kind: "cylinder",
+    radiusMm: world.radius,
+    parametersSI: [...world.origin.toArray().map(v => v / 1000), ...world.axis.toArray()],
+  };
+}
+
+function faceCylinderMm(face: MateFacePick): { origin: THREE.Vector3; axis: THREE.Vector3; radius: number } | null {
+  if (face.kind !== "cylinder" || !(face.radiusMm && face.radiusMm > 0) || face.parametersSI.length < 6) return null;
+  const axis = new THREE.Vector3(face.parametersSI[3], face.parametersSI[4], face.parametersSI[5]);
+  if (axis.lengthSq() < 1e-8) return null;
+  return {
+    origin: new THREE.Vector3(face.parametersSI[0] * 1000, face.parametersSI[1] * 1000, face.parametersSI[2] * 1000),
+    axis: axis.normalize(),
+    radius: face.radiusMm,
+  };
+}
+
+function facePlaneMm(face: MateFacePick): { origin: THREE.Vector3; normal: THREE.Vector3 } | null {
+  if (face.kind !== "plane" || face.parametersSI.length < 6) return null;
+  const normal = new THREE.Vector3(face.parametersSI[3], face.parametersSI[4], face.parametersSI[5]);
+  if (normal.lengthSq() < 1e-8) return null;
+  return { origin: new THREE.Vector3(face.parametersSI[0] * 1000, face.parametersSI[1] * 1000, face.parametersSI[2] * 1000), normal: normal.normalize() };
+}
+
+function axisGapMm(a: { origin: THREE.Vector3; axis: THREE.Vector3 }, b: { origin: THREE.Vector3; axis: THREE.Vector3 }) {
+  const r = b.origin.clone().sub(a.origin);
+  const n = a.axis.clone().cross(b.axis);
+  const nn = n.lengthSq();
+  if (nn < 1e-8) return a.origin.clone().addScaledVector(a.axis, r.dot(a.axis)).distanceTo(b.origin);
+  const t = r.clone().cross(b.axis).dot(n) / nn;
+  const s = r.clone().cross(a.axis).dot(n) / nn;
+  return a.origin.clone().addScaledVector(a.axis, t).distanceTo(b.origin.clone().addScaledVector(b.axis, s));
+}
+
 function measurePairText(first: MeasureItem, second: MeasureItem) {
   if (first.kind === "face" && second.kind === "face") {
-    if (first.face.kind !== "plane" || second.face.kind !== "plane") return "曲面不能量垂直距离，请改点平面或边线";
+    const cylA = faceCylinderMm(first.face);
+    const cylB = faceCylinderMm(second.face);
+    if (cylA && cylB) return `中心距 ${axisGapMm(cylA, cylB).toFixed(2)} mm`;
+    const cyl = cylA ?? cylB;
+    const plane = cylA ? facePlaneMm(second.face) : cylB ? facePlaneMm(first.face) : null;
+    if (cyl && plane) {
+      if (Math.abs(cyl.axis.dot(plane.normal)) >= 0.02) return "轴与面不平行，量不了";
+      return `轴面距 ${Math.abs(cyl.origin.clone().sub(plane.origin).dot(plane.normal)).toFixed(2)} mm`;
+    }
+    if (first.face.kind !== "plane" || second.face.kind !== "plane") return "这类曲面量不了，请点平面或圆柱面";
     const gap = planeGapMm(first.face, second.face);
     return gap == null ? "两个面不平行，量不了垂直距离" : `面距 ${gap.toFixed(2)} mm`;
   }
@@ -2040,7 +2130,7 @@ function featureOverlayMaterial() {
   });
 }
 
-function View({ root, fit, selected, hidden, ghost, isolated, componentNames, facePicks, pickFaces, pickLines, lineMarks, moveMode, moveTargetId, canMove, constrainDelta, onMoveCommit, onMoveBlocked, onSelect, onHiddenChange, onGhostChange, onPickFace, focusKey, focusPoints, onCameraOrientation, align, featureFocus, featureSource }: { root: THREE.Group | null; fit: number; selected: string[]; hidden: Set<string>; ghost: Set<string>; isolated:string|null; componentNames: { id: string; name: string }[]; facePicks?: (MateFacePick & { slot?: number })[]; pickFaces?: boolean; pickLines?: boolean; lineMarks?: MeasureLine[]; moveMode?: boolean; moveTargetId?: string; canMove?: (id: string) => boolean; constrainDelta?: (id: string, delta: THREE.Matrix4) => THREE.Matrix4 | null; onMoveCommit?: (id: string, delta: THREE.Matrix4) => Promise<boolean> | boolean | void; onMoveBlocked?: () => void; onSelect: (id: string) => void; onHiddenChange?: (id: string, hidden: boolean) => void; onGhostChange?: (id: string, on: boolean) => void; onPickFace?: (face: MateFacePick | null, componentId: string, line?: MeasureLine | null) => void; focusKey?: string; focusPoints?: MateFocusPoint[]; onCameraOrientation?: (q: THREE.Quaternion) => void; align?: AssemblyViewAlign | null; featureFocus?: FeatureFocus | null; featureSource?: FittedPart | null }) {
+function View({ root, fit, selected, hidden, ghost, isolated, componentNames, facePicks, pickFaces, pickLines, lineMarks, moveMode, moveTargetId, canMove, constrainDelta, onMoveCommit, onMoveBlocked, onSelect, onHiddenChange, onGhostChange, onPickFace, focusKey, focusPoints, onCameraOrientation, align, featureFocus, featureSource }: { root: THREE.Group | null; fit: number; selected: string[]; hidden: Set<string>; ghost: Set<string>; isolated:string|null; componentNames: { id: string; name: string }[]; facePicks?: (MateFacePick & { slot?: number })[]; pickFaces?: boolean; pickLines?: boolean; lineMarks?: MeasureLine[]; moveMode?: boolean; moveTargetId?: string; canMove?: (id: string) => boolean; constrainDelta?: (id: string, delta: THREE.Matrix4) => THREE.Matrix4 | null; onMoveCommit?: (id: string, delta: THREE.Matrix4) => Promise<boolean> | boolean | void; onMoveBlocked?: () => void; onSelect: (id: string) => void; onHiddenChange?: (id: string, hidden: boolean) => void; onGhostChange?: (id: string, on: boolean) => void; onPickFace?: (face: MateFacePick | null, componentId: string, line?: MeasureLine | null, faceIndex?: number, object?: THREE.Object3D) => void; focusKey?: string; focusPoints?: MateFocusPoint[]; onCameraOrientation?: (q: THREE.Quaternion) => void; align?: AssemblyViewAlign | null; featureFocus?: FeatureFocus | null; featureSource?: FittedPart | null }) {
   const { camera, size, gl, scene } = useThree();
   const orbit = useRef<any>(null);
   const gestureRef = useRef<MoveGesture | null>(null);
@@ -2489,9 +2579,15 @@ function View({ root, fit, selected, hidden, ghost, isolated, componentNames, fa
           resetMeshColors(mesh);
           for (const p of mine) {
             const color = MATE_FACE_COLORS[p.slot ?? (facePicks ?? []).indexOf(p)] ?? MATE_FACE_COLORS[0];
-            paintMeshFaces(mesh, [p.faceId], color);
-            const outline = mateFaceOutline(mesh, p.faceId, color);
-            if (outline) mesh.add(outline);
+            if (p.kind === "cylinder") {
+              paintRefFace(mesh, p.faceId, color);
+              const outline = refFaceOutline(mesh, p.faceId, color);
+              if (outline) mesh.add(outline);
+            } else {
+              paintMeshFaces(mesh, [p.faceId], color);
+              const outline = mateFaceOutline(mesh, p.faceId, color);
+              if (outline) mesh.add(outline);
+            }
           }
         } else if (featureFocus && featureFocus.componentId === id && !pickFaces && (featureFocus.sheetHistoryIndex !== undefined || featureFocus.sheetMark) && mesh.geometry.getAttribute("sheetRegion") && featureSource?.sheet) {
           ensureMeshColorOwner(mesh);
@@ -2691,7 +2787,7 @@ function View({ root, fit, selected, hidden, ghost, isolated, componentNames, fa
         const hit = raycaster.intersectObject(target, true).find(item => pickableMesh(item.object));
         if (!hit) continue;
         const mesh = hit.object as THREE.Mesh;
-        const line = pickLinesRef.current ? nearestFeatureLine(mesh, camera, rect, sx, sy, coarse ? 22 : 12) : null;
+        const line = pickLinesRef.current ? nearestFeatureLine(mesh, camera, rect, sx, sy, 1e9) : null;
         const found = { object: hit.object, faceIndex: hit.faceIndex ?? undefined, line };
         if (ox === 0 && oy === 0) return found;
         fallback ??= found;
@@ -2803,7 +2899,7 @@ function View({ root, fit, selected, hidden, ghost, isolated, componentNames, fa
       }
       if (!start.hit || dist > slop) return;
       const componentId = String(start.hit.object.userData.componentId || "");
-      if (pickFacesRef.current) onPickFaceRef.current?.(facePickFromHit(start.hit), componentId, start.hit.line);
+      if (pickFacesRef.current) onPickFaceRef.current?.(facePickFromHit(start.hit), componentId, start.hit.line, start.hit.faceIndex, start.hit.object);
       else if (!moveModeRef.current || componentId) onSelectRef.current(componentId);
     }
     el.addEventListener("pointerdown", onNavDown, true);
@@ -2915,7 +3011,7 @@ function AssemblyGamepad({ moveMode, pickFaces, pickLines, onFit, onTogglePersp,
   onCancel: () => void;
   onHint: (text: string) => void;
   onSelect: (id: string) => void;
-  onPickFace?: (face: MateFacePick | null, componentId: string, line?: MeasureLine | null) => void;
+  onPickFace?: (face: MateFacePick | null, componentId: string, line?: MeasureLine | null, faceIndex?: number, object?: THREE.Object3D) => void;
 }) {
   const { camera, scene, gl, controls, size } = useThree();
   const propsRef = useRef({ moveMode, pickFaces, pickLines, onFit, onTogglePersp, onCancel, onHint, onSelect, onPickFace });
@@ -2981,8 +3077,8 @@ function AssemblyGamepad({ moveMode, pickFaces, pickLines, onFit, onTogglePersp,
     const componentId = String(mesh.userData.componentId || "");
     const rect = gl.domElement.getBoundingClientRect();
     const aimPx = feudal3dAimClient(rect);
-    const line = props.pickLines ? nearestFeatureLine(mesh, camera, rect, aimPx.clientX, aimPx.clientY, 18) : null;
-    if (props.pickFaces) props.onPickFace?.(facePickFromHit({ object: hit.object, faceIndex: hit.faceIndex ?? undefined }), componentId, line);
+    const line = props.pickLines ? nearestFeatureLine(mesh, camera, rect, aimPx.clientX, aimPx.clientY, 1e9) : null;
+    if (props.pickFaces) props.onPickFace?.(facePickFromHit({ object: hit.object, faceIndex: hit.faceIndex ?? undefined }), componentId, line, hit.faceIndex ?? undefined, hit.object);
     else if (componentId) props.onSelect(componentId);
   });
   return null;
@@ -3142,6 +3238,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const [multiSelectedIds, setMultiSelectedIds] = useState<Set<string>>(() => new Set());
   const [measuringDistance, setMeasuringDistance] = useState(false);
   const [measurePlanes, setMeasurePlanes] = useState(false);
+  const [measurePickLines, setMeasurePickLines] = useState(false);
   const [measureItems, setMeasureItems] = useState<MeasureItem[]>([]);
   const [fit, setFit] = useState(0);
   const [mateListComponentId, setMateListComponentId] = useState(""); const [componentMateQuery, setComponentMateQuery] = useState("");
@@ -3582,7 +3679,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   /** 进入/退出测量（K 键与菜单共用） */
   function toggleMeasurePlanes() {
     if (measurePlanes) { setMeasurePlanes(false); setMeasureItems([]); setMessage("已退出测量"); }
-    else { setMeasurePlanes(true); setMeasureItems([]); setMateId(""); setMessage("测量：点平面或边线。贴着边点选线，再点已选项可取消"); }
+    else { setMeasurePlanes(true); setMeasureItems([]); setMeasurePickLines(false); setMateId(""); setMessage("测量：点面。单个圆柱面显示直径；需要边线时打开「选线」"); }
   }
   useEffect(() => registerFeudal3dGamepadBack(() => {
     if (purchasedOpen) { setPurchasedOpen(false); return true; }
@@ -3637,7 +3734,8 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       { id: "gap", label: "测量间距", group: "配合", disabled: busy || multiSelectedIds.size !== 2 || !root, run: () => { void measureSelectedDistance(); } },
     ];
     if (measurePlanes) {
-      actions.push({ id: "measure-clear", label: "清空测量", group: "配合", disabled: measureItems.length === 0, run: () => { setMeasureItems([]); setMessage("已清空，请点平面或边线"); } });
+      actions.push({ id: "measure-lines", label: measurePickLines ? "关闭选线" : "开启选线", group: "配合", run: () => { setMeasurePickLines(on => { const next = !on; setMessage(next ? "选线已开：点模型会选最近的边线" : "选线已关：点模型会选面，圆柱面显示直径"); return next; }); } });
+      actions.push({ id: "measure-clear", label: "清空测量", group: "配合", disabled: measureItems.length === 0, run: () => { setMeasureItems([]); setMessage(measurePickLines ? "已清空，请点边线" : "已清空，请点平面或圆柱面"); } });
     }
     if (mateDraft) {
       for (const opt of MATE_TYPE_OPTIONS) {
@@ -3763,7 +3861,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       });
     }
     return registerFeudal3dGamepadMenu("assembly", actions);
-  }, [persp, moveMode, treeOpen, modelsOpen, busy, history.length, future.length, onClose, selected, multiSelectedIds, ghost, snapshot, root, recentOpen, purchasedOpen, arrayOpen, arrayPartIds, arrayAxis, arraySpacing, arrayCount, mateDraft, mateId, measurePlanes, measureItems.length, multiSelectMode, isolated, ignoreMateConstraints, moveChannel, mateListComponentId, selectedMateIds, hidden, onCopyModel, onPasteModel, onOpenPart, otherWindows, selfInstance, projectFilePath]);
+  }, [persp, moveMode, treeOpen, modelsOpen, busy, history.length, future.length, onClose, selected, multiSelectedIds, ghost, snapshot, root, recentOpen, purchasedOpen, arrayOpen, arrayPartIds, arrayAxis, arraySpacing, arrayCount, mateDraft, mateId, measurePlanes, measurePickLines, measureItems.length, multiSelectMode, isolated, ignoreMateConstraints, moveChannel, mateListComponentId, selectedMateIds, hidden, onCopyModel, onPasteModel, onOpenPart, otherWindows, selfInstance, projectFilePath]);
 
   // 接口弹入的项目快照（ZCode POST → server 待办 → Feudal3dPage 轮询 → 这里打开）
   useEffect(() => {
@@ -4120,20 +4218,39 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       setMeasuringDistance(false);
     }
   }
+  function cylinderDiameterText(face: MateFacePick) {
+    return face.kind === "cylinder" && face.radiusMm && face.radiusMm > 0 ? `直径 ⌀${(face.radiusMm * 2).toFixed(2)} mm` : "";
+  }
+  function measureReadout(items: MeasureItem[]) {
+    if (items.length === 1 && items[0].kind === "face") {
+      const dia = cylinderDiameterText(items[0].face);
+      if (dia) return dia;
+    }
+    if (items.length < 2) return "还没选满两项";
+    return measurePairText(items[0], items[1]);
+  }
   function describeMeasure(items: MeasureItem[]) {
     const nameOf = (id: string) => snapshot?.components.find(c => c.id === id)?.name ?? "零件";
-    const label = (item: MeasureItem) => item.kind === "line" ? `「${nameOf(item.line.componentId)}」的边线` : `「${nameOf(item.face.componentId)}」的${item.face.kind === "plane" ? "平面" : "面"}`;
-    if (!items.length) return "已取消，请点平面或边线";
-    if (items.length < 2) return `已选${label(items[0])}。再点一个平面或边线；再点已选项可取消`;
+    const label = (item: MeasureItem) => item.kind === "line" ? `「${nameOf(item.line.componentId)}」的边线` : `「${nameOf(item.face.componentId)}」的${item.face.kind === "plane" ? "平面" : item.face.kind === "cylinder" ? "圆柱面" : "面"}`;
+    if (!items.length) return measurePickLines ? "已取消，请点边线" : "已取消，请点平面或圆柱面";
+    if (items.length < 2) {
+      const dia = items[0].kind === "face" ? cylinderDiameterText(items[0].face) : "";
+      if (dia) return `已选${label(items[0])}，${dia}。再点一个面可量距离；再点已选项可取消`;
+      return `已选${label(items[0])}。再点一个${measurePickLines ? "边线" : "平面或圆柱面"}；再点已选项可取消`;
+    }
     return `${label(items[0])} ↔ ${label(items[1])}：${measurePairText(items[0], items[1])}。再点已选项可取消`;
   }
-  function pickMeasurePlane(face: MateFacePick | null, _componentId?: string, line?: MeasureLine | null) {
-    const item: MeasureItem | null = line ? { kind: "line", line } : face ? { kind: "face", face } : null;
-    if (!item) { setMessage("请点到零件的面或边线上"); return; }
-    if (item.kind === "face" && item.face.kind !== "plane") { setMessage("曲面不能量垂直距离，请点平面，或贴近边线来量线距"); return; }
+  function pickMeasurePlane(face: MateFacePick | null, _componentId?: string, line?: MeasureLine | null, faceIndex?: number, object?: THREE.Object3D) {
+    const mesh = object ? hitMeshOf(object) : null;
+    const cylinder = !measurePickLines && mesh && faceIndex != null ? cylinderMeasureFace(mesh, faceIndex) : null;
+    const useLine = measurePickLines ? line ?? null : null;
+    const useFace = measurePickLines ? null : cylinder ?? face;
+    const item: MeasureItem | null = useLine ? { kind: "line", line: useLine } : useFace ? { kind: "face", face: useFace } : null;
+    if (!item) { setMessage(measurePickLines ? "附近没有可测的边线" : "请点到零件的面上"); return; }
+    if (item.kind === "face" && item.face.kind !== "plane" && item.face.kind !== "cylinder") { setMessage("这类曲面量不了，请点平面或圆柱面"); return; }
     const same = (existing: MeasureItem) => item.kind === "line"
       ? existing.kind === "line" && existing.line.key === item.line.key && existing.line.componentId === item.line.componentId
-      : existing.kind === "face" && existing.face.componentId === item.face.componentId && existing.face.bodyIndex === item.face.bodyIndex && existing.face.faceId === item.face.faceId;
+      : existing.kind === "face" && existing.face.kind === item.face.kind && existing.face.componentId === item.face.componentId && existing.face.bodyIndex === item.face.bodyIndex && existing.face.faceId === item.face.faceId;
     if (measureItems.some(same)) {
       const next = measureItems.filter(existing => !same(existing));
       setMeasureItems(next);
@@ -4906,8 +5023,8 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       <OrthoCamera active={!persp} />
       <hemisphereLight args={["#ffffff", "#667788", 2]} />
       <directionalLight position={[5, 8, 5]} intensity={2} />
-      {root && <View root={root} fit={fit} align={viewAlign} selected={highlights} hidden={hidden} ghost={ghost} isolated={isolated} componentNames={snapshot?.components.map(c => ({ id: c.id, name: c.name })) ?? []} facePicks={measurePlanes ? measureItems.flatMap((item, slot) => item.kind === "face" ? [{ ...item.face, slot }] : []) : mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER" ? mateDraft.faces : shownMateFaces} pickFaces={measurePlanes || mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} pickLines={measurePlanes} lineMarks={measureItems.flatMap((item, slot) => item.kind === "line" ? [{ ...item.line, slot }] : [])} moveMode={moveMode && !mateDraft && !busy && !measurePlanes} moveTargetId={moveTargetId} canMove={canMoveComponent} constrainDelta={constrainMoveDelta} onMoveCommit={commitMoveMatrix} onMoveBlocked={() => setMessage("重合配合已锁住贴合方向，不能沿法向把面分开；可以在面上滑动，或绕法向转动")} onSelect={pickComponent} onHiddenChange={setComponentHidden} onGhostChange={setComponentGhost} onPickFace={measurePlanes ? pickMeasurePlane : pickMateFace} focusKey={chosenMate && !mateDraft ? chosenMate.id : ""} focusPoints={shownMateFocus} onCameraOrientation={onCameraOrientation} featureFocus={featureFocus} featureSource={featureSource} />}
-      <AssemblyGamepad moveMode={moveMode && !mateDraft && !busy && !measurePlanes} pickFaces={measurePlanes || mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} pickLines={measurePlanes} onFit={() => setFit(f => f + 1)} onTogglePersp={() => setPersp(p => !p)} onCancel={() => { if (measurePlanes) { setMeasurePlanes(false); setMeasureItems([]); setMessage("已退出测量"); } else if (moveMode) { setMoveMode(false); setMessage("已退出移动模式"); } }} onHint={setMessage} onSelect={pickComponent} onPickFace={measurePlanes ? pickMeasurePlane : pickMateFace} />
+      {root && <View root={root} fit={fit} align={viewAlign} selected={highlights} hidden={hidden} ghost={ghost} isolated={isolated} componentNames={snapshot?.components.map(c => ({ id: c.id, name: c.name })) ?? []} facePicks={measurePlanes ? measureItems.flatMap((item, slot) => item.kind === "face" ? [{ ...item.face, slot }] : []) : mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER" ? mateDraft.faces : shownMateFaces} pickFaces={measurePlanes || mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} pickLines={measurePlanes && measurePickLines} lineMarks={measureItems.flatMap((item, slot) => item.kind === "line" ? [{ ...item.line, slot }] : [])} moveMode={moveMode && !mateDraft && !busy && !measurePlanes} moveTargetId={moveTargetId} canMove={canMoveComponent} constrainDelta={constrainMoveDelta} onMoveCommit={commitMoveMatrix} onMoveBlocked={() => setMessage("重合配合已锁住贴合方向，不能沿法向把面分开；可以在面上滑动，或绕法向转动")} onSelect={pickComponent} onHiddenChange={setComponentHidden} onGhostChange={setComponentGhost} onPickFace={measurePlanes ? pickMeasurePlane : pickMateFace} focusKey={chosenMate && !mateDraft ? chosenMate.id : ""} focusPoints={shownMateFocus} onCameraOrientation={onCameraOrientation} featureFocus={featureFocus} featureSource={featureSource} />}
+      <AssemblyGamepad moveMode={moveMode && !mateDraft && !busy && !measurePlanes} pickFaces={measurePlanes || mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} pickLines={measurePlanes && measurePickLines} onFit={() => setFit(f => f + 1)} onTogglePersp={() => setPersp(p => !p)} onCancel={() => { if (measurePlanes) { setMeasurePlanes(false); setMeasureItems([]); setMessage("已退出测量"); } else if (moveMode) { setMoveMode(false); setMessage("已退出移动模式"); } }} onHint={setMessage} onSelect={pickComponent} onPickFace={measurePlanes ? pickMeasurePlane : pickMateFace} />
     </Canvas>
     <Feudal3dViewOrientation suspended={recentOpen || arrayOpen || asmShot} onPick={applyAssemblyView} />
     <Feudal3dGamepadCrosshair />
@@ -4984,7 +5101,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
               ...(ghost.size ? [{ id: "ghost-clear", section: "视图", label: "恢复全部", title: "取消所有零件的透明", run: () => { setGhost(new Set()); setMessage("已恢复全部实体"); } }] : []),
               { id: "shot", section: "视图", label: "框选截图", run: () => setAsmShot(true) },
               { id: "mate", section: "配合", label: mateDraft ? "取消新建配合" : "新建配合", title: mateDraft ? "正在新建配合，再点可取消" : "先选择配合类型；重合配合点两个平面，所属装配体整组贴合", disabled: busy || !hasParts, primary: !!mateDraft, run: () => { if (mateDraft) cancelCreateMate(); else beginCreateMate(); } },
-              { id: "measure", section: "配合", label: measurePlanes ? "完成测量" : "测量", title: "点两个平面或两条边线，也可一面一线。贴着边点会选线，点在面中间会选面（快捷键 K，再按退出）", disabled: !root || busy, primary: measurePlanes, run: () => toggleMeasurePlanes() },
+              { id: "measure", section: "配合", label: measurePlanes ? "完成测量" : "测量", title: "点面测量。单个圆柱面显示直径；打开「选线」后改为选边线（快捷键 K，再按退出）", disabled: !root || busy, primary: measurePlanes, run: () => toggleMeasurePlanes() },
               { id: "gap", section: "配合", label: measuringDistance ? "测量中…" : "测量间距", title: "测量所选两件模型三角网格表面之间的最近距离", disabled: busy || measuringDistance || multiSelectedIds.size !== 2 || !root, run: () => { void measureSelectedDistance(); } },
             ]}
           />
@@ -5091,19 +5208,20 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
           <div style={{ ...cardStyle, padding: "8px 10px", fontSize: 12 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
               <div style={{ fontWeight: 700, fontSize: 12.5 }}>测量</div>
+              <button type="button" style={{ ...treeTabBtnStyle(measurePickLines), fontSize: 11, padding: "2px 8px" }} title={measurePickLines ? "选线已开：点击选择边线。再点改回选面" : "当前选择面。打开后点击改为选择边线"} onClick={() => setMeasurePickLines(on => { const next = !on; setMessage(next ? "选线已开：点模型会选最近的边线" : "选线已关：点模型会选面，圆柱面显示直径"); return next; })}>选线</button>
               <span style={{ flex: 1 }} />
               <button type="button" style={compactBtn} onClick={() => { setMeasurePlanes(false); setMeasureItems([]); setMessage("已退出测量"); }}>完成</button>
             </div>
-            <div style={{ color: "#64748b", marginTop: 4 }}>点平面或边线。贴着边点会选线，点在面中间会选面。再点一次可取消。</div>
+            <div style={{ color: "#64748b", marginTop: 4 }}>{measurePickLines ? "选线已开：点模型选边线。再点一次可取消。" : "点面测量。单个圆柱面显示直径；两个面量距离。打开「选线」改为选边线。"}</div>
             {measureItems.map((item, i) => (
               <div key={item.kind === "line" ? `line-${item.line.componentId}-${item.line.key}` : `face-${item.face.componentId}-${item.face.bodyIndex}-${item.face.faceId}`} style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 4 }}>
                 <span style={{ width: 10, height: 10, borderRadius: 2, flexShrink: 0, background: MATE_FACE_COLORS[i] ?? "#94a3b8" }} />
-                <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{i === 0 ? "第一项" : "第二项"} · {item.kind === "line" ? "边线" : "平面"} · {snapshot?.components.find(c => c.id === (item.kind === "line" ? item.line.componentId : item.face.componentId))?.name ?? ""}</span>
+                <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{i === 0 ? "第一项" : "第二项"} · {item.kind === "line" ? "边线" : item.face.kind === "cylinder" ? `圆柱面${cylinderDiameterText(item.face) ? ` ${cylinderDiameterText(item.face)}` : ""}` : "平面"} · {snapshot?.components.find(c => c.id === (item.kind === "line" ? item.line.componentId : item.face.componentId))?.name ?? ""}</span>
                 <button type="button" style={compactBtn} onClick={() => { const next = measureItems.filter((_, index) => index !== i); setMeasureItems(next); setMessage(describeMeasure(next)); }}>清空</button>
               </div>
             ))}
-            <div style={{ marginTop: 6, fontWeight: 600 }}>{measureItems.length < 2 ? "还没选满两项" : measurePairText(measureItems[0], measureItems[1])}</div>
-            <button type="button" style={{ ...compactBtn, marginTop: 6 }} disabled={!measureItems.length} onClick={() => { setMeasureItems([]); setMessage("已清空，请点平面或边线"); }}>全部清空</button>
+            <div style={{ marginTop: 6, fontWeight: 600 }}>{measureReadout(measureItems)}</div>
+            <button type="button" style={{ ...compactBtn, marginTop: 6 }} disabled={!measureItems.length} onClick={() => { setMeasureItems([]); setMessage(measurePickLines ? "已清空，请点边线" : "已清空，请点平面或圆柱面"); }}>全部清空</button>
           </div>
         ) : null}
         {mateDraft ? (

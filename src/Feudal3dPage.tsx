@@ -11,6 +11,7 @@ import {
   type CSSProperties,
 } from "react";
 import { Feudal3dEngine, type Feudal3dFeatureInfo, type Feudal3dState, type Feudal3dTool } from "./feudal3dEngine";
+import { formatAabbMm } from "./feudal3d3mf";
 import { applyDimKey, evalDimExpr, sanitizeDimExpr } from "./dimExpr";
 
 import { Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, registerFeudal3dGamepadBack, registerFeudal3dGamepadMenu, setFeudal3dGamepadMenuStatus, toggleFeudal3dGamepadLtMenu, type Feudal3dGamepadMenuAction } from "./feudal3dGamepad";
@@ -569,6 +570,24 @@ function featureSummary(f: Feudal3dFeatureInfo): string {
   if (f.extrude) parts.push(`拉伸 ${f.extrude.depth} ${f.extrude.direction}`);
   return parts.join(" · ");
 }
+
+function featureExtentText(f: Feudal3dFeatureInfo): string | null {
+  const size: [number, number, number] = [
+    f.bbox.max[0] - f.bbox.min[0],
+    f.bbox.max[1] - f.bbox.min[1],
+    f.bbox.max[2] - f.bbox.min[2],
+  ];
+  if (size.some((v) => !Number.isFinite(v))) return null;
+  return `包围框 ${formatAabbMm(size)}`;
+}
+
+/** 点中特征后，包围框单独占名字下面一行，避免和名称挤在同一行 */
+const treeExtentStyle: CSSProperties = {
+  fontSize: 10.5,
+  color: "#475569",
+  lineHeight: 1.35,
+  fontWeight: 500,
+};
 
 function featureTypeLabel(f:Feudal3dFeatureInfo):string {
   if(f.sheetFeature?.suppressed)return '已压缩';
@@ -1175,6 +1194,8 @@ export default function Feudal3dPage() {
   const [treeTab, setTreeTab] = useState<"tree" | "code">("tree");
   /** 特征树点实体弹出的实体菜单（编辑模型 / 透明 / 删除）；Ctrl 加选仍是原行为 */
   const [entityMenu, setEntityMenu] = useState<TreeEntityMenu | null>(null);
+  /** 点过的特征行：包围框留在名字下面，直到点到别的行 */
+  const [treeSizeKey, setTreeSizeKey] = useState<string | null>(null);
   const entityMenuRef = useRef<HTMLDivElement | null>(null);
   /** 长说明默认隐藏，在「更多 → 操作说明」里展开 */
   const [hintOpen, setHintOpen] = useState(false);
@@ -2591,8 +2612,10 @@ export default function Feudal3dPage() {
                   {nativeSnap.nodes.map((n) => {
                     const sketchLive = n.id === "sketch:active" && (st.mode === "sketch" || st.mode === "extrude");
                     const picked = n.id === nativeSnap.selected || sketchLive || (n.id.startsWith("base:") && st.selectedBodyIndexes.includes(n.body));
+                    const menuOpen = entityMenu?.kind === "native" && entityMenu.id === n.id;
                     const bodyRow = n.id.startsWith("base:");
                     const bodyHidden = bodyRow && st.hiddenBodyIndexes.includes(n.body);
+                    const showSize = !!n.size && (treeSizeKey === n.id || picked || menuOpen);
                     return (
                     <div key={n.id} style={{ display: "flex", alignItems: "center", gap: 4 }}>
                     {bodyRow ? (
@@ -2607,10 +2630,14 @@ export default function Feudal3dPage() {
                         flex: 1,
                         minWidth: 0,
                         width: "auto",
+                        flexDirection: "column",
+                        alignItems: "stretch",
+                        gap: 2,
                         opacity: bodyHidden ? 0.45 : 1,
                       }}
                       title={n.sketch ? `${n.name} · ${n.detail || "草图"}。点它继续编辑` : bodyRow ? "单击弹出实体菜单（编辑模型 / 隐藏 / 删除实体）；Ctrl 加选多个实体，Delete 一起删除。指针放在实体上按 Tab 隐藏" : n.name}
                       onClick={(event) => {
+                        setTreeSizeKey(n.size ? n.id : null);
                         if ((event.ctrlKey || event.metaKey) && n.id.startsWith("base:")) {
                           eng()?.toggleNativeBody(n.body);
                           return;
@@ -2622,10 +2649,12 @@ export default function Feudal3dPage() {
                         nativeActions.current?.select(n.id);
                       }}
                     >
-                      <span style={treeItemNameStyle}>{n.name}</span>
-                      {n.detail ? <span style={{ ...treeItemTypeStyle, marginLeft: 0 }}>{n.detail}</span> : null}
-                      {n.size ? <span style={{ ...treeItemTypeStyle, marginLeft: 0 }} title="包围框 X × Y × Z">{n.size}</span> : null}
-                      <span style={treeItemTypeStyle}>{n.type}</span>
+                      <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                        <span style={{ ...treeItemNameStyle, flex: 1, minWidth: 0 }}>{n.name}</span>
+                        {n.detail ? <span style={{ ...treeItemTypeStyle, marginLeft: 0 }}>{n.detail}</span> : null}
+                        <span style={treeItemTypeStyle}>{n.type}</span>
+                      </span>
+                      {showSize ? <span style={treeExtentStyle} title="包围框 X × Y × Z">{n.size}</span> : null}
                     </button>
                     </div>
                     );
@@ -2641,6 +2670,8 @@ export default function Feudal3dPage() {
                 {st.features.map((f) => {
                   const selected = st.selectedFeatureIds.includes(f.id) || st.selectedFeatureId === f.id;
                   const sketches = st.sketchNodes.filter((s) => s.parentId === f.id);
+                  const extent = featureExtentText(f);
+                  const showExtent = !!extent && (treeSizeKey === `f:${f.id}` || selected || (entityMenu?.kind === "feature" && entityMenu.id === f.id));
                   const canHide = f.type === "box" || f.type === "extrude" || f.type === "baseFlange";
                   return (
                     <Fragment key={f.id}>
@@ -2650,9 +2681,10 @@ export default function Feudal3dPage() {
                       ) : <span style={{ width: 16, flexShrink: 0 }} />}
                       <button
                         type="button"
-                        style={{ ...(selected ? treeItemSelectedStyle : treeItemStyle), flex: 1, minWidth: 0, width: "auto", opacity: f.hidden ? 0.45 : 1 }}
+                        style={{ ...(selected ? treeItemSelectedStyle : treeItemStyle), flex: 1, minWidth: 0, width: "auto", flexDirection: "column", alignItems: "stretch", gap: 2, opacity: f.hidden ? 0.45 : 1 }}
                         title={`${featureSummary(f)}\nbbox [${f.bbox.min.join(", ")}] → [${f.bbox.max.join(", ")}]\n单击弹出实体菜单（编辑模型 / 隐藏 / 删除）；Ctrl 加选多个，Delete 一起删除。指针放在实体上按 Tab 隐藏`}
                         onClick={(event) => {
+                          setTreeSizeKey(extent ? `f:${f.id}` : null);
                           if (event.ctrlKey || event.metaKey) {
                             eng()?.selectFeature(f.id, true);
                             return;
@@ -2660,10 +2692,13 @@ export default function Feudal3dPage() {
                           setEntityMenu({ kind: "feature", id: f.id, x: event.clientX, y: event.clientY });
                         }}
                       >
-                        <span style={treeItemNameStyle}>{f.name}</span>
-                        <span style={treeItemTypeStyle}>
-                          {featureTypeLabel(f)}
+                        <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                          <span style={{ ...treeItemNameStyle, flex: 1, minWidth: 0 }}>{f.name}</span>
+                          <span style={treeItemTypeStyle}>
+                            {featureTypeLabel(f)}
+                          </span>
                         </span>
+                        {showExtent ? <span style={treeExtentStyle} title="包围框 X × Y × Z">{extent}</span> : null}
                       </button>
                       </div>
                       {sketches.map((s) => (
@@ -2675,7 +2710,7 @@ export default function Feudal3dPage() {
                             paddingLeft: 22,
                           }}
                           title={`${s.summary}。点它修改这张草图`}
-                          onClick={() => eng()?.openSketchNode(s.id)}
+                          onClick={() => { setTreeSizeKey(null); eng()?.openSketchNode(s.id); }}
                         >
                           <span style={treeItemNameStyle}>{s.name}</span>
                           <span style={{ ...treeItemTypeStyle, marginLeft: 0 }}>{s.summary}</span>
@@ -2691,7 +2726,7 @@ export default function Feudal3dPage() {
                     type="button"
                     style={st.activeSketchId === s.id ? treeItemSelectedStyle : treeItemStyle}
                     title={`${s.summary}。点它继续画`}
-                    onClick={() => eng()?.openSketchNode(s.id)}
+                    onClick={() => { setTreeSizeKey(null); eng()?.openSketchNode(s.id); }}
                   >
                     <span style={treeItemNameStyle}>{s.name}</span>
                     <span style={{ ...treeItemTypeStyle, marginLeft: 0 }}>{s.summary}</span>
