@@ -164,6 +164,10 @@ export type Feudal3dState = {
   selectedGhost: boolean;
   /** 当前处于透明状态的实体数 */
   ghostCount: number;
+  /** 暂时隐藏的实体数（零件里按特征记，参数化零件按序号记） */
+  hiddenCount: number;
+  /** 参数化零件里被隐藏的实体序号 */
+  hiddenBodyIndexes: number[];
   /** 进行中的草图阵列 / 草图圆周阵列；null = 没在这条命令里 */
   sketchPattern: Feudal3dSketchPattern | null;
 };
@@ -423,6 +427,8 @@ export type Feudal3dFeatureInfo = {
   sheetFlange?: { parentName: string; edgeIndex: number; length: number; angleDeg: number; radius: number; reverse?: boolean };
   thickness?: number;
   instanceBBoxes?: { id: number; bbox: Feudal3dBBox }[];
+  /** 这个特征所在实体当前被隐藏 */
+  hidden?: boolean;
 };
 
 /** 特征树里的草图节点。parentId 有值时挂在该特征下面；没有则是画过、还没生成特征的草图 */
@@ -1217,7 +1223,8 @@ export class Feudal3dEngine {
     }
     const geometries=bodies.map(b=>bodyGeometry(b));
     this.backToSelectHard();this.hideNativeBodies(true);const group=new THREE.Group();this.nativeGroup=group;this.nativePick=onPick;this.nativeBodies=bodies;this.nativeDim=keepDim;
-    geometries.forEach((g,i)=>{const solid=this.addSolid(g);this.solids.pop();solid.mesh.userData.bodyIndex=i;group.add(solid.mesh);this.nativeSolids.push(solid);if(this.nativeGhost.has(i))this.ghostSolids.add(solid);this.syncSolidGhost(solid);});
+    for (const i of [...this.nativeHidden]) if (i >= bodies.length) this.nativeHidden.delete(i);
+    geometries.forEach((g,i)=>{const solid=this.addSolid(g);this.solids.pop();solid.mesh.userData.bodyIndex=i;group.add(solid.mesh);this.nativeSolids.push(solid);if(this.nativeGhost.has(i))this.ghostSolids.add(solid);this.syncSolidGhost(solid);this.syncSolidHidden(solid);});
     for(const solid of this.solids)solid.mesh.visible=false;
     this.scene.add(group);if(fit){this.setOrtho(true);this.fitView();}
     if(this.moveMode)this.canvas.style.cursor="move";
@@ -1229,8 +1236,9 @@ export class Feudal3dEngine {
     this.backToSelectHard();
     this.clearPendingSketch();
     if(this.nativeGroup){this.scene.remove(this.nativeGroup);for(const solid of this.nativeSolids)this.disposeSolid(solid);}
-    this.nativeGroup=null;this.nativePick=null;this.nativeSolids=[];for(const solid of this.solids)solid.mesh.visible=true;
-    if(!keepIndexes)this.nativeGhost.clear();
+    this.nativeGroup=null;this.nativePick=null;this.nativeSolids=[];
+    for (const solid of this.solids) this.syncSolidHidden(solid);
+    if(!keepIndexes){this.nativeGhost.clear();this.nativeHidden.clear();}
   }
 
   /** 复制到剪贴板：优先参数化实体，否则用当前网格，钣金同时带可编辑定义 */
@@ -1244,14 +1252,14 @@ export class Feudal3dEngine {
     const sheet = this.workspace === "sheet" && doc.sheet ? doc.sheet : null;
     const meshes: THREE.Mesh[] = [];
     if (sheet && this.sheetSolid) meshes.push(this.sheetSolid.mesh);
-    else for (const solid of this.solids) if (solid.mesh.visible) meshes.push(solid.mesh);
+    else for (const solid of this.modelSolids()) meshes.push(solid.mesh);
     const nativeBodies = meshes.map((mesh, i) => this.meshAsImportedBody(mesh, meshes.length === 1 ? name : `${name}-${i + 1}`));
     return { name, nativeBodies, sheet, features };
   }
 
   /** 当前可见实体，网格已经乘上世界矩阵。建模坐标 Y 朝上，导出前转成 3MF 的 Z 朝上；从装配打开的参数化零件本身就是 Z 朝上。 */
   meshesFor3mf(): Mesh3mf[] {
-    const solids = this.nativeGroup ? this.nativeSolids : this.solids.filter((solid) => solid.mesh.visible);
+    const solids = this.modelSolids();
     const convertYUp = !this.nativeGroup;
     const out: Mesh3mf[] = [];
     solids.forEach((solid, index) => {
@@ -1287,8 +1295,14 @@ export class Feudal3dEngine {
     appendFeudal3dLog("info", `导出 ${saved}`, `${detail}，单位毫米`);
   }
 
+  /** 参与尺寸、导出的实体。用户隐藏的仍算在内；切到参数化零件时被整组关掉的经典实体不算。 */
+  private modelSolids(): Solid[] {
+    const solids = this.nativeGroup ? this.nativeSolids : this.solids;
+    return solids.filter((solid) => solid.mesh.visible || this.isSolidHidden(solid));
+  }
+
   private snapshotSolidSizes(): Feudal3dSolidSize[] {
-    const solids = this.nativeGroup ? this.nativeSolids : this.solids.filter((solid) => solid.mesh.visible);
+    const solids = this.modelSolids();
     const out: Feudal3dSolidSize[] = [];
     solids.forEach((solid, index) => {
       const size = aabbSizeMm(solid.mesh.geometry);
@@ -1362,6 +1376,9 @@ export class Feudal3dEngine {
   /** 半透明显示的实体（零件里按网格对象记，参数化零件另按序号记住，重建后还能套回去） */
   private ghostSolids = new Set<Solid>();
   private nativeGhost = new Set<number>();
+  /** 暂时隐藏的实体：经典零件记宿主特征号，参数化零件记实体序号。网格重建后按这个套回去。 */
+  private hiddenFeatureIds = new Set<number>();
+  private nativeHidden = new Set<number>();
   private baseColor = new THREE.Color(COLOR_BODY);
   private selected: { solid: Solid; faceId: number } | null = null;
   /** Ctrl 加选的面；最后一项与 selected 相同 */
@@ -2089,6 +2106,136 @@ export class Feudal3dEngine {
     const name = this.ghostName(solid);
     this.msg(on ? `已取消透明：${name}` : `已透明化：${name}`);
     this.emit();
+  }
+
+  /** 可单独隐藏的宿主实体（圆角、切除挂在它上面，不另算一个实体）。 */
+  private bodyHost(solid: Solid): FeatureRecord | undefined {
+    return this.features.find((f) => f.solid === solid && (f.type === "box" || f.type === "extrude" || f.type === "baseFlange"));
+  }
+
+  private isSolidHidden(solid: Solid): boolean {
+    const index = solid.mesh.userData.bodyIndex;
+    if (typeof index === "number" && this.nativeHidden.has(index)) return true;
+    const host = this.bodyHost(solid);
+    return !!host && this.hiddenFeatureIds.has(host.id);
+  }
+
+  /** 隐藏时关掉拾取，避免点下去还命中看不见的实体；显示时把原来的 raycast 还回去。 */
+  private syncSolidHidden(solid: Solid) {
+    const hidden = this.isSolidHidden(solid);
+    solid.mesh.visible = !hidden;
+    const saved = solid.mesh.userData.pickRaycast as ((raycaster: THREE.Raycaster, intersects: THREE.Intersection[]) => void) | undefined;
+    if (hidden) {
+      if (!saved) solid.mesh.userData.pickRaycast = solid.mesh.raycast.bind(solid.mesh);
+      solid.mesh.raycast = () => {};
+    } else if (saved) {
+      solid.mesh.raycast = saved;
+      delete solid.mesh.userData.pickRaycast;
+    }
+  }
+
+  private dropHiddenSelection(solid: Solid) {
+    this.forgetFaceSelection(solid);
+    const index = solid.mesh.userData.bodyIndex;
+    if (typeof index === "number") this.selectedBodyIndexes = this.selectedBodyIndexes.filter((item) => item !== index);
+    const ids = new Set(this.features.filter((f) => f.solid === solid).map((f) => f.id));
+    this.selectedFeatureIds = this.selectedFeatureIds.filter((id) => !ids.has(id));
+    if (this.selectedFeatureId != null && ids.has(this.selectedFeatureId)) this.selectedFeatureId = null;
+    const before = this.measureFaces.length;
+    this.measureFaces = this.measureFaces.filter((face) => face.solid !== solid);
+    if (this.nativeGroup) this.refreshNativeBodyHighlight();
+    else this.refreshFeatureHighlight();
+    if (before !== this.measureFaces.length) this.updateDims();
+  }
+
+  private setBodyHidden(solid: Solid, hidden: boolean) {
+    const index = solid.mesh.userData.bodyIndex;
+    const host = this.bodyHost(solid);
+    if (typeof index !== "number" && !host) return;
+    if (typeof index === "number") {
+      if (hidden) this.nativeHidden.add(index);
+      else this.nativeHidden.delete(index);
+    }
+    if (host) {
+      if (hidden) this.hiddenFeatureIds.add(host.id);
+      else this.hiddenFeatureIds.delete(host.id);
+    }
+    this.syncSolidHidden(solid);
+    if (hidden) this.dropHiddenSelection(solid);
+    const name = this.ghostName(solid);
+    this.msg(hidden ? `已隐藏「${name}」。指针放回原处按 Shift+Tab 可重新显示` : `已显示「${name}」`);
+    this.emit();
+  }
+
+  /** 特征树 / 实体菜单：隐藏或显示这个特征所在的实体。 */
+  toggleFeatureHidden(id: number) {
+    const feature = this.findFeature(id);
+    if (!feature) return;
+    const host = this.bodyHost(feature.solid);
+    if (!host) {
+      this.msg("这个特征不能单独隐藏");
+      return;
+    }
+    this.setBodyHidden(feature.solid, !this.hiddenFeatureIds.has(host.id));
+  }
+
+  /** 参数化零件特征树：按实体序号隐藏或显示。 */
+  toggleNativeBodyHidden(index: number) {
+    const solid = this.nativeSolids[index];
+    if (!solid) return;
+    this.setBodyHidden(solid, !this.nativeHidden.has(index));
+  }
+
+  /** 把暂时隐藏的实体全部显示回来。 */
+  showHiddenBodies() {
+    const solids = [...(this.nativeGroup ? this.nativeSolids : this.solids)].filter((solid) => this.isSolidHidden(solid));
+    this.hiddenFeatureIds.clear();
+    this.nativeHidden.clear();
+    for (const solid of solids) this.syncSolidHidden(solid);
+    if (solids.length) this.msg("已显示全部隐藏实体");
+    this.emit();
+  }
+
+  /** 鼠标正在这块画布上，且没有别的面板盖住它。 */
+  private pointerOnCanvas(): boolean {
+    const at = this.pointerClient;
+    if (!at) return false;
+    const rect = this.canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return false;
+    if (at.clientX < rect.left || at.clientX > rect.right || at.clientY < rect.top || at.clientY > rect.bottom) return false;
+    const top = document.elementFromPoint(at.clientX, at.clientY);
+    return !!top && (top === this.canvas || this.canvas.contains(top));
+  }
+
+  /** 指针下的实体：Tab 穿过已隐藏的，藏最近的可见实体；Shift+Tab 显示挡在最前面的隐藏实体。鼠标不在这块画布上时不处理。 */
+  private tabBodyAtPointer(show: boolean): boolean {
+    const at = this.pointerClient;
+    if (!at || !this.pointerOnCanvas()) return false;
+    const solids = this.nativeGroup ? this.nativeSolids : this.solids;
+    this.raycaster.setFromCamera(this.ndc(at), this.viewCam);
+    let hiddenHit: { d: number; solid: Solid } | null = null;
+    let visibleHit: { d: number; solid: Solid } | null = null;
+    for (const solid of solids) {
+      const hits: THREE.Intersection[] = [];
+      if (this.isSolidHidden(solid)) {
+        const saved = solid.mesh.userData.pickRaycast as ((raycaster: THREE.Raycaster, intersects: THREE.Intersection[]) => void) | undefined;
+        (saved ?? solid.mesh.raycast).call(solid.mesh, this.raycaster, hits);
+        const hit = hits[0];
+        if (hit && (!hiddenHit || hit.distance < hiddenHit.d)) hiddenHit = { d: hit.distance, solid };
+      } else if (solid.mesh.visible) {
+        solid.mesh.raycast(this.raycaster, hits);
+        const hit = hits[0];
+        if (hit && (!visibleHit || hit.distance < visibleHit.d)) visibleHit = { d: hit.distance, solid };
+      }
+    }
+    if (show) {
+      if (!hiddenHit || (visibleHit && visibleHit.d < hiddenHit.d - 1e-4)) return false;
+      this.setBodyHidden(hiddenHit.solid, false);
+      return true;
+    }
+    if (!visibleHit) return false;
+    this.setBodyHidden(visibleHit.solid, true);
+    return true;
   }
 
   /** 恢复全部透明实体。silent 用于切换零件时清掉上一件的记录，不弹提示。 */
@@ -3573,7 +3720,7 @@ export class Feudal3dEngine {
     this.pendingPreview = null;
   }
 
-  private async commitPendingExtrude(depth: number, loops?: THREE.Vector2[][] | null, startOffset = 0) {
+  private async commitPendingExtrude(depth: number, loops?: THREE.Vector2[][] | null) {
     const ps = this.pendingSketch;
     if (!ps || Math.abs(depth) < DEPTH_MIN) {
       if (ps) this.msg("拖动距离太小，没有生成特征");
@@ -3582,14 +3729,14 @@ export class Feudal3dEngine {
     const saved = ps.loops;
     if (loops?.length) ps.loops = loops.map((l) => l.map((p) => p.clone()));
     try {
-      await this.commitPendingExtrudeNow(depth, startOffset);
+      await this.commitPendingExtrudeNow(depth);
     } finally {
       if (this.pendingSketch === ps) ps.loops = saved;
     }
   }
 
   /** 松手提交：上下拖都是拉伸，正方向沿法线向外，负方向向内。切除只在特征树里转换。 */
-  private async commitPendingExtrudeNow(depth: number, startOffset = 0) {
+  private async commitPendingExtrudeNow(depth: number) {
     const ps = this.pendingSketch;
     if (!ps || Math.abs(depth) < DEPTH_MIN) {
       if (ps) this.msg("拖动距离太小，没有生成特征");
@@ -3677,83 +3824,6 @@ export class Feudal3dEngine {
       this.updateDims();
       this.emit();
     }
-  }
-
-  /** 经典工作区布尔切除：工具棱柱 = 草图环沿 −法线 方向 |depth| mm */
-  private async applyPendingCut(ps: PendingSketch, depth: number) {
-    const host = ps.hostSolid!;
-    const hostFeat = this.features.find((f) => f.id === ps.hostFeatureId);
-    const toolPrism: Prism = (() => {
-      const zAxis = ps.plane.normal.clone().negate();
-      return {
-        origin: ps.plane.origin.clone().addScaledVector(ps.plane.normal, 0.01),
-        xAxis: ps.plane.xAxis.clone(),
-        yAxis: ps.plane.yAxis.clone(),
-        zAxis,
-        depth: depth + 0.01,
-      };
-    })();
-    const doc = pendingLoopsDoc(ps, -1, 0.01);
-    let toolGeo: THREE.BufferGeometry;
-    let resultGeo: THREE.BufferGeometry;
-    try {
-      toolGeo = bodyGeometry({
-        type: "extrusion",
-        name: "切除工具",
-        origin: doc.origin,
-        x: doc.x,
-        y: doc.y,
-        axis: doc.axis,
-        depth: toolPrism.depth,
-        loops: doc.loops,
-      });
-    } catch (err) {
-      this.msg(`切除轮廓无效：${err instanceof Error ? err.message : String(err)}`);
-      return;
-    }
-    try {
-      resultGeo = await subtractGeometry(host.mesh.geometry, toolGeo);
-    } catch (err) {
-      this.msg(err instanceof Error ? err.message : String(err));
-      toolGeo.dispose();
-      return;
-    }
-    toolGeo.dispose();
-    if (this.hover?.solid === host) this.hover = null;
-    this.applySolidGeometry(host, resultGeo);
-    for (const g of this.features) if (g.solid === host) g.bbox = this.solidBBox(host);
-    this.cutCount++;
-    const featName = `切除${this.cutCount}`;
-    this.features.push({
-      id: this.nextFeatureId++,
-      name: featName,
-      type: "cutExtrude",
-      solid: host,
-      bbox: this.solidBBox(host),
-      hostId: ps.hostFeatureId ?? undefined,
-      prism: toolPrism,
-      contourBase: ps.loops[0].map((v) => v.clone()),
-      sketchLoops: ps.loops.map((l) => l.map((v) => v.clone())),
-      sketchOn: {
-        hostName: ps.hostName,
-        plane: cloneSketchPlane(ps.plane),
-        faceBBox: ps.faceBBox ?? this.solidBBox(host),
-      },
-      sketchPrim: null,
-      sketchPolygon: ps.loops[0].map((v) => v.clone()),
-      sketchChains: ps.chains.map((c) => ({ pts: c.pts.map((p) => p.clone()), closed: c.closed })),
-      depth,
-      dir: -1,
-      extrudeEnd: "blind",
-      planeOffset: 0,
-    });
-    this.noteFeatureChange();
-    if (this.selected?.solid === host || this.selectedFaces.some((face) => face.solid === host)) this.forgetFaceSelection(host);
-    this.clearPendingSketch();
-    this.msg(`已向下切除 ${r1(depth)} mm`);
-    appendFeudal3dLog("ok", `${featName} 已生成`, `宿主 ${hostFeat?.name ?? ""} · 深度 ${r1(depth)} mm`);
-    this.updateDims();
-    this.emit();
   }
 
   /** 切除工具棱柱几何（按特征记录参数重建，撤销/重放宿主时用）；左手系帧（沿 −法线切除）y 取反还原同一几何 */
@@ -4608,6 +4678,7 @@ export class Feudal3dEngine {
       this.scene.remove(last.mesh);
     }
     this.features = [];
+    this.hiddenFeatureIds.clear();
     this.extrudeCount = 0;
     this.filletCount = 0;
     this.cutCount = 0;
@@ -5009,6 +5080,7 @@ export class Feudal3dEngine {
       this.scene.remove(last.mesh);
     }
     this.features = [];
+    this.hiddenFeatureIds.clear();
     this.extrudeCount = 0;
     this.filletCount = 0;
     this.cutCount = 0;
@@ -5364,6 +5436,7 @@ export class Feudal3dEngine {
       this.sheetSolid = null;
       this.sheetEdges = [];
       this.features = [];
+    this.hiddenFeatureIds.clear();
       this.solids = [];
       this.selectedFeatureId = null;
       this.selectedFeatureIds = [];
@@ -5537,6 +5610,7 @@ export class Feudal3dEngine {
       this.scene.remove(last.mesh);
     }
     this.features = [];
+    this.hiddenFeatureIds.clear();
     this.extrudeCount = 0;
     this.filletCount = 0;
     this.sheetPart = null;
@@ -5564,6 +5638,7 @@ export class Feudal3dEngine {
       this.scene.remove(last.mesh);
     }
     this.features = [];
+    this.hiddenFeatureIds.clear();
     this.extrudeCount = 0;
     this.filletCount = 0;
     this.cutCount = 0;
@@ -6163,6 +6238,7 @@ export class Feudal3dEngine {
     solid.faceTris = faceTris;
     solid.center = center;
     this.syncSolidGhost(solid);
+    this.syncSolidHidden(solid);
   }
 
   // ===== 特征树 =====
@@ -6309,6 +6385,7 @@ export class Feudal3dEngine {
   private snapshotFeatures(): Feudal3dFeatureInfo[] {
     return this.features.map((f) => {
       const info: Feudal3dFeatureInfo = { id: f.id, name: f.name, type: f.type, bbox: bboxInfo(f.bbox) };
+      if (this.isSolidHidden(f.solid)) info.hidden = true;
       if(f.sheetFeature)info.sheetFeature=structuredClone(f.sheetFeature);
       if(f.instanceBBoxes?.length)info.instanceBBoxes=f.instanceBBoxes.map((b)=>({id:b.id,bbox:bboxInfo(b.bbox)}));
       if (f.type === "box" && f.size) info.size = vec3Arr(f.size);
@@ -7497,6 +7574,7 @@ export class Feudal3dEngine {
       this.sheetSolid = null;
       this.sheetEdges = [];
       this.features = [];
+    this.hiddenFeatureIds.clear();
       if (f.solid) {
         const si = this.solids.indexOf(f.solid);
         if (si >= 0) this.solids.splice(si, 1);
@@ -11143,6 +11221,16 @@ export class Feudal3dEngine {
       this.setMoveMode(false);
       return;
     }
+    // Tab：隐藏指针下的实体；Shift+Tab：在原处重新显示。输入框里留给焦点切换。
+    if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat) {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable)) return;
+      if ((this.mode === "select" || this.mode === "measure") && !this.moveMode && this.pointerOnCanvas()) {
+        e.preventDefault();
+        this.tabBodyAtPointer(e.shiftKey);
+      }
+      return;
+    }
     if (e.key === "Escape" && this.isSketchMoveMode() && (this.moveBaseIdx != null || this.moveDrag)) {
       const el = e.target as HTMLElement | null;
       if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
@@ -12945,6 +13033,8 @@ export class Feudal3dEngine {
         return solid != null && this.ghostSolids.has(solid);
       })(),
       ghostCount: this.ghostSolids.size,
+      hiddenCount: this.features.filter((f) => (f.type === "box" || f.type === "extrude" || f.type === "baseFlange") && this.hiddenFeatureIds.has(f.id)).length + (this.nativeGroup ? this.nativeHidden.size : 0),
+      hiddenBodyIndexes: this.nativeGroup ? [...this.nativeHidden] : [],
       sketchPattern: this.sketchPattern ? { ...this.sketchPattern } : null,
     });
   }

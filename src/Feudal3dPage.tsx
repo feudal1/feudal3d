@@ -1,4 +1,4 @@
-import {hintChipStyle,cardStyle,msgStyle,treePanelStyle,treeTabRowStyle,treeTabBtnStyle,treeListStyle,treeItemStyle,treeItemSelectedStyle,treeItemNameStyle,treeItemTypeStyle,codePreStyle,miniBtnStyle,miniPrimaryBtnStyle,sketchBarGroupStyle,sketchBarGroupLabelStyle,sketchBarPanelStyle} from "./feudal3dPanelStyles";
+import {hintChipStyle,cardStyle,treePanelStyle,treeTabRowStyle,treeTabBtnStyle,treeListStyle,treeItemStyle,treeItemSelectedStyle,treeItemNameStyle,treeItemTypeStyle,codePreStyle,miniBtnStyle,miniPrimaryBtnStyle,sketchBarGroupStyle,sketchBarGroupLabelStyle,sketchBarPanelStyle} from "./feudal3dPanelStyles";
 import Feudal3dNativePartEditor, { type NativePartActions, type NativePartSnap } from "./Feudal3dNativePartEditor";
 import {
   Fragment,
@@ -27,7 +27,8 @@ import { clearFeudal3dMeshHandoff, FEUDAL3D_EDIT_EVENT, peekFeudal3dMesh, takeFe
 import { getFeudal3dLog, subscribeFeudal3dLog, appendFeudal3dLog, copyFeudal3dText, feudal3dPartNameOf } from "./feudal3dLog";
 import { FEUDAL3D_VIEW_EVENT, setAgentPageState, type Feudal3dView } from "./agentPageApi";
 import { FEUDAL3D_DEMO_DOCUMENT, loadLastFeudal3dDocument, saveLastFeudal3dDocument } from "./feudal3dDocument";
-import { loadFeudal3dOpenSession, openSessionProjectSig, type Feudal3dOpenSession } from "./feudal3dOpenSession";
+import { claimFeudal3dOpenPending, feudal3dWindowLabel, leaveFeudal3dOpenWindow, openSessionProjectSig, touchFeudal3dOpenWindow, type Feudal3dLiveWindow, type Feudal3dOpenSession } from "./feudal3dOpenSession";
+import { anotherFeudal3dWindowUrl, consumeFreshWindowFlag, getInstanceId, openAnotherFeudal3dWindow } from "./instanceScope";
 import { onDocChanged } from "./docBus";
 import { sheetKFactor } from "./feudal3dSheet";
 import {
@@ -50,7 +51,7 @@ import {
   thumbnailFromProject,
   type Feudal3dClipboardProject,
 } from "./feudal3dClipboard";
-import { readFeudal3dProjectText, savePastedFeudal3dProject, setFeudal3dProjectFilePath } from "./feudal3dProjectFile";
+import { adoptLegacyFeudal3dProjectPath, getFeudal3dProjectFilePath, readFeudal3dProjectText, savePastedFeudal3dProject, setFeudal3dProjectFilePath } from "./feudal3dProjectFile";
 
 /**
  * Feudal3D：自研三维建模页（面向平板触摸操作）。
@@ -58,7 +59,7 @@ import { readFeudal3dProjectText, savePastedFeudal3dProject, setFeudal3dProjectF
  * 矩形/圆形自动生成尺寸标注与放置位置标注（距面左下角），点击标注可直接改数值/位置。
  * 选中侧面可进入倒圆角：点选平行于拉伸方向的边线，设半径生成圆角（可撤销）。
  * 测量：点选两个平面，显示沿法向的垂直距离（须平行）。
- * 特征编辑：单击实体面只选中（底栏给删除/透明操作）；Ctrl 加选多个面或特征树上的实体，Delete 一起删除；双击实体面显示该特征参数（如拉伸长度），不进入草图；新草图是单击面后再点「草图」。特征树里点实体行弹出实体菜单，「编辑模型」进入该实体的修改（草图/深度），另有透明、删除。
+ * 特征编辑：单击实体面只选中（底栏给删除/透明操作）；Ctrl 加选多个面或特征树上的实体，Delete 一起删除；双击实体面显示该特征参数（如拉伸长度），不进入草图；新草图是单击面后再点「草图」。指针放在实体上按 Tab 隐藏，Shift+Tab 在原处显示。特征树里点实体行弹出实体菜单，「编辑模型」进入该实体的修改（草图/深度），另有透明、隐藏、删除。
  * 草图模式左上角「更多」旁有「退出草图」键（Esc 同效）。
  * 名称在编辑面板里改；删除在选中面的底栏里（圆角在树面板删）。
  * 左侧特征树：树形视图（特征，以及画过的草图；没拉伸的草图也在里面）+ AI 可读的代码视图。
@@ -123,6 +124,8 @@ const initialState: Feudal3dState = {
   moveSnapLabel: "",
   selectedGhost: false,
   ghostCount: 0,
+  hiddenCount: 0,
+  hiddenBodyIndexes: [],
   sketchPattern: null,
 };
 
@@ -1076,12 +1079,36 @@ export default function Feudal3dPage() {
   const [assemblyOpen, setAssemblyOpen] = useState(false);
   const [standaloneMesh, setStandaloneMesh] = useState(() => peekFeudal3dMesh());
   const [recentOnAssembly, setRecentOnAssembly] = useState(false);
+  const [purchasedOnAssembly, setPurchasedOnAssembly] = useState(false);
   const [clipNote, setClipNote] = useState("");
   const liveProjectRef = useRef<AssemblySnapshot | null>(null);
   const [assemblyIncoming, setAssemblyIncoming] = useState<unknown>(null);
   const [openFocusPartId, setOpenFocusPartId] = useState("");
   const [openBooted, setOpenBooted] = useState(false);
+  const [otherWindows, setOtherWindows] = useState<Feudal3dLiveWindow[]>([]);
   const appliedOpenSigRef = useRef("");
+  const appliedMtimeRef = useRef(0);
+  const holdDiskReloadRef = useRef(false);
+  const otherWindowsRef = useRef<Feudal3dLiveWindow[]>([]);
+  otherWindowsRef.current = otherWindows;
+
+  const revealProject = useCallback(async (filePath: string) => {
+    try {
+      const text = await readFeudal3dProjectText(filePath);
+      const project = JSON.parse(text) as { sourcePath?: string };
+      if (!/\.f3d\.json$/i.test(String(project.sourcePath ?? ""))) project.sourcePath = filePath;
+      holdDiskReloadRef.current = true;
+      setFeudal3dProjectFilePath(filePath);
+      setNativePart(null);
+      setPendingPart(null);
+      setCaptureAssembly(false);
+      setRecentOnAssembly(false);
+      setAssemblyIncoming(project);
+      setAssemblyOpen(true);
+    } catch (err) {
+      setClipNote(`打不开：${err instanceof Error ? err.message : String(err)}`);
+    }
+  }, []);
   const [nativePart,setNativePart]=useState<Feudal3dPartHandoff|null>(null);
   const nativeActions = useRef<NativePartActions | null>(null);
   const [nativeSnap, setNativeSnap] = useState<NativePartSnap | null>(null);
@@ -1462,38 +1489,65 @@ export default function Feudal3dPage() {
   useEffect(() => {
     let alive = true;
     let pulling = false;
-    const pull = async () => {
+    const instance = getInstanceId();
+    const fresh = consumeFreshWindowFlag();
+    const samePath = (a: string, b: string) => a.replace(/\//g, "\\").replace(/\\+/g, "\\").toLowerCase() === b.replace(/\//g, "\\").replace(/\\+/g, "\\").toLowerCase();
+    const pull = async (boot: boolean) => {
       if (pulling) return;
       pulling = true;
       try {
-        const session = await loadFeudal3dOpenSession();
-        if (!alive || !session?.path || session.kind === "empty") return;
-        const sig = openSessionProjectSig(session);
-        if (sig !== appliedOpenSigRef.current) {
-          const text = await readFeudal3dProjectText(session.path);
-          if (!alive) return;
-          const project = JSON.parse(text) as { sourcePath?: string };
-          if (!/\.f3d\.json$/i.test(String(project.sourcePath ?? ""))) project.sourcePath = session.path;
-          appliedOpenSigRef.current = sig;
-          setNativePart(null);
-          setPendingPart(null);
-          setCaptureAssembly(false);
-          setAssemblyIncoming(project);
-          setAssemblyOpen(true);
+        const index = await touchFeudal3dOpenWindow(instance, document.hasFocus() && document.visibilityState === "visible");
+        if (!alive) return;
+        const others = index.windows.filter((row) => row.instance !== instance && row.path && row.kind !== "empty");
+        setOtherWindows((current) => {
+          const sig = (rows: Feudal3dLiveWindow[]) => rows.map((row) => `${row.instance}\n${row.path}\n${row.name}`).join("|");
+          return sig(current) === sig(others) ? current : others;
+        });
+        if (boot) {
+          let own = getFeudal3dProjectFilePath();
+          if (!own && !fresh) own = adoptLegacyFeudal3dProjectPath();
+          if (own) setAssemblyOpen(true);
+          setOpenBooted(true);
+        } else if (index.pending && document.hasFocus() && document.visibilityState === "visible") {
+          const claim = await claimFeudal3dOpenPending(instance, index.pending.requestId);
+          if (alive && claim.claimed && claim.claimedPath) await revealProject(claim.claimedPath);
         }
-        const nextFocus = session.activePartId || "";
-        setOpenFocusPartId((current) => (current === nextFocus ? current : nextFocus));
+        const session = index.session;
+        const own = getFeudal3dProjectFilePath();
+        if (
+          !boot &&
+          !holdDiskReloadRef.current &&
+          session?.path &&
+          own &&
+          samePath(session.path, own) &&
+          session.sourceMtime &&
+          appliedMtimeRef.current &&
+          session.sourceMtime !== appliedMtimeRef.current
+        ) {
+          await revealProject(session.path);
+          if (alive) appliedMtimeRef.current = session.sourceMtime;
+        }
+        if (session?.path && samePath(session.path, own) && session.activePartId !== undefined) {
+          const nextFocus = session.activePartId || "";
+          setOpenFocusPartId((current) => (current === nextFocus ? current : nextFocus));
+        }
       } catch {
         /* 打开记录暂时读不到时保持当前画面 */
       } finally {
         pulling = false;
-        if (alive) setOpenBooted(true);
+        if (alive && boot) setOpenBooted(true);
       }
     };
-    void pull();
-    const timer = window.setInterval(() => { void pull(); }, 2000);
-    return () => { alive = false; window.clearInterval(timer); };
-  }, []);
+    void pull(true);
+    const timer = window.setInterval(() => { void pull(false); }, 2000);
+    const onHide = () => leaveFeudal3dOpenWindow(instance);
+    window.addEventListener("pagehide", onHide);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+      window.removeEventListener("pagehide", onHide);
+    };
+  }, [revealProject]);
 
   // 装配页反向建模的零件 → 载入特征树，保存路径预填为零件名
   useEffect(() => {
@@ -1909,12 +1963,21 @@ export default function Feudal3dPage() {
         run: () => eng()?.toggleSelectedGhost(),
       },
       { id: "ghost-clear", label: "恢复全部实体", group: "视图", disabled: st.ghostCount === 0, run: () => eng()?.clearGhost() },
+      { id: "show-hidden", label: "显示全部隐藏实体", group: "视图", disabled: st.hiddenCount === 0, run: () => eng()?.showHiddenBodies() },
       { id: "ref-import", label: "导入参考模型", group: "文件", run: () => window.dispatchEvent(new Event("feudal3d-reference-import")) },
       { id: "export-3mf", label: "导出 3MF", group: "文件", disabled: st.solidCount === 0, run: () => eng()?.download3mf() },
       { id: "export-stl", label: "导出 STL", group: "文件", disabled: st.solidCount === 0, run: () => eng()?.downloadStl() },
       { id: "more-sw", label: "复刻当前 SW", group: "文件", run: () => { setTopMoreOpen(false); setCaptureAssembly(true); setAssemblyOpen(true); } },
       { id: "more-asm", label: "装配", group: "文件", run: () => { setTopMoreOpen(false); setCaptureAssembly(false); setAssemblyOpen(true); } },
+      { id: "more-buy", label: "外购清单", group: "文件", run: () => { setTopMoreOpen(false); setCaptureAssembly(false); setPurchasedOnAssembly(true); if (nativePart) nativeActions.current?.persist(true); else setAssemblyOpen(true); } },
       { id: "more-recent", label: "最近项目", group: "文件", run: () => { setTopMoreOpen(false); setCaptureAssembly(false); setRecentOnAssembly(true); setAssemblyOpen(true); } },
+      { id: "more-new-window", label: "新窗口", group: "窗口", run: () => { setTopMoreOpen(false); if (!openAnotherFeudal3dWindow()) setClipNote("浏览器拦住了新窗口"); } },
+      ...otherWindowsRef.current.map((row) => ({
+        id: `more-win-${row.instance}`,
+        label: `切到 ${feudal3dWindowLabel(row)}`,
+        group: "窗口" as const,
+        run: () => { setTopMoreOpen(false); void revealProject(row.path); },
+      })),
       { id: "more-copy", label: "复制模型", group: "文件", run: () => { void copyModel(); } },
       { id: "more-paste", label: "粘贴模型", group: "文件", run: () => { void pasteModel(); } },
       { id: "more-step", label: showStep ? "关闭 STEP 预览" : "STEP 预览", group: "文件", run: () => { setTopMoreOpen(false); setShowStep((open) => !open); } },
@@ -1959,6 +2022,7 @@ export default function Feudal3dPage() {
     st.selectedFeatureId,
     st.selectedGhost,
     st.ghostCount,
+    st.hiddenCount,
     st.sketchPattern,
     st.solidCount,
     st.sketchPoints,
@@ -2001,6 +2065,7 @@ export default function Feudal3dPage() {
     refSiteId,
     nameCopied,
     selFeat,
+    otherWindows,
   ]);
 
   const copyModel = async () => {
@@ -2109,15 +2174,19 @@ export default function Feudal3dPage() {
           incomingSnapshot={assemblyIncoming}
           onIncomingConsumed={() => setAssemblyIncoming(null)}
           initialRecentOpen={recentOnAssembly}
+          initialPurchasedOpen={purchasedOnAssembly}
           focusPartId={openFocusPartId}
+          otherWindows={otherWindows}
           onOpenRecorded={(session: Feudal3dOpenSession) => {
             appliedOpenSigRef.current = openSessionProjectSig(session);
+            appliedMtimeRef.current = session.sourceMtime || appliedMtimeRef.current;
+            holdDiskReloadRef.current = false;
             setOpenFocusPartId(session.activePartId || "");
           }}
           onLiveSnapshot={(snap) => { liveProjectRef.current = snap; }}
           onCopyModel={() => { void copyModel(); }}
           onPasteModel={() => { void pasteModel(); }}
-          onClose={() => { setRecentOnAssembly(false); setAssemblyOpen(false); }}
+          onClose={() => { setRecentOnAssembly(false); setPurchasedOnAssembly(false); setAssemblyOpen(false); }}
           onOpenPart={(part) => {
             setAssemblyOpen(false);
             const handoffName = feudal3dPartNameOf(part.name);
@@ -2284,7 +2353,13 @@ export default function Feudal3dPage() {
                   {nativePart ? <button type="button" role="menuitem" style={topMoreItemPrimaryStyle} title="把当前零件写回项目" disabled={nativeSnap?.blocked} onClick={() => { setTopMoreOpen(false); nativeActions.current?.persist(); }}>保存到项目</button> : null}
                   {nativePart ? null : <button type="button" role="menuitem" style={topMoreItemPrimaryStyle} onClick={() => { setTopMoreOpen(false); setCaptureAssembly(true); setAssemblyOpen(true); }}>复刻当前 SW</button>}
                   <button type="button" role="menuitem" style={topMoreItemStyle} title={nativePart ? "保存并返回装配" : undefined} disabled={!!nativePart && !!nativeSnap?.blocked} onClick={() => { setTopMoreOpen(false); if (nativePart) nativeActions.current?.persist(true); else { setCaptureAssembly(false); setAssemblyOpen(true); } }}>装配</button>
+                  <button type="button" role="menuitem" style={topMoreItemStyle} title="打开外购清单，写下螺丝、轴承、电机等不在模型里画的零件" disabled={!!nativePart && !!nativeSnap?.blocked} onClick={() => { setTopMoreOpen(false); setCaptureAssembly(false); setPurchasedOnAssembly(true); if (nativePart) nativeActions.current?.persist(true); else setAssemblyOpen(true); }}>外购清单</button>
                   <button type="button" role="menuitem" style={topMoreItemStyle} title="打开最近打开过的 Feudal3D 项目" onClick={() => { setTopMoreOpen(false); setCaptureAssembly(false); setRecentOnAssembly(true); setAssemblyOpen(true); }}>最近项目</button>
+                  <div style={menuSectionStyle}>窗口</div>
+                  <a role="menuitem" href="#new-window" target="_blank" rel="noopener" style={{ ...topMoreItemStyle, textDecoration: "none" }} title="再开一个 Feudal3D，各自打开项目" onMouseDown={(event) => { event.currentTarget.href = anotherFeudal3dWindowUrl(); }} onClick={() => setTopMoreOpen(false)}>新窗口</a>
+                  {otherWindows.map((row) => (
+                    <button key={row.instance} type="button" role="menuitem" style={topMoreItemStyle} title={row.path} onClick={() => { setTopMoreOpen(false); void revealProject(row.path); }}>切到 {feudal3dWindowLabel(row)}</button>
+                  ))}
                   <button type="button" role="menuitem" style={topMoreItemStyle} title="把当前零件或已打开的项目复制到剪贴板，公网和本地可以互相粘贴" onClick={() => { void copyModel(); }}>复制模型</button>
                   <button type="button" role="menuitem" style={topMoreItemStyle} title="从剪贴板读入另一台 Feudal3D 复制的模型，保存进最近项目并打开" onClick={() => { void pasteModel(); }}>粘贴模型</button>
                   <div style={menuSectionStyle}>出图</div>
@@ -2428,16 +2503,25 @@ export default function Feudal3dPage() {
                   {nativeSnap.nodes.map((n) => {
                     const sketchLive = n.id === "sketch:active" && (st.mode === "sketch" || st.mode === "extrude");
                     const picked = n.id === nativeSnap.selected || sketchLive || (n.id.startsWith("base:") && st.selectedBodyIndexes.includes(n.body));
+                    const bodyRow = n.id.startsWith("base:");
+                    const bodyHidden = bodyRow && st.hiddenBodyIndexes.includes(n.body);
                     return (
+                    <div key={n.id} style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                    {bodyRow ? (
+                      <input type="checkbox" aria-label={`显示 ${n.name}`} title={bodyHidden ? "显示这个实体" : "隐藏这个实体。指针放在实体上按 Tab，Shift+Tab 在原处显示"} checked={!bodyHidden} disabled={nativeSnap.busy} onChange={() => eng()?.toggleNativeBodyHidden(n.body)} style={{ flexShrink: 0, margin: 0 }} />
+                    ) : <span style={{ width: 16, flexShrink: 0 }} />}
                     <button
-                      key={n.id}
                       type="button"
                       disabled={nativeSnap.busy}
                       style={{
                         ...(picked ? treeItemSelectedStyle : treeItemStyle),
                         paddingLeft: n.depth ? 22 : 8,
+                        flex: 1,
+                        minWidth: 0,
+                        width: "auto",
+                        opacity: bodyHidden ? 0.45 : 1,
                       }}
-                      title={n.sketch ? `${n.name} · ${n.detail || "草图"}。点它继续编辑` : n.id.startsWith("base:") ? "单击弹出实体菜单（编辑模型 / 删除实体）；Ctrl 加选多个实体，Delete 一起删除" : n.name}
+                      title={n.sketch ? `${n.name} · ${n.detail || "草图"}。点它继续编辑` : bodyRow ? "单击弹出实体菜单（编辑模型 / 隐藏 / 删除实体）；Ctrl 加选多个实体，Delete 一起删除。指针放在实体上按 Tab 隐藏" : n.name}
                       onClick={(event) => {
                         if ((event.ctrlKey || event.metaKey) && n.id.startsWith("base:")) {
                           eng()?.toggleNativeBody(n.body);
@@ -2455,6 +2539,7 @@ export default function Feudal3dPage() {
                       {n.size ? <span style={{ ...treeItemTypeStyle, marginLeft: 0 }} title="包围框 X × Y × Z">{n.size}</span> : null}
                       <span style={treeItemTypeStyle}>{n.type}</span>
                     </button>
+                    </div>
                     );
                   })}
                 </div>
@@ -2468,12 +2553,17 @@ export default function Feudal3dPage() {
                 {st.features.map((f) => {
                   const selected = st.selectedFeatureIds.includes(f.id) || st.selectedFeatureId === f.id;
                   const sketches = st.sketchNodes.filter((s) => s.parentId === f.id);
+                  const canHide = f.type === "box" || f.type === "extrude" || f.type === "baseFlange";
                   return (
                     <Fragment key={f.id}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                      {canHide ? (
+                        <input type="checkbox" aria-label={`显示 ${f.name}`} title={f.hidden ? "显示这个实体" : "隐藏这个实体。指针放在实体上按 Tab，Shift+Tab 在原处显示"} checked={!f.hidden} onChange={() => eng()?.toggleFeatureHidden(f.id)} style={{ flexShrink: 0, margin: 0 }} />
+                      ) : <span style={{ width: 16, flexShrink: 0 }} />}
                       <button
                         type="button"
-                        style={selected ? treeItemSelectedStyle : treeItemStyle}
-                        title={`${featureSummary(f)}\nbbox [${f.bbox.min.join(", ")}] → [${f.bbox.max.join(", ")}]\n单击弹出实体菜单（编辑模型 / 删除）；Ctrl 加选多个，Delete 一起删除`}
+                        style={{ ...(selected ? treeItemSelectedStyle : treeItemStyle), flex: 1, minWidth: 0, width: "auto", opacity: f.hidden ? 0.45 : 1 }}
+                        title={`${featureSummary(f)}\nbbox [${f.bbox.min.join(", ")}] → [${f.bbox.max.join(", ")}]\n单击弹出实体菜单（编辑模型 / 隐藏 / 删除）；Ctrl 加选多个，Delete 一起删除。指针放在实体上按 Tab 隐藏`}
                         onClick={(event) => {
                           if (event.ctrlKey || event.metaKey) {
                             eng()?.selectFeature(f.id, true);
@@ -2487,6 +2577,7 @@ export default function Feudal3dPage() {
                           {featureTypeLabel(f)}
                         </span>
                       </button>
+                      </div>
                       {sketches.map((s) => (
                         <button
                           key={s.id}
@@ -2620,6 +2711,7 @@ export default function Feudal3dPage() {
                   <div ref={entityMenuRef} role="menu" aria-label={`实体菜单 ${node.name}`} style={{ ...topMoreMenuStyle, top, left }}>
                     <div style={menuSectionStyle}>{node.name} · 实体</div>
                     <button type="button" role="menuitem" style={topMoreItemPrimaryStyle} title="编辑这个实体：回它的草图改尺寸、深度和位置" disabled={nativeSnap?.busy} onClick={() => { close(); nativeActions.current?.select(node.id); }}>编辑模型</button>
+                    <button type="button" role="menuitem" style={topMoreItemStyle} title="暂时隐藏这个实体。指针放在实体上按 Tab 同样有效，Shift+Tab 在原处显示" disabled={nativeSnap?.busy} onClick={() => { close(); eng()?.toggleNativeBodyHidden(node.body); }}>{st.hiddenBodyIndexes.includes(node.body) ? "显示" : "隐藏"}</button>
                     <button type="button" role="menuitem" style={topMoreItemStyle} title="删除这个实体（确认后删除，装配零件编辑里可撤销）" disabled={nativeSnap?.busy} onClick={() => { close(); nativeActions.current?.deleteBodies([node.body]); }}>删除实体</button>
                   </div>
                 );
@@ -2631,6 +2723,7 @@ export default function Feudal3dPage() {
                   <div style={menuSectionStyle}>{feat.name} · {featureTypeLabel(feat)}</div>
                   <button type="button" role="menuitem" style={topMoreItemPrimaryStyle} title="编辑这个实体：改草图、深度、方向，或改名" onClick={() => { close(); eng()?.selectFeature(feat.id); }}>编辑模型</button>
                   <button type="button" role="menuitem" style={topMoreItemStyle} title="把这个实体画成半透明，方便看被挡住的结构；再点一次恢复" onClick={() => { close(); eng()?.toggleGhostFeature(feat.id); }}>透明 / 取消透明</button>
+                  <button type="button" role="menuitem" style={topMoreItemStyle} title="暂时隐藏这个实体。指针放在实体上按 Tab 同样有效，Shift+Tab 在原处显示" onClick={() => { close(); eng()?.toggleFeatureHidden(feat.id); }}>{feat.hidden ? "显示" : "隐藏"}</button>
                   <button type="button" role="menuitem" style={topMoreItemStyle} title="删除这个实体，其上的圆角特征一并删除" onClick={() => {
                     close();
                     const hosts = st.features.filter((feature) => feature.type === "box" || feature.type === "extrude" || feature.type === "baseFlange");

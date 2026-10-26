@@ -5,12 +5,18 @@ import { readAppCache, removeAppCache, writeAppCache } from "./appLocalCache";
 export const FEUDAL3D_REFERENCE_EVENT = "feudal3d-reference";
 export const FEUDAL3D_REFERENCE_MODEL_EVENT = "feudal3d-reference-model";
 
-/** 事件明细：url = 现场下载；bytes = 恢复缓存直接给字节；restore = 启动恢复，别自动弹大窗。 */
+/** 事件明细：url = 现场下载；bytes = 恢复缓存直接给字节；restore = 启动恢复，别自动弹大窗；reveal = 新推送，重新展开已收起的缩略卡。 */
 export type Feudal3dReferenceModelDetail = {
   name?: string;
   url?: string;
   bytes?: ArrayBuffer;
   restore?: boolean;
+  reveal?: boolean;
+};
+
+/** 拉已有参考：默认是启动恢复。reveal 表示顾问刚推了一份新的，要重新展开缩略卡。 */
+export type ReferencePullOptions = {
+  reveal?: boolean;
 };
 
 const MODEL_CACHE_KEY = "feudal3d-reference-model-cache-v1";
@@ -128,12 +134,38 @@ export type Feudal3dReference = {
   updatedAt: number;
 };
 
-export function publishFeudal3dReference(detail: Feudal3dReference | null): void {
+export type Feudal3dReferenceEventDetail = {
+  reference: Feudal3dReference | null;
+  /** 启动恢复：不要展开用户已收起的缩略卡，也不要关掉用户留着的大窗 */
+  restore?: boolean;
+  /** 顾问新推送：重新展开已收起的缩略卡 */
+  reveal?: boolean;
+};
+
+export function publishFeudal3dReference(
+  reference: Feudal3dReference | null,
+  opts?: { restore?: boolean; reveal?: boolean },
+): void {
+  const detail: Feudal3dReferenceEventDetail = {
+    reference,
+    restore: opts?.restore,
+    reveal: opts?.reveal,
+  };
   window.dispatchEvent(new CustomEvent(FEUDAL3D_REFERENCE_EVENT, { detail }));
 }
 
+function modelDetail(name: string, payload: { url?: string; bytes?: ArrayBuffer }, opts?: ReferencePullOptions): Feudal3dReferenceModelDetail {
+  return {
+    name,
+    url: payload.url,
+    bytes: payload.bytes,
+    restore: true,
+    reveal: opts?.reveal === true,
+  };
+}
+
 /** 启动恢复：服务端有存档就拉，没有（或连不上）再看本地 appCache；restore 标记避免自动弹大窗。 */
-export async function pullFeudal3dReferenceModel(): Promise<void> {
+export async function pullFeudal3dReferenceModel(opts?: ReferencePullOptions): Promise<void> {
   const origin = getChatProxyDefaultOrigin();
   try {
     const res = await fetch(`${origin}/api/feudal3d-reference/model`, { signal: AbortSignal.timeout(8000) });
@@ -142,7 +174,7 @@ export async function pullFeudal3dReferenceModel(): Promise<void> {
       if (!data.empty && data.name && data.url) {
         const url = data.url.startsWith("http") ? data.url : `${origin}${data.url}`;
         window.dispatchEvent(new CustomEvent(FEUDAL3D_REFERENCE_MODEL_EVENT, {
-          detail: { name: data.name, url, restore: true } satisfies Feudal3dReferenceModelDetail,
+          detail: modelDetail(data.name, { url }, opts),
         }));
         return;
       }
@@ -157,14 +189,14 @@ export async function pullFeudal3dReferenceModel(): Promise<void> {
     if (!saved?.name || !saved?.data) return;
     const bytes = base64ToBytes(saved.data);
     window.dispatchEvent(new CustomEvent(FEUDAL3D_REFERENCE_MODEL_EVENT, {
-      detail: { name: saved.name, bytes: bytes.buffer as ArrayBuffer, restore: true } satisfies Feudal3dReferenceModelDetail,
+      detail: modelDetail(saved.name, { bytes: bytes.buffer as ArrayBuffer }, opts),
     }));
   } catch {
     /* 本地缓存损坏就当没有 */
   }
 }
 
-export async function pullFeudal3dReference(): Promise<void> {
+export async function pullFeudal3dReference(opts?: ReferencePullOptions): Promise<void> {
   const origin = getChatProxyDefaultOrigin();
   const res = await fetch(`${origin}/api/feudal3d-reference`, { signal: AbortSignal.timeout(8000) });
   if (!res.ok) throw new Error(`参考图接口 HTTP ${res.status}`);
@@ -177,8 +209,9 @@ export async function pullFeudal3dReference(): Promise<void> {
     imageUrl?: string;
     updatedAt?: number;
   };
+  const reveal = opts?.reveal === true;
   if (data.empty || !data.id || !data.imageUrl) {
-    publishFeudal3dReference(null);
+    publishFeudal3dReference(null, { restore: !reveal });
     return;
   }
   const imageUrl = data.imageUrl.startsWith("http") ? data.imageUrl : `${origin}${data.imageUrl}`;
@@ -189,5 +222,5 @@ export async function pullFeudal3dReference(): Promise<void> {
     sourceUrl: data.sourceUrl || "",
     imageUrl,
     updatedAt: data.updatedAt || 0,
-  });
+  }, { restore: !reveal, reveal });
 }

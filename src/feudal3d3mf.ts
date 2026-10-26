@@ -112,7 +112,7 @@ export function aabbSizeMm(geometry: THREE.BufferGeometry): [number, number, num
 }
 
 export function formatAabbMm(size: [number, number, number]): string {
-  return `${tenth(size[0])} × ${tenth(size[1])} × ${tenth(size[2])} mm`;
+  return `X ${tenth(size[0])} × Y ${tenth(size[1])} × Z ${tenth(size[2])} mm`;
 }
 
 export function fileStem3mf(name: string): string {

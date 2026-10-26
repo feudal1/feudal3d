@@ -14,16 +14,17 @@ import { Feudal3dSolidClient } from "./feudal3dSolidClient";
 import { groupCoplanarFaces, mateFacesOf, prepareCadDisplay, type CadSurface } from "./feudal3dFaces";
 import { buildSheetGeometry, sheetSpecToSheetPart, type Feudal3dSheetSpec } from "./feudal3dSheet";
 import { matchesSheetFeature, type SheetHistoryFeature } from "./feudal3dSheetFeatures";
-import { partialFeatureGeometry } from "./feudal3dFeatureHighlight";
+import { loopHighlightGeometry, operationHighlightGeometry, partialFeatureGeometry } from "./feudal3dFeatureHighlight";
 import { copyFeudal3dText, feudal3dPartNameOf } from "./feudal3dLog";
 import { getElectronApi } from "./electronApi";
-import { getFeudal3dProjectFilePath, noteFeudal3dFileStat, readFeudal3dProjectText, rememberFeudal3dProjectFileFromInput, savePastedFeudal3dProject, setFeudal3dProjectFilePath, writeFeudal3dProjectJson } from "./feudal3dProjectFile";
-import { partsFromAssembly, saveFeudal3dOpenSession, type Feudal3dOpenSession } from "./feudal3dOpenSession";
+import { getFeudal3dProjectFilePath, noteFeudal3dFileStat, readFeudal3dProjectText, rememberFeudal3dProjectFileFromInput, savePastedFeudal3dProject, setFeudal3dProjectFilePath, writeOpenFeudal3dProject } from "./feudal3dProjectFile";
+import Feudal3dPurchasedPanel, { normalizePurchased, type PurchasedItem } from "./Feudal3dPurchasedPanel";
+import { feudal3dWindowLabel, partsFromAssembly, saveFeudal3dOpenSession, type Feudal3dLiveWindow, type Feudal3dOpenSession } from "./feudal3dOpenSession";
 import Feudal3dRecentProjectsDialog from "./Feudal3dRecentProjectsDialog";
 import Feudal3dRegionScreenshot from "./Feudal3dRegionScreenshot";
 import { registerScreenshotRegionPicker } from "./feudal3dScreenshotPicker";
-import { getInstanceId } from "./instanceScope";
-import {cardStyle,hintChipStyle,miniBtnStyle,miniDangerBtnStyle,miniPrimaryBtnStyle,msgStyle,titleStyle,treeItemNameStyle,treeItemSelectedStyle,treeItemStyle,treeItemTypeStyle,treeListStyle,treePanelStyle,treeTabBtnStyle,treeTabRowStyle,popupMenuStyle,popupMenuItemStyle,popupMenuPrimaryItemStyle,popupMenuSectionStyle} from "./feudal3dPanelStyles";
+import { anotherFeudal3dWindowUrl, getInstanceId, openAnotherFeudal3dWindow } from "./instanceScope";
+import {cardStyle,hintChipStyle,miniBtnStyle,miniDangerBtnStyle,miniPrimaryBtnStyle,msgStyle,treeItemNameStyle,treeItemSelectedStyle,treeItemStyle,treeItemTypeStyle,treeListStyle,treePanelStyle,treeTabBtnStyle,treeTabRowStyle,popupMenuStyle,popupMenuItemStyle,popupMenuPrimaryItemStyle,popupMenuSectionStyle} from "./feudal3dPanelStyles";
 import { claimFeudal3dGamepad, FEUDAL3D_GAMEPAD_HINT, Feudal3dGamepadCrosshair, Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, feudal3dAimClient, feudal3dAimNdc, feudal3dGamepadTyping, handleFeudal3dGamepadMenu, readFeudal3dGamepad, registerFeudal3dGamepadBack, registerFeudal3dGamepadMenu, stepFeudal3dPointer, type Feudal3dGamepadMenuAction } from "./feudal3dGamepad";
 import { assemblyAxisProbe, hingeAxisMoves, rigidDeltaMoves, solvePlanarHinges, type AssemblyAxisChannel } from "./feudal3dHinge";
 import { applyMotorAngle, defaultMotorAxis, type AssemblyMotor, type MotorAxis } from "./feudal3dMotor";
@@ -42,6 +43,8 @@ export type AssemblySnapshot = {
   components: Component[]; mates: Mate[]; warnings: string[];
   /** 电机：零件绑在一个旋转变量（度）上 */
   motors?: AssemblyMotor[];
+  /** 外购件清单：不进三维模型，随项目文件保存 */
+  purchased?: PurchasedItem[];
   parts: Record<string, PartRow>;
 };
 export type Feudal3dPartHandoff = { name: string; features: Feudal3dLoadSpec[]; nativeBodies?:NativeBody[]; sheet?:Feudal3dSheetSpec; partKey?:string; sourcePath?:string; capturedAt?:string };
@@ -55,13 +58,13 @@ function validate(value: unknown): AssemblySnapshot {
     const seen = new Set<string>(); let next: Component | undefined = c;
     while (next) { if (seen.has(next.id)) throw new Error("装配层级存在循环"); seen.add(next.id); next = s.components.find(x => x.id === next!.parentId); }
   }
-  return normalizeCoincidentPlaneFrames(s);
+  return { ...normalizeCoincidentPlaneFrames(s), purchased: normalizePurchased(s.purchased) };
 }
 
 const IDENTITY_SI = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1];
 
 function emptySnapshot(): AssemblySnapshot {
-  return { format: "feudal3d-assembly-2", name: "未命名项目", sourcePath: "feudal3d://local", configuration: "默认", capturedAt: new Date().toISOString(), components: [], mates: [], warnings: [], motors: [], parts: {} };
+  return { format: "feudal3d-assembly-2", name: "未命名项目", sourcePath: "feudal3d://local", configuration: "默认", capturedAt: new Date().toISOString(), components: [], mates: [], warnings: [], motors: [], purchased: [], parts: {} };
 }
 
 function downloadJson(filename: string, data: unknown) {
@@ -1184,7 +1187,7 @@ async function pruneRegistries(db: IDBDatabase): Promise<void> {
   await writeModels(db, [], deletes);
 }
 
-/** 每个窗口/页签一个快照槽。新会话没有本槽时，用最近一次保存兜底，再否则迁移遗留的 current。 */
+/** 每个窗口一个快照槽。没有本窗口的槽时保持空白，不拿别的窗口正在用的项目。 */
 export async function save(s: AssemblySnapshot) {
   const db = await database();
   const id = getInstanceId();
@@ -1205,26 +1208,6 @@ export async function restore(): Promise<AssemblySnapshot | null> {
     const byKey = new Map(rows.map((row) => [String(row.key), row.value]));
     const own = byKey.get(`current:${id}`);
     if (isAssemblySnapshot(own)) return validate(own);
-    let bestInst = "";
-    let bestAt = -1;
-    for (const row of rows) {
-      if (typeof row.key !== "string" || !row.key.startsWith("registry:")) continue;
-      const at = (row.value as { savedAt?: number } | null)?.savedAt ?? 0;
-      if (at > bestAt) { bestAt = at; bestInst = row.key.slice("registry:".length); }
-    }
-    if (bestInst) {
-      const latest = byKey.get(`current:${bestInst}`);
-      if (isAssemblySnapshot(latest)) return validate(latest);
-    }
-    const legacy = byKey.get("current");
-    if (isAssemblySnapshot(legacy)) {
-      const snap = validate(legacy);
-      await writeModels(db, [
-        { key: `current:${id}`, value: snap },
-        { key: `registry:${id}`, value: { savedAt: Date.now(), name: snap.name ?? "" } },
-      ]);
-      return snap;
-    }
     return null;
   } finally { db.close(); }
 }
@@ -1237,8 +1220,8 @@ export async function loadFromRememberedDisk(): Promise<AssemblySnapshot | null>
     const text = await readFeudal3dProjectText(p);
     await noteFeudal3dFileStat(p);
     return validate(JSON.parse(text));
-  } catch {
-    return null;
+  } catch (err) {
+    throw new Error(`打不开 ${p}：${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
@@ -1280,6 +1263,28 @@ type FeatureFocus = FeaturePick & { componentId: string };
 /** 装配树「展」按钮下挂的零件特征摘要（点击行在 3D 里高亮该部位） */
 const featureRowStyle = { fontSize: 11, color: "#334155", lineHeight: 1.5, whiteSpace: "normal" } as const;
 const featureSubStyle = { fontSize: 10.5, color: "#64748b", lineHeight: 1.5, whiteSpace: "normal", paddingLeft: 10 } as const;
+const featureCopyBtnStyle = { width: 16, padding: 0, border: "none", background: "transparent", color: "#2563eb", fontSize: 11, lineHeight: "16px", cursor: "pointer" } as const;
+
+function FeatureCopyButton({ name, size, onCopied }: { name: string; size?: () => [number, number, number] | null; onCopied: (message: string) => void }) {
+  const [done, setDone] = useState(false);
+  return <button
+    type="button"
+    aria-label={`复制 ${name} 的名称和包围框`}
+    title="复制名称和包围框"
+    style={{ ...featureCopyBtnStyle, ...(done ? { color: "#166534" } : {}) }}
+    onClick={e => {
+      e.stopPropagation();
+      const box = size?.() ?? null;
+      const payload = box ? `${name}\n包围框 ${formatAabbMm(box)}` : name;
+      void copyFeudal3dText(payload).then(ok => {
+        onCopied(ok ? `已复制：${name}` : "复制失败");
+        if (!ok) return;
+        setDone(true);
+        window.setTimeout(() => setDone(false), 1200);
+      });
+    }}
+  >{done ? "✓" : "复"}</button>;
+}
 const featMm = (v: number) => Number(v.toFixed(1)).toString();
 const featurePickKeys = ["bodyIndex", "featureIndex", "loopIndex", "opIndex", "cutIndex", "sheetHistoryIndex", "sheetMark"] as const;
 const sameFeaturePick = (a: FeaturePick | null, b: FeaturePick) => !!a && featurePickKeys.every(k => a[k] === b[k]);
@@ -1321,47 +1326,93 @@ function bodyTypeText(body: NativeBody): string {
   }
 }
 
+/** 零件坐标里的轴对齐包围框。展开的特征行用它标出 X Y Z，不把拉伸深度当成厚度。 */
+function evaluatedSizeMm(positions: number[] | undefined): [number, number, number] | null {
+  if (!positions || positions.length < 3) return null;
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < positions.length; i += 3) {
+    for (let k = 0; k < 3; k++) {
+      const v = positions[i + k];
+      if (v < min[k]) min[k] = v;
+      if (v > max[k]) max[k] = v;
+    }
+  }
+  if (!min.every(Number.isFinite)) return null;
+  return [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
+}
+
+function geometrySizeMm(geometry: THREE.BufferGeometry | null): [number, number, number] | null {
+  if (!geometry) return null;
+  try { return aabbSizeMm(geometry); }
+  finally { geometry.dispose(); }
+}
+
+function cylinderExtentMm(axis: number[], diameter: number, depth: number): [number, number, number] | null {
+  const a = new THREE.Vector3().fromArray(axis);
+  if (a.lengthSq() < 1e-12 || !(diameter > 0) || !(depth > 0)) return null;
+  a.normalize();
+  const r = diameter / 2;
+  const size: [number, number, number] = [0, 0, 0];
+  for (let k = 0; k < 3; k++) {
+    const along = a.getComponent(k) * depth;
+    const radial = r * Math.sqrt(Math.max(0, 1 - a.getComponent(k) ** 2));
+    size[k] = Math.abs(along) + radial * 2;
+  }
+  return size;
+}
+
 /** 拟合结果 → 特征树行。点父行高亮整件；点子行只高亮该轮廓、凸台/切除或钣金区域 */
-function partFeatureRows(fitted: FittedPart, activePick: FeatureFocus | null, onPick: (pick: FeaturePick) => void): React.ReactNode {
+function partFeatureRows(fitted: FittedPart, activePick: FeatureFocus | null, onPick: (pick: FeaturePick) => void, onCopied: (message: string) => void): React.ReactNode {
   if (fitted.error) return <div style={featureRowStyle}>读取失败：{fitted.error}</div>;
   const rows: React.ReactNode[] = [];
-  /** 行可点：选中行蓝底，未选中行悬停手型；title 提示再点取消 */
-  const row = (key: string, sub: boolean, pick: FeaturePick, text: React.ReactNode) => {
+  /** 行可点：选中行蓝底，未选中行悬停手型；title 提示再点取消。左边的「复制名称」把名称和包围框放进剪贴板。 */
+  const row = (key: string, sub: boolean, pick: FeaturePick, text: React.ReactNode, copyName: string, copySize?: () => [number, number, number] | null) => {
     const on = sameFeaturePick(activePick, pick);
-    return <div
-      key={key}
-      title="点击在 3D 里高亮该部位；再点一次取消"
-      onClick={e => { e.stopPropagation(); onPick(pick); }}
-      style={{ ...(sub ? featureSubStyle : featureRowStyle), cursor: "pointer", borderRadius: 4, padding: "0 4px", marginLeft: sub ? -4 : 0, ...(on ? { background: "#dbeafe", color: "#1d4ed8", fontWeight: 600 } : {}) }}
-    >{text}</div>;
+    return <div key={key} style={{ display: "grid", gridTemplateColumns: "16px minmax(0, 1fr)", columnGap: 4 }}>
+      <FeatureCopyButton name={copyName} size={copySize} onCopied={onCopied} />
+      <div
+        title="点击在 3D 里高亮该部位；再点一次取消"
+        onClick={e => { e.stopPropagation(); onPick(pick); }}
+        style={{ ...(sub ? featureSubStyle : featureRowStyle), minWidth: 0, cursor: "pointer", borderLeft: "2px solid #dbe3ee", padding: sub ? "0 4px 0 14px" : "0 4px 0 6px", ...(on ? { background: "#dbeafe", color: "#1d4ed8", fontWeight: 600 } : {}) }}
+      >{text}</div>
+    </div>;
   };
   const s = fitted.sheet;
   if (s) {
-    rows.push(row("sheet", false, {}, <>钣金 · 厚 {featMm(s.thickness)} mm</>));
+    rows.push(row("sheet", false, {}, <>钣金 · 厚 {featMm(s.thickness)} mm</>, "钣金"));
     (s.history ?? []).forEach((f, i) => {
       const detail = f.type === "fillet" && f.radius ? `R${featMm(f.radius)}` : f.type === "cut" && f.diameter ? `Ø${featMm(f.diameter)} mm` : f.type === "linearPattern" && f.pattern ? `${f.pattern.count} 个 × ${featMm(f.pattern.spacing)} mm` : "";
-      rows.push(row(`sh${i}`, true, { sheetHistoryIndex: i }, <>└ {f.name || kindNameText(f.type)}{detail ? ` · ${detail}` : ""}{f.suppressed ? "（已压缩）" : ""}</>));
+      const name = f.name || kindNameText(f.type);
+      rows.push(row(`sh${i}`, true, { sheetHistoryIndex: i }, <>└ {name}{detail ? ` · ${detail}` : ""}{f.suppressed ? "（已压缩）" : ""}</>, name));
     });
-    if (s.flanges.length) rows.push(row("flange", true, { sheetMark: "flange" }, <>└ 折弯 {s.flanges.length} 处</>));
-    if (s.holes?.length) rows.push(row("holes", true, { sheetMark: "holes" }, <>└ 底面孔 {s.holes.length} 个</>));
+    if (s.flanges.length) rows.push(row("flange", true, { sheetMark: "flange" }, <>└ 折弯 {s.flanges.length} 处</>, "折弯"));
+    if (s.holes?.length) rows.push(row("holes", true, { sheetMark: "holes" }, <>└ 底面孔 {s.holes.length} 个</>, "底面孔"));
   }
   (fitted.nativeBodies ?? []).forEach((body, i) => {
-    rows.push(row(`b${i}`, false, { bodyIndex: i }, <>{i + 1}. {body.name?.trim() || `实体 ${i + 1}`} · {bodyTypeText(body)}</>));
+    const size = evaluatedSizeMm(body.evaluated?.positions);
+    const bodyName = body.name?.trim() || `实体 ${i + 1}`;
+    rows.push(row(`b${i}`, false, { bodyIndex: i }, <>{i + 1}. {bodyName} · {bodyTypeText(body)}{size ? ` · 包围框 ${formatAabbMm(size)}` : ""}</>, bodyName, () => size));
     if (body.type === "extrusion") body.loops.forEach((_, j) => {
-      rows.push(row(`b${i}l${j}`, true, { bodyIndex: i, loopIndex: j }, <>└ 草图 · {sketchLoopLabel(body.loops, j)}{(body.suppressedLoops ?? []).includes(j) ? "（已填回）" : ""}</>));
+      const label = sketchLoopLabel(body.loops, j);
+      rows.push(row(`b${i}l${j}`, true, { bodyIndex: i, loopIndex: j }, <>└ 草图 · {label}{(body.suppressedLoops ?? []).includes(j) ? "（已填回）" : ""}</>, `草图 · ${label}`, () => geometrySizeMm(loopHighlightGeometry(body, j))));
     });
     (body.operations ?? []).forEach((op, j) => {
       const dim = operationDimText(op);
-      rows.push(row(`b${i}o${j}`, true, { bodyIndex: i, opIndex: j }, <>└ {j + 1}. {op.name || kindName[op.type]}{dim ? ` · ${dim}` : ""} · 深 {featMm(op.depth)} mm</>));
+      const name = op.name || kindName[op.type];
+      rows.push(row(`b${i}o${j}`, true, { bodyIndex: i, opIndex: j }, <>└ {j + 1}. {name}{dim ? ` · ${dim}` : ""} · 深 {featMm(op.depth)} mm</>, name, () => geometrySizeMm(operationHighlightGeometry(op))));
     });
   });
   fitted.features.forEach((f, i) => {
     const text = f.type === "box"
       ? `盒特征 ${f.name} · ${featMm(f.max[0] - f.min[0])}×${featMm(f.max[1] - f.min[1])}×${featMm(f.max[2] - f.min[2])} mm`
       : `圆柱 ${f.name} · Ø${featMm(f.dia)} mm · 长 ${featMm(f.depth)} mm`;
-    rows.push(row(`f${i}`, false, { featureIndex: i }, text));
+    const size = f.type === "box"
+      ? () => [f.max[0] - f.min[0], f.max[1] - f.min[1], f.max[2] - f.min[2]] as [number, number, number]
+      : () => cylinderExtentMm(f.n, f.dia, f.depth);
+    rows.push(row(`f${i}`, false, { featureIndex: i }, text, f.name, size));
   });
-  fitted.cuts.forEach((c, i) => rows.push(row(`c${i}`, true, { cutIndex: i }, `└ 孔位 ${c.name} · Ø${featMm(c.dia)} mm`)));
+  fitted.cuts.forEach((c, i) => rows.push(row(`c${i}`, true, { cutIndex: i }, `└ 孔位 ${c.name} · Ø${featMm(c.dia)} mm`, c.name, () => cylinderExtentMm(c.n, c.dia, c.depth))));
   if (!rows.length) return <div style={featureRowStyle}>无特征数据（零件可能还在重建，稍后再点「展」）</div>;
   return rows;
 }
@@ -1629,6 +1680,16 @@ function measurePairText(first: MeasureItem, second: MeasureItem) {
   const gap = planeLineMm(face, line);
   if (!gap) return "这个面不是平面，请改点平面或边线";
   return gap.crossed ? "边线穿过平面，距离 0 mm" : `面线距 ${gap.mm.toFixed(2)} mm`;
+}
+
+/** 这个零件自己在隐藏集合里，或被某个更近的隐藏祖先带着一起藏了。返回该隐藏项的 id。 */
+function hiddenAncestor(id: string, hidden: Set<string>): string | null {
+  if (hidden.has(id)) return id;
+  let best: string | null = null;
+  for (const h of hidden) {
+    if (id.startsWith(h + "/") && (!best || h.length > best.length)) best = h;
+  }
+  return best;
 }
 
 function pickableMesh(obj: THREE.Object3D): obj is THREE.Mesh {
@@ -1949,7 +2010,7 @@ function featureOverlayMaterial() {
   });
 }
 
-function View({ root, fit, selected, hidden, ghost, isolated, componentNames, facePicks, pickFaces, pickLines, lineMarks, moveMode, moveTargetId, canMove, constrainDelta, onMoveCommit, onMoveBlocked, onSelect, onPickFace, focusKey, focusPoints, onCameraOrientation, align, featureFocus, featureSource }: { root: THREE.Group | null; fit: number; selected: string[]; hidden: Set<string>; ghost: Set<string>; isolated:string|null; componentNames: { id: string; name: string }[]; facePicks?: (MateFacePick & { slot?: number })[]; pickFaces?: boolean; pickLines?: boolean; lineMarks?: MeasureLine[]; moveMode?: boolean; moveTargetId?: string; canMove?: (id: string) => boolean; constrainDelta?: (id: string, delta: THREE.Matrix4) => THREE.Matrix4 | null; onMoveCommit?: (id: string, delta: THREE.Matrix4) => Promise<boolean> | boolean | void; onMoveBlocked?: () => void; onSelect: (id: string) => void; onPickFace?: (face: MateFacePick | null, componentId: string, line?: MeasureLine | null) => void; focusKey?: string; focusPoints?: MateFocusPoint[]; onCameraOrientation?: (q: THREE.Quaternion) => void; align?: AssemblyViewAlign | null; featureFocus?: FeatureFocus | null; featureSource?: FittedPart | null }) {
+function View({ root, fit, selected, hidden, ghost, isolated, componentNames, facePicks, pickFaces, pickLines, lineMarks, moveMode, moveTargetId, canMove, constrainDelta, onMoveCommit, onMoveBlocked, onSelect, onHiddenChange, onPickFace, focusKey, focusPoints, onCameraOrientation, align, featureFocus, featureSource }: { root: THREE.Group | null; fit: number; selected: string[]; hidden: Set<string>; ghost: Set<string>; isolated:string|null; componentNames: { id: string; name: string }[]; facePicks?: (MateFacePick & { slot?: number })[]; pickFaces?: boolean; pickLines?: boolean; lineMarks?: MeasureLine[]; moveMode?: boolean; moveTargetId?: string; canMove?: (id: string) => boolean; constrainDelta?: (id: string, delta: THREE.Matrix4) => THREE.Matrix4 | null; onMoveCommit?: (id: string, delta: THREE.Matrix4) => Promise<boolean> | boolean | void; onMoveBlocked?: () => void; onSelect: (id: string) => void; onHiddenChange?: (id: string, hidden: boolean) => void; onPickFace?: (face: MateFacePick | null, componentId: string, line?: MeasureLine | null) => void; focusKey?: string; focusPoints?: MateFocusPoint[]; onCameraOrientation?: (q: THREE.Quaternion) => void; align?: AssemblyViewAlign | null; featureFocus?: FeatureFocus | null; featureSource?: FittedPart | null }) {
   const { camera, size, gl, scene } = useThree();
   const orbit = useRef<any>(null);
   const gestureRef = useRef<MoveGesture | null>(null);
@@ -2500,6 +2561,63 @@ function View({ root, fit, selected, hidden, ghost, isolated, componentNames, fa
   onPickFaceRef.current = onPickFace;
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
+  const hiddenRef = useRef(hidden);
+  hiddenRef.current = hidden;
+  const onHiddenChangeRef = useRef(onHiddenChange);
+  onHiddenChangeRef.current = onHiddenChange;
+  useEffect(() => {
+    const el = gl.domElement;
+    const raycaster = new THREE.Raycaster();
+    const ndc = new THREE.Vector2();
+    let pointer: { x: number; y: number } | null = null;
+    const onMove = (e: PointerEvent) => { pointer = { x: e.clientX, y: e.clientY }; };
+    const onLeave = () => { pointer = null; };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Tab" || e.ctrlKey || e.metaKey || e.altKey || e.repeat || moveModeRef.current) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+      if (!pointer) return;
+      const rect = el.getBoundingClientRect();
+      if (!rect.width || !rect.height || pointer.x < rect.left || pointer.x > rect.right || pointer.y < rect.top || pointer.y > rect.bottom) return;
+      const top = document.elementFromPoint(pointer.x, pointer.y);
+      if (!top || (top !== el && !el.contains(top))) return;
+      e.preventDefault();
+      const model = rootRef.current;
+      if (!model) return;
+      ndc.set(((pointer.x - rect.left) / rect.width) * 2 - 1, -((pointer.y - rect.top) / rect.height) * 2 + 1);
+      raycaster.setFromCamera(ndc, camera);
+      for (const hit of raycaster.intersectObject(model, true)) {
+        const mesh = hit.object as THREE.Mesh;
+        if (!mesh.isMesh || mesh.userData.isCut || !mesh.userData.componentId) continue;
+        let blocked = false;
+        for (let node: THREE.Object3D | null = mesh.parent; node; node = node.parent) {
+          if (!node.visible) { blocked = true; break; }
+        }
+        if (blocked) continue;
+        const id = String(mesh.userData.componentId);
+        const cause = hiddenAncestor(id, hiddenRef.current);
+        if (e.shiftKey) {
+          if (!cause) return;
+          e.preventDefault();
+          onHiddenChangeRef.current?.(cause, false);
+          return;
+        }
+        // 已隐藏的零件不挡 Tab，继续找壳里面还能看见的零件
+        if (cause || !mesh.visible) continue;
+        e.preventDefault();
+        onHiddenChangeRef.current?.(id, true);
+        return;
+      }
+    };
+    el.addEventListener("pointermove", onMove);
+    el.addEventListener("pointerleave", onLeave);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      el.removeEventListener("pointermove", onMove);
+      el.removeEventListener("pointerleave", onLeave);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [gl, camera, scene]);
   useEffect(() => {
     const el = gl.domElement;
     const raycaster = new THREE.Raycaster();
@@ -2958,7 +3076,7 @@ function lockedMoveChannels(s: AssemblySnapshot, selectedId: string, respectMate
 /** 模块重载时把已打开的层级树收起一次，页面上只留「更多」 */
 let closeAsmLevelOnLoad = true;
 
-export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=false, incomingSnapshot, onIncomingConsumed, initialRecentOpen=false, onLiveSnapshot, onCopyModel, onPasteModel, focusPartId="", onOpenRecorded }: { onClose: () => void; onOpenPart?: (part: Feudal3dPartHandoff) => void; captureOnOpen?:boolean; incomingSnapshot?: unknown; onIncomingConsumed?: () => void; initialRecentOpen?: boolean; onLiveSnapshot?: (snapshot: AssemblySnapshot | null) => void; onCopyModel?: () => void; onPasteModel?: () => void; focusPartId?: string; onOpenRecorded?: (session: Feudal3dOpenSession) => void }) {
+export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=false, incomingSnapshot, onIncomingConsumed, initialRecentOpen=false, initialPurchasedOpen=false, onLiveSnapshot, onCopyModel, onPasteModel, focusPartId="", onOpenRecorded, otherWindows=[] }: { onClose: () => void; onOpenPart?: (part: Feudal3dPartHandoff) => void; captureOnOpen?:boolean; incomingSnapshot?: unknown; onIncomingConsumed?: () => void; initialRecentOpen?: boolean; initialPurchasedOpen?: boolean; onLiveSnapshot?: (snapshot: AssemblySnapshot | null) => void; onCopyModel?: () => void; onPasteModel?: () => void; focusPartId?: string; onOpenRecorded?: (session: Feudal3dOpenSession) => void; otherWindows?: Feudal3dLiveWindow[] }) {
   const [snapshot, setSnapshot] = useState<AssemblySnapshot | null>(null);
   const [root, setRoot] = useState<THREE.Group | null>(null);
   const [busy, setBusy] = useState(false); const [message, setMessage] = useState("正在读取已保存的装配…");
@@ -3036,6 +3154,9 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const skipRebuildFor = useRef<AssemblySnapshot | null>(null);
   const [moveMode, setMoveMode] = useState(false);
   const [recentOpen, setRecentOpen] = useState(initialRecentOpen);
+  const [purchasedOpen, setPurchasedOpen] = useState(initialPurchasedOpen);
+  const purchasedDirty = useRef(false);
+  const purchasedSaveTimer = useRef(0);
   const [arrayOpen, setArrayOpen] = useState(false);
   const [arrayPartIds, setArrayPartIds] = useState<Set<string>>(() => new Set());
   const [arrayAxis, setArrayAxis] = useState<"x" | "y" | "z">("x");
@@ -3060,6 +3181,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     if (!/\.f3d\.json$/i.test(filePath)) return;
     try {
       const session = await saveFeudal3dOpenSession({
+        instance: getInstanceId(),
         kind: "assembly",
         name: snap.name || "未命名项目",
         path: filePath,
@@ -3113,7 +3235,17 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       return { ...draft, faces, picks: [...new Set(faces.map(face => face.componentId))] };
     });
   }, [hidden]);
-  useEffect(() => () => { onLiveSnapshotRef.current?.(null); }, []);
+  useEffect(() => () => {
+    onLiveSnapshotRef.current?.(null);
+    window.clearTimeout(purchasedSaveTimer.current);
+    const live = snapshotRef.current;
+    if (live && purchasedDirty.current) {
+      purchasedDirty.current = false;
+      void save(live).catch(() => undefined);
+      const filePath = getFeudal3dProjectFilePath();
+      if (filePath) void writeOpenFeudal3dProject(filePath, live).catch(() => undefined);
+    }
+  }, []);
 
   const initialCapture=useRef<Promise<AssemblySnapshot>|null>(null);
   /** 接口推送的项目优先于「上次记住的文件」，避免打开简易机器人时被升降台盖回去。 */
@@ -3122,7 +3254,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     let alive=true;
     if (incomingSnapshot) { externalOpenRef.current = true; return () => { alive = false; }; }
     if(captureOnOpen){setBusy(true);setMessage("正在读取当前 SolidWorks 模型的真实边界、装配层级和配合…");initialCapture.current??=readCurrent();}
-    (captureOnOpen?initialCapture.current!:loadCurrentProject()).then(async s=>{if(!alive||externalOpenRef.current)return;if(s){await save(s);if(!alive||externalOpenRef.current)return;setSnapshot(s);setHidden(new Set(s.components.filter(c=>c.hidden).map(c=>c.id)));}setMessage(s?"已打开项目":"点「更多」里的新建项目开始，或打开已有项目");}).catch(e=>{if(alive)setMessage(String(e));}).finally(()=>{if(alive)setBusy(false);});
+    (captureOnOpen?initialCapture.current!:loadCurrentProject()).then(async s=>{if(!alive||externalOpenRef.current)return;if(s){await save(s);if(!alive||externalOpenRef.current)return;setSnapshot(s);setHidden(new Set(s.components.filter(c=>c.hidden).map(c=>c.id)));void recordOpen(s, "");}setMessage(s?"已打开项目":"点「更多」里的新建或打开项目；另一个窗口的项目在「窗口」里切换");}).catch(e=>{if(alive)setMessage(String(e));}).finally(()=>{if(alive)setBusy(false);});
     return()=>{alive=false;};
   },[captureOnOpen]);
 
@@ -3250,6 +3382,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     const structural = sceneStructureChanged(snapshotRef.current, s);
     skipRebuildFor.current = structural ? null : s;
     if (structural) setRebuildVersion(v => v + 1);
+    snapshotRef.current = s;
     setSnapshot(s);
     if (keep?.selectedId) setSelected(keep.selectedId);
     else { setSelected(""); setIsolated(null); }
@@ -3269,7 +3402,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     const cur = snapshotRef.current;
     setHistory(h => h.slice(0, -1));
     if (cur) setFuture(f => [...f.slice(-29), cur]);
-    try { await applySnapshot(prev); setMessage("已还原上一步"); } catch (e) { setMessage(String(e)); }
+    try { await applySnapshot(prev); if (JSON.stringify(cur?.purchased ?? []) !== JSON.stringify(prev.purchased ?? [])) schedulePurchasedFlush(); setMessage("已还原上一步"); } catch (e) { setMessage(String(e)); }
   }
   async function redoStep() {
     if (busy) return;
@@ -3278,7 +3411,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     const cur = snapshotRef.current;
     setFuture(f => f.slice(0, -1));
     if (cur) setHistory(h => (h[h.length - 1] === cur ? h : [...h.slice(-29), cur]));
-    try { await applySnapshot(next); setMessage("已恢复上一步"); } catch (e) { setMessage(String(e)); }
+    try { await applySnapshot(next); if (JSON.stringify(cur?.purchased ?? []) !== JSON.stringify(next.purchased ?? [])) schedulePurchasedFlush(); setMessage("已恢复上一步"); } catch (e) { setMessage(String(e)); }
   }
   function ghostIds(): string[] {
     return multiSelectedIds.size ? [...multiSelectedIds] : selected ? [selected] : [];
@@ -3332,6 +3465,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     else { setMeasurePlanes(true); setMeasureItems([]); setMateId(""); setMessage("测量：点平面或边线。贴着边点选线，再点已选项可取消"); }
   }
   useEffect(() => registerFeudal3dGamepadBack(() => {
+    if (purchasedOpen) { setPurchasedOpen(false); return true; }
     if (recentOpen) { setRecentOpen(false); return true; }
     if (arrayOpen) { setArrayOpen(false); return true; }
     if (mateDraft) { cancelCreateMate(); return true; }
@@ -3340,7 +3474,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     if (mateId) { setMateId(""); return true; }
     if (multiSelectMode) { setMultiSelectMode(false); return true; }
     return false;
-  }), [recentOpen, arrayOpen, mateDraft, measurePlanes, mateListComponentId, mateId, multiSelectMode]);
+  }), [purchasedOpen, recentOpen, arrayOpen, mateDraft, measurePlanes, mateListComponentId, mateId, multiSelectMode]);
   useEffect(() => {
     const actions: Feudal3dGamepadMenuAction[] = [
       { id: "fit", label: "适应窗口", group: "视图", run: () => setFit(f => f + 1) },
@@ -3360,7 +3494,16 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       { id: "new-project", label: "新建项目", group: "项目", disabled: busy, run: () => { void createProject(); } },
       { id: "open", label: "打开项目", group: "项目", disabled: busy, run: () => { void openProjectFromDisk(); } },
       { id: "recent", label: recentOpen ? "关闭最近项目" : "最近项目", group: "项目", disabled: busy, run: () => setRecentOpen(open => !open) },
+      { id: "new-window", label: "新窗口", group: "窗口", disabled: busy, run: () => { if (!openAnotherFeudal3dWindow()) setMessage("浏览器拦住了新窗口"); } },
+      ...otherWindows.map((row) => ({
+        id: `win-${row.instance}`,
+        label: `切到 ${feudal3dWindowLabel(row)}`,
+        group: "窗口" as const,
+        disabled: busy,
+        run: () => { void openProjectAt(row.path); },
+      })),
       { id: "save", label: "保存项目", group: "项目", disabled: !snapshot || busy, run: () => { void saveProjectToDisk(); } },
+      { id: "purchased", label: purchasedOpen ? "关闭外购清单" : `外购清单（${snapshot?.purchased?.length ?? 0}）`, group: "项目", disabled: busy, run: () => setPurchasedOpen(open => !open) },
       { id: "copy", label: "复制模型", group: "项目", disabled: !snapshot || busy, run: () => onCopyModel?.() },
       { id: "paste", label: "粘贴模型", group: "项目", disabled: busy, run: () => onPasteModel?.() },
       { id: "new-part", label: "新建普通模型", group: "项目", disabled: busy, run: () => { void createOrdinary(); } },
@@ -3500,7 +3643,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       });
     }
     return registerFeudal3dGamepadMenu("assembly", actions);
-  }, [persp, moveMode, treeOpen, modelsOpen, busy, history.length, future.length, onClose, selected, multiSelectedIds, ghost, snapshot, root, recentOpen, arrayOpen, arrayPartIds, arrayAxis, arraySpacing, arrayCount, mateDraft, mateId, measurePlanes, measureItems.length, multiSelectMode, isolated, ignoreMateConstraints, moveChannel, mateListComponentId, selectedMateIds, hidden, onCopyModel, onPasteModel, onOpenPart]);
+  }, [persp, moveMode, treeOpen, modelsOpen, busy, history.length, future.length, onClose, selected, multiSelectedIds, ghost, snapshot, root, recentOpen, purchasedOpen, arrayOpen, arrayPartIds, arrayAxis, arraySpacing, arrayCount, mateDraft, mateId, measurePlanes, measureItems.length, multiSelectMode, isolated, ignoreMateConstraints, moveChannel, mateListComponentId, selectedMateIds, hidden, onCopyModel, onPasteModel, onOpenPart, otherWindows]);
 
   // 接口弹入的项目快照（ZCode POST → server 待办 → Feudal3dPage 轮询 → 这里打开）
   useEffect(() => {
@@ -3526,13 +3669,13 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   async function readCurrent(){const r=await swBridgeRequest({action:"capture_feudal3d_assembly"},{userInitiated:true}) as unknown as {success:boolean;message:string;data:unknown};if(!r.success)throw new Error(r.message);return validate(r.data);}
   async function capture() {
     if (busy) return; setBusy(true); setMessage("正在从 SolidWorks 读取层级、配合和零件特征素材，请稍候…");
-    try { const r = await swBridgeRequest({ action: "capture_feudal3d_assembly" }, { userInitiated: true }) as unknown as { success: boolean; message: string; data: unknown }; if (!r.success) throw new Error(r.message); await accept(validate(r.data)); } catch (e) { setMessage(String(e)); } finally { setBusy(false); }
+    try { const r = await swBridgeRequest({ action: "capture_feudal3d_assembly" }, { userInitiated: true }) as unknown as { success: boolean; message: string; data: unknown }; if (!r.success) throw new Error(r.message); const incoming = validate(r.data); const kept = snapshotRef.current?.purchased ?? []; if (!incoming.purchased?.length && kept.length) incoming.purchased = kept.map(row => ({ ...row })); await accept(incoming); } catch (e) { setMessage(String(e)); } finally { setBusy(false); }
   }
   async function createProject() {
     if (busy) return;
     const current = snapshotRef.current;
     const savedPath = getFeudal3dProjectFilePath();
-    if (current && (current.components.length > 0 || current.mates.length > 0 || savedPath)) {
+    if (current && (current.components.length > 0 || current.mates.length > 0 || (current.purchased?.length ?? 0) > 0 || savedPath)) {
       if (!window.confirm("新建会关掉当前项目。还没保存的修改不会保留。继续？")) return;
     }
     const name = window.prompt("项目名称", "未命名项目")?.trim();
@@ -3612,26 +3755,59 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     upload.current?.click();
   }
 
+  function commitPurchased(items: PurchasedItem[], pushHistory: boolean): boolean {
+    const cur = snapshotRef.current;
+    if (!cur) { setMessage("请先打开或新建项目，外购清单记在项目里"); return false; }
+    if (pushHistory) remember(cur);
+    const next: AssemblySnapshot = { ...cur, purchased: items };
+    snapshotRef.current = next;
+    purchasedDirty.current = true;
+    setSnapshot(next);
+    schedulePurchasedFlush();
+    return true;
+  }
+  function schedulePurchasedFlush() {
+    purchasedDirty.current = true;
+    window.clearTimeout(purchasedSaveTimer.current);
+    purchasedSaveTimer.current = window.setTimeout(() => { void flushPurchased(); }, 500);
+  }
+  async function flushPurchased() {
+    const live = snapshotRef.current;
+    if (!live || !purchasedDirty.current) return;
+    purchasedDirty.current = false;
+    try { await save(live); }
+    catch (e) { purchasedDirty.current = true; setMessage(`外购清单没写入本机缓存：${e instanceof Error ? e.message : String(e)}`); return; }
+    const filePath = getFeudal3dProjectFilePath();
+    const latest = snapshotRef.current ?? live;
+    if (filePath) {
+      try { await writeOpenFeudal3dProject(filePath, latest); }
+      catch (e) { setMessage(`外购清单已记在本窗口，写入项目文件失败：${e instanceof Error ? e.message : String(e)}`); }
+    }
+    if (snapshotRef.current !== latest) {
+      purchasedDirty.current = true;
+      void flushPurchased();
+    }
+  }
   async function saveProjectToDisk() {
     if (!snapshot || busy) return;
-    const api = getElectronApi();
     const suggested = `${(snapshot.name || "未命名项目").replace(/\.[^.]+$/, "")}.f3d.json`;
     try {
-      if (api?.writeTextFile) {
-        let p = getFeudal3dProjectFilePath();
-        if (!p && api.saveFile) {
-          p = (await api.saveFile({
-            title: "保存 Feudal3D 项目",
-            defaultPath: suggested,
-            filters: [{ name: "Feudal3D 项目", extensions: ["json"] }],
-          })) ?? "";
-        }
-        if (p) {
-          await writeFeudal3dProjectJson(p, JSON.stringify(snapshot));
-          rememberProjectPath(p);
-          setMessage(`已保存 ${p}`);
-          return;
-        }
+      let p = getFeudal3dProjectFilePath();
+      const api = getElectronApi();
+      if (!p && api?.saveFile) {
+        p = (await api.saveFile({
+          title: "保存 Feudal3D 项目",
+          defaultPath: suggested,
+          filters: [{ name: "Feudal3D 项目", extensions: ["json"] }],
+        })) ?? "";
+        if (p) rememberProjectPath(p);
+      }
+      if (p) {
+        window.clearTimeout(purchasedSaveTimer.current);
+        purchasedDirty.current = false;
+        await writeOpenFeudal3dProject(p, snapshotRef.current ?? snapshot);
+        setMessage(`已保存 ${p}`);
+        return;
       }
       downloadJson(suggested, snapshot);
       setMessage("已下载项目文件；请用「打开项目」选磁盘上的 .f3d.json，工程图 DXF 才会写到同一文件夹");
@@ -3707,6 +3883,17 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       setMessage(`已新建配合「${mate.name}」（${draft.label}）：${a?.name} ↔ ${b?.name}${moved ? draft.type === "feudal3dCENTER" ? `，已将「${moved.name}」移到两面组的等距中间` : `，已将「${moved.name}」${moved.assembly ? "整组装配体" : ""}贴到第一面` : ""}`);
     } catch (e) { setMessage(String(e)); }
     finally { setMateDraft(null); }
+  }
+  function setComponentHidden(id: string, hide: boolean) {
+    const comp = snapshot?.components.find(c => c.id === id);
+    if (!comp || comp.suppressed) return;
+    setHidden(old => {
+      const next = new Set(old);
+      if (hide) next.add(id); else next.delete(id);
+      return next;
+    });
+    setEntityMenu(menu => menu?.id === id ? null : menu);
+    setMessage(hide ? `已隐藏「${comp.name}」。指针放回原处按 Shift+Tab 可重新显示` : `已显示「${comp.name}」`);
   }
   function pickComponent(id: string) {
     setFeatureFocus(null);
@@ -4520,14 +4707,14 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
         style={{ width: 16, flexShrink: 0, padding: 0, border: "none", background: "transparent", color: componentIsGhost(c.id) ? "#2563eb" : c.suppressed ? "#cbd5e1" : "#94a3b8", fontSize: 11, lineHeight: 1, cursor: c.suppressed ? "default" : "pointer" }}
         onClick={e => { e.stopPropagation(); toggleGhostIds([c.id]); }}
       >透</button>
-      <input type="checkbox" aria-label={`显示 ${c.name}`} disabled={c.suppressed} checked={!hidden.has(c.id)&&!c.suppressed} onClick={e => e.stopPropagation()} onChange={() => setHidden(old => { const n = new Set(old); n.has(c.id) ? n.delete(c.id) : n.add(c.id); return n; })} />
+      <input type="checkbox" aria-label={`显示 ${c.name}`} title={hidden.has(c.id) ? "显示这个零件" : "隐藏这个零件。指针放在零件上按 Tab，Shift+Tab 在原处显示"} disabled={c.suppressed} checked={!hidden.has(c.id)&&!c.suppressed} onClick={e => e.stopPropagation()} onChange={() => setHidden(old => { const n = new Set(old); n.has(c.id) ? n.delete(c.id) : n.add(c.id); return n; })} />
       <span style={{ minWidth: 0, flex: 1, display: "flex", flexDirection: "column" }}>
         <span style={treeItemNameStyle}>{c.assembly ? "▣" : "◇"} {c.name}</span>
         {!c.assembly && solidSizes.get(c.id)?.length ? <span style={{ fontSize: 10.5, color: "#475569", whiteSpace: "normal", lineHeight: 1.35 }} title="各实体自身的包围框，毫米，X × Y × Z">{(solidSizes.get(c.id) ?? []).map(item => `${(solidSizes.get(c.id)?.length ?? 0) > 1 ? `${item.label} ` : ""}${formatAabbMm(item.size)}`).join(" · ")}</span> : null}
       </span>
       <span style={treeItemTypeStyle}>{[c.fixed ? "固定" : c.suppressed ? "压缩" : "", componentIsGhost(c.id) ? "透明" : ""].filter(Boolean).join(" ")}</span>
     </div>
-    {featureOpen ? <div style={{ marginLeft: depth * 12 + 4 + 85, padding: "2px 0 2px 8px", borderLeft: "2px solid #dbe3ee", display: "flex", flexDirection: "column", gap: 1 }}>{partFeatureRows(fittedCache.current.get(docKeyOf(c)) ?? { features: [], cuts: [], report: null }, featureFocus?.componentId === c.id ? featureFocus : null, pick => pickFeature(c.id, pick))}</div> : null}
+    {featureOpen ? <div style={{ marginLeft: depth * 12 + 4 + 85 - 22, padding: "2px 0", display: "flex", flexDirection: "column" }}>{partFeatureRows(fittedCache.current.get(docKeyOf(c)) ?? { features: [], cuts: [], report: null }, featureFocus?.componentId === c.id ? featureFocus : null, pick => pickFeature(c.id, pick), setMessage)}</div> : null}
     {folded ? null : tree(c.id, depth + 1)}
   </div>; }); }
   const fitted: FittedPart | null = component && !component.assembly ? fittedCache.current.get(docKeyOf(component)) ?? null : null;
@@ -4582,7 +4769,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       <OrthoCamera active={!persp} />
       <hemisphereLight args={["#ffffff", "#667788", 2]} />
       <directionalLight position={[5, 8, 5]} intensity={2} />
-      {root && <View root={root} fit={fit} align={viewAlign} selected={highlights} hidden={hidden} ghost={ghost} isolated={isolated} componentNames={snapshot?.components.map(c => ({ id: c.id, name: c.name })) ?? []} facePicks={measurePlanes ? measureItems.flatMap((item, slot) => item.kind === "face" ? [{ ...item.face, slot }] : []) : mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER" ? mateDraft.faces : shownMateFaces} pickFaces={measurePlanes || mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} pickLines={measurePlanes} lineMarks={measureItems.flatMap((item, slot) => item.kind === "line" ? [{ ...item.line, slot }] : [])} moveMode={moveMode && !mateDraft && !busy && !measurePlanes} moveTargetId={moveTargetId} canMove={canMoveComponent} constrainDelta={constrainMoveDelta} onMoveCommit={commitMoveMatrix} onMoveBlocked={() => setMessage("重合配合已锁住贴合方向，不能沿法向把面分开；可以在面上滑动，或绕法向转动")} onSelect={pickComponent} onPickFace={measurePlanes ? pickMeasurePlane : pickMateFace} focusKey={chosenMate && !mateDraft ? chosenMate.id : ""} focusPoints={shownMateFocus} onCameraOrientation={onCameraOrientation} featureFocus={featureFocus} featureSource={featureSource} />}
+      {root && <View root={root} fit={fit} align={viewAlign} selected={highlights} hidden={hidden} ghost={ghost} isolated={isolated} componentNames={snapshot?.components.map(c => ({ id: c.id, name: c.name })) ?? []} facePicks={measurePlanes ? measureItems.flatMap((item, slot) => item.kind === "face" ? [{ ...item.face, slot }] : []) : mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER" ? mateDraft.faces : shownMateFaces} pickFaces={measurePlanes || mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} pickLines={measurePlanes} lineMarks={measureItems.flatMap((item, slot) => item.kind === "line" ? [{ ...item.line, slot }] : [])} moveMode={moveMode && !mateDraft && !busy && !measurePlanes} moveTargetId={moveTargetId} canMove={canMoveComponent} constrainDelta={constrainMoveDelta} onMoveCommit={commitMoveMatrix} onMoveBlocked={() => setMessage("重合配合已锁住贴合方向，不能沿法向把面分开；可以在面上滑动，或绕法向转动")} onSelect={pickComponent} onHiddenChange={setComponentHidden} onPickFace={measurePlanes ? pickMeasurePlane : pickMateFace} focusKey={chosenMate && !mateDraft ? chosenMate.id : ""} focusPoints={shownMateFocus} onCameraOrientation={onCameraOrientation} featureFocus={featureFocus} featureSource={featureSource} />}
       <AssemblyGamepad moveMode={moveMode && !mateDraft && !busy && !measurePlanes} pickFaces={measurePlanes || mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} pickLines={measurePlanes} onFit={() => setFit(f => f + 1)} onTogglePersp={() => setPersp(p => !p)} onCancel={() => { if (measurePlanes) { setMeasurePlanes(false); setMeasureItems([]); setMessage("已退出测量"); } else if (moveMode) { setMoveMode(false); setMessage("已退出移动模式"); } }} onHint={setMessage} onSelect={pickComponent} onPickFace={measurePlanes ? pickMeasurePlane : pickMateFace} />
     </Canvas>
     <Feudal3dViewOrientation suspended={recentOpen || arrayOpen || asmShot} onPick={applyAssemblyView} />
@@ -4591,6 +4778,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     <Feudal3dGamepadRadialOverlay />
     <input hidden ref={upload} type="file" accept=".json,.f3d.json" onChange={async e => { try { const f = e.target.files?.[0]; if (f) { rememberFeudal3dProjectFileFromInput(f); const disk = getFeudal3dProjectFilePath(); if (disk) setProjectFilePath(disk); const snap = validate(JSON.parse(await f.text())); await accept(snap); if (disk) await recordOpen(snap, ""); setMessage(disk ? `已打开 ${disk}` : "已打开项目（未拿到磁盘路径，DXF 无法写到 f3d 同目录）"); } } catch (err) { setMessage(String(err)); } e.target.value = ""; }} />
     {recentOpen ? <Feudal3dRecentProjectsDialog busy={busy} onClose={() => setRecentOpen(false)} onOpen={(p) => { void openProjectAt(p); }} /> : null}
+    {purchasedOpen ? <Feudal3dPurchasedPanel items={snapshot?.purchased ?? []} projectName={snapshot?.name ?? ""} projectFilePath={projectFilePath} busy={busy} onClose={() => setPurchasedOpen(false)} onCommit={commitPurchased} /> : null}
     {arrayOpen ? <div style={{ position: "absolute", inset: 0, zIndex: 100, background: "#0f172a66", display: "grid", placeItems: "center", padding: 16 }}>
       <div style={{ ...cardStyle, width: 390, maxWidth: "100%", maxHeight: "90%", overflow: "auto", padding: 14 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 700, fontSize: 15 }}>
@@ -4633,7 +4821,17 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
               { id: "capture", section: "项目", label: busy ? "读取中…" : "读取 SW 装配", disabled: busy, run: () => { void capture(); } },
               { id: "open", section: "项目", label: "打开项目", disabled: busy, run: () => { void openProjectFromDisk(); } },
               { id: "recent", section: "项目", label: "最近项目", title: "打开最近打开过的 .f3d.json，以及项目目录里的文件", disabled: busy, run: () => setRecentOpen(true) },
+              { id: "new-window", section: "窗口", label: "新窗口", title: "再开一个 Feudal3D，这个窗口的项目留在这里", hrefOnClick: anotherFeudal3dWindowUrl, run: () => undefined },
+              ...otherWindows.map((row) => ({
+                id: `win-${row.instance}`,
+                section: "窗口",
+                label: `切到 ${feudal3dWindowLabel(row)}`,
+                title: row.path,
+                disabled: busy,
+                run: () => { void openProjectAt(row.path); },
+              })),
               { id: "save", section: "项目", label: "保存项目", disabled: !snapshot || busy, run: () => { void saveProjectToDisk(); } },
+              { id: "purchased", section: "项目", label: purchasedOpen ? "关闭外购清单" : `外购清单（${snapshot?.purchased?.length ?? 0}）`, title: "写下螺丝、轴承、电机等外购件，记在当前项目里", primary: purchasedOpen, disabled: busy, run: () => setPurchasedOpen(open => !open) },
               { id: "copy", section: "项目", label: "复制模型", title: "复制当前项目到剪贴板，另一台 Feudal3D 可粘贴", disabled: !snapshot || busy, run: () => onCopyModel?.() },
               { id: "paste", section: "项目", label: "粘贴模型", title: "从剪贴板粘贴另一台复制的 Feudal3D 模型", disabled: busy, run: () => onPasteModel?.() },
               { id: "back", section: "项目", label: "返回建模", run: () => onClose() },
@@ -4751,7 +4949,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
               onOpenPart?.({ name: comp.name, features: part.features });
             }}>编辑模型</button>
             <button type="button" role="menuitem" style={popupMenuItemStyle} title="把这个零件画成半透明，方便看内部；再点一次恢复" disabled={comp.suppressed} onClick={() => { close(); toggleGhostIds([comp.id]); }}>{componentIsGhost(comp.id) ? "取消透明" : "透明"}</button>
-            <button type="button" role="menuitem" style={popupMenuItemStyle} title={hidden.has(comp.id) ? "重新显示这个零件" : "暂时隐藏这个零件（不删除，树里的显示勾可恢复）"} disabled={comp.suppressed} onClick={() => { close(); setHidden(old => { const next = new Set(old); if (next.has(comp.id)) next.delete(comp.id); else next.add(comp.id); return next; }); }}>{hidden.has(comp.id) ? "显示" : "隐藏"}</button>
+            <button type="button" role="menuitem" style={popupMenuItemStyle} title={hidden.has(comp.id) ? "重新显示这个零件" : "暂时隐藏这个零件（不删除）。指针放在零件上按 Tab 同样有效，Shift+Tab 在原处显示"} disabled={comp.suppressed} onClick={() => { close(); setHidden(old => { const next = new Set(old); if (next.has(comp.id)) next.delete(comp.id); else next.add(comp.id); return next; }); }}>{hidden.has(comp.id) ? "显示" : "隐藏"}</button>
             <button type="button" role="menuitem" style={popupMenuItemStyle} title="从项目中删除该零件；子装配连子件、相关配合一并移除（确认后删除）" disabled={busy} onClick={() => { close(); void deleteSelected(); }}>删除零件</button>
           </div>
         );

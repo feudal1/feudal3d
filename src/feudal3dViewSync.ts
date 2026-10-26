@@ -56,10 +56,10 @@ export function startFeudal3dViewSync(): () => void {
         } else if (command === "clearFeatureSelection") {
           window.__feudal3d?.clearFeatureSelection?.();
         } else if (command === "reference") {
-          await pullFeudal3dReference();
+          await pullFeudal3dReference({ reveal: true });
           if (!waitJson.needCapture) continue;
         } else if (command === "reference-model") {
-          await pullFeudal3dReferenceModel();
+          await pullFeudal3dReferenceModel({ reveal: true });
           if (!waitJson.needCapture) continue;
         } else if (!waitJson.needCapture) {
           continue;

@@ -280,7 +280,7 @@ type RadialSnap = {
   status: string;
 };
 
-const LT_CATEGORY_ORDER = ["面板", "创建", "绘制", "完成", "编辑", "变换", "视图", "特征", "文件", "项目", "零件", "配合", "姿态", "电机", "菜单"];
+const LT_CATEGORY_ORDER = ["面板", "创建", "绘制", "完成", "编辑", "变换", "视图", "特征", "文件", "项目", "窗口", "零件", "配合", "姿态", "电机", "菜单"];
 
 /** 细分组 → 顶层手风琴分类（镜像/阵列收进「变换」，参数收进「绘制」） */
 function ltCategoryOf(group?: string): string {

@@ -1,19 +1,29 @@
 import { getChatProxyDefaultOrigin } from "./chatProxyUrl";
 import { getElectronApi, getFilePathFromDrag } from "./electronApi";
-import { readScopedLocal, removeScopedLocal, writeScopedLocal } from "./instanceScope";
+import { readLegacyLocal, readOwnLocal, removeScopedLocal, writeScopedLocal } from "./instanceScope";
 
 const LS_KEY = "feudal3d-project-file-path";
 
 type FileStamp = { mtimeMs: number; size: number };
 const fileStamps = new Map<string, FileStamp>();
 
-/** 当前已打开/已保存的 .f3d.json 绝对路径（工程图 DXF 写到同一文件夹） */
+/** 当前窗口已打开/已保存的 .f3d.json 绝对路径（工程图 DXF 写到同一文件夹）。不读别的窗口留下的全局键。 */
 export function getFeudal3dProjectFilePath(): string {
   try {
-    return (readScopedLocal(LS_KEY) ?? "").trim();
+    return (readOwnLocal(LS_KEY) ?? "").trim();
   } catch {
     return "";
   }
+}
+
+/** 这台电脑上一次打开的项目。调用方要先确认没有别的窗口，再交给当前窗口。 */
+export function adoptLegacyFeudal3dProjectPath(): string {
+  const own = getFeudal3dProjectFilePath();
+  if (own) return own;
+  const legacy = (readLegacyLocal(LS_KEY) ?? "").trim();
+  if (!isF3dProjectPath(legacy)) return "";
+  setFeudal3dProjectFilePath(legacy);
+  return legacy;
 }
 
 export function setFeudal3dProjectFilePath(filePath: string): void {
@@ -409,6 +419,32 @@ export async function noteFeudal3dFileStat(filePath: string): Promise<void> {
   } catch {
     /* 无 stat 时退化为直接写 */
   }
+}
+
+/**
+ * 把已打开的项目写回原文件。
+ * Electron 直接落盘；浏览器经本机接口覆盖已有的 .f3d.json；纯浏览器副本写回 localStorage。
+ */
+export async function writeOpenFeudal3dProject(filePath: string, project: unknown): Promise<void> {
+  const path = normalizeProjectPath(filePath);
+  if (!isF3dProjectPath(path)) throw new Error("不是 Feudal3D 项目文件");
+  const text = JSON.stringify(project);
+  if (/^browser-feudal3d[\\/]/i.test(path)) {
+    rememberBrowserFeudal3dProject(path, text);
+    return;
+  }
+  const api = getElectronApi();
+  if (api?.writeTextFile) {
+    await writeFeudal3dProjectJson(path, text);
+    return;
+  }
+  const res = await fetch(`${getChatProxyDefaultOrigin()}/api/feudal3d-project-write`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json; charset=utf-8" },
+    body: JSON.stringify({ path, document: project }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { success?: boolean; message?: string };
+  if (!res.ok || !data.success) throw new Error(data.message || `写入项目失败 HTTP ${res.status}`);
 }
 
 /** 写 .f3d.json。磁盘 mtime/size 与打开时不一致则拒绝覆盖。 */

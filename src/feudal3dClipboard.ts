@@ -1,3 +1,4 @@
+import type { PurchasedItem } from "./Feudal3dPurchasedPanel";
 import type { Feudal3dSheetSpec } from "./feudal3dSheet";
 import type { NativeBody } from "./feudal3dNative";
 import { copyFeudal3dText } from "./feudal3dLog";
@@ -21,6 +22,8 @@ export type Feudal3dClipboardProject = {
   components: unknown[];
   mates: unknown[];
   warnings: string[];
+  /** 外购清单。复制整个项目时原样带走 */
+  purchased?: PurchasedItem[];
   parts: Record<string, unknown>;
 };
 

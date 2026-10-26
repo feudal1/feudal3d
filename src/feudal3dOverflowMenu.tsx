@@ -35,6 +35,8 @@ export type Feudal3dOverflowItem = {
   disabled?: boolean;
   primary?: boolean;
   section?: string;
+  /** 按下时给出地址，菜单项变成新标签链接，浏览器不会拦 */
+  hrefOnClick?: () => string;
   run: () => void;
 };
 
@@ -88,7 +90,11 @@ export default function Feudal3dOverflowMenu({ label, title, hint, items }: {
       {hint ? <div style={{ fontSize: 12, color: "#b45309", fontWeight: 600, whiteSpace: "pre-wrap", padding: "0 2px 4px" }}>{hint}</div> : null}
       {items.map((item, index) => <Fragment key={item.id}>
         {item.section && item.section !== items[index - 1]?.section ? <div style={sectionStyle}>{item.section}</div> : null}
-        <button type="button" role="menuitem" disabled={item.disabled} title={item.title} style={item.primary && !item.disabled ? itemPrimaryStyle : itemStyle} onClick={() => { setOpen(false); item.run(); }}>{item.label}</button>
+        {item.hrefOnClick ? (
+          <a role="menuitem" href="#new-window" target="_blank" rel="noopener" title={item.title} style={{ ...itemStyle, textDecoration: "none" }} onMouseDown={(event) => { event.currentTarget.href = item.hrefOnClick?.() || event.currentTarget.href; }} onClick={() => setOpen(false)}>{item.label}</a>
+        ) : (
+          <button type="button" role="menuitem" disabled={item.disabled} title={item.title} style={item.primary && !item.disabled ? itemPrimaryStyle : itemStyle} onClick={() => { setOpen(false); item.run(); }}>{item.label}</button>
+        )}
       </Fragment>)}
     </div> : null}
   </div>;
