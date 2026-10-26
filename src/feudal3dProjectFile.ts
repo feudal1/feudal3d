@@ -1,4 +1,5 @@
 import { getChatProxyDefaultOrigin } from "./chatProxyUrl";
+import { notifyDocChanged } from "./docBus";
 import { getElectronApi, getFilePathFromDrag } from "./electronApi";
 import { readLegacyLocal, readOwnLocal, removeScopedLocal, writeScopedLocal } from "./instanceScope";
 
@@ -6,6 +7,46 @@ const LS_KEY = "feudal3d-project-file-path";
 
 type FileStamp = { mtimeMs: number; size: number };
 const fileStamps = new Map<string, FileStamp>();
+/** 本窗口刚写过的 mtime。别的窗口用来认「这是我刚写的」，避免把同一份改动再读回来。 */
+const selfWriteMtime = new Map<string, number>();
+/** 已经写到磁盘的正文。内容没变就不再写，避免两个窗口互相覆盖。 */
+const publishedText = new Map<string, string>();
+
+/** 比较项目是不是同一份文件。大小写和斜杠不同也算同一个。 */
+export function projectPathKey(filePath: string): string {
+  return filePath.trim().replace(/\//g, "\\").replace(/\\+/g, "\\").toLowerCase();
+}
+
+export function notedProjectMtime(filePath: string): number {
+  const direct = fileStamps.get(filePath)?.mtimeMs ?? 0;
+  if (direct) return direct;
+  const key = projectPathKey(filePath);
+  for (const [saved, stamp] of fileStamps) {
+    if (projectPathKey(saved) === key && stamp.mtimeMs) return stamp.mtimeMs;
+  }
+  return 0;
+}
+
+export function rememberSelfProjectWrite(filePath: string, mtimeMs: number): void {
+  if (!filePath || !mtimeMs) return;
+  selfWriteMtime.set(projectPathKey(filePath), mtimeMs);
+}
+
+export function isSelfProjectMtime(filePath: string, mtimeMs: number): boolean {
+  const known = selfWriteMtime.get(projectPathKey(filePath));
+  return !!known && Math.abs(known - mtimeMs) < 5;
+}
+
+export function notePublishedProject(filePath: string, project: unknown): void {
+  if (!filePath) return;
+  publishedText.set(projectPathKey(filePath), JSON.stringify(project));
+}
+
+function markProjectShared(filePath: string, mtimeMs?: number): void {
+  const mtime = mtimeMs || notedProjectMtime(filePath);
+  if (mtime) rememberSelfProjectWrite(filePath, mtime);
+  notifyDocChanged(projectPathKey(filePath));
+}
 
 /** 当前窗口已打开/已保存的 .f3d.json 绝对路径（工程图 DXF 写到同一文件夹）。不读别的窗口留下的全局键。 */
 export function getFeudal3dProjectFilePath(): string {
@@ -43,6 +84,8 @@ const RECENT_MAX = 40;
 const PROJECT_DIRS = [
   "C:\\my_data\\feudal3d_projects",
   "E:\\my_data\\feudal3d_projects",
+  "E:\\code\\code\\ts-assistant\\models\\四旋翼",
+  "E:\\code\\code\\ts-assistant\\models\\简易机器人",
   "E:\\code\\ts-assistant\\models\\四旋翼",
   "E:\\code\\ts-assistant\\models\\简易机器人",
 ];
@@ -408,17 +451,21 @@ export async function readFeudal3dProjectText(filePath: string): Promise<string>
   return res.text();
 }
 
-/** 打开或成功写入后记下 mtime/size，供下次保存做磁盘 CAS */
-export async function noteFeudal3dFileStat(filePath: string): Promise<void> {
+/** 打开或成功写入后记下 mtime/size，供下次保存做磁盘 CAS。返回 mtime，没有则是 0。 */
+export async function noteFeudal3dFileStat(filePath: string): Promise<number> {
   const api = getElectronApi();
-  if (!filePath || !api?.statFile) return;
+  if (!filePath || !api?.statFile) return notedProjectMtime(filePath);
   try {
     const st = await api.statFile(filePath);
-    if (st.exists) fileStamps.set(filePath, { mtimeMs: st.mtimeMs, size: st.size });
-    else fileStamps.delete(filePath);
+    if (st.exists) {
+      fileStamps.set(filePath, { mtimeMs: st.mtimeMs, size: st.size });
+      return st.mtimeMs;
+    }
+    fileStamps.delete(filePath);
   } catch {
     /* 无 stat 时退化为直接写 */
   }
+  return 0;
 }
 
 /**
@@ -436,6 +483,7 @@ export async function writeOpenFeudal3dProject(filePath: string, project: unknow
   const api = getElectronApi();
   if (api?.writeTextFile) {
     await writeFeudal3dProjectJson(path, text);
+    markProjectShared(path);
     return;
   }
   const res = await fetch(`${getChatProxyDefaultOrigin()}/api/feudal3d-project-write`, {
@@ -443,8 +491,27 @@ export async function writeOpenFeudal3dProject(filePath: string, project: unknow
     headers: { "Content-Type": "application/json; charset=utf-8" },
     body: JSON.stringify({ path, document: project }),
   });
-  const data = (await res.json().catch(() => ({}))) as { success?: boolean; message?: string };
+  const data = (await res.json().catch(() => ({}))) as { success?: boolean; message?: string; mtimeMs?: number; size?: number };
   if (!res.ok || !data.success) throw new Error(data.message || `写入项目失败 HTTP ${res.status}`);
+  const mtime = Number(data.mtimeMs) || 0;
+  if (mtime) fileStamps.set(path, { mtimeMs: mtime, size: Number(data.size) || text.length });
+  markProjectShared(path, mtime);
+}
+
+/** 把当前项目写到已打开的文件，并通知打开同一份文档的窗口。内容与上次写出的相同则跳过。 */
+export async function publishOpenFeudal3dProject(project: unknown): Promise<void> {
+  const filePath = getFeudal3dProjectFilePath();
+  if (!isF3dProjectPath(filePath)) return;
+  const key = projectPathKey(filePath);
+  const text = JSON.stringify(project);
+  if (publishedText.get(key) === text) return;
+  publishedText.set(key, text);
+  try {
+    await writeOpenFeudal3dProject(filePath, project);
+  } catch (err) {
+    if (publishedText.get(key) === text) publishedText.delete(key);
+    throw err;
+  }
 }
 
 /** 写 .f3d.json。磁盘 mtime/size 与打开时不一致则拒绝覆盖。 */
@@ -466,6 +533,43 @@ export function rememberFeudal3dProjectFileFromInput(file: File): string {
   const disk = getFilePathFromDrag(file).trim();
   if (disk) setFeudal3dProjectFilePath(disk);
   return disk;
+}
+
+/**
+ * 浏览器文件选择常常拿不到绝对路径。
+ * 若仍沿用窗口里上次记住的 my_data 路径，会出现「打开的是源码文件，状态栏却显示 my_data」。
+ * 无 OS 路径时按文件名在已知工程目录里匹配，并优先 models；匹配不到则清空旧路径。
+ */
+export async function resolveOpenedFeudal3dProjectPath(file: File): Promise<string> {
+  const fromOs = getFilePathFromDrag(file).trim();
+  if (fromOs && isF3dProjectPath(fromOs)) {
+    setFeudal3dProjectFilePath(fromOs);
+    return fromOs;
+  }
+  const rawName = (file.name || "").trim();
+  const stem = rawName.replace(/\.f3d\.json$/i, "").replace(/\.json$/i, "").trim();
+  if (!stem) {
+    setFeudal3dProjectFilePath("");
+    return "";
+  }
+  try {
+    const picks = await loadFeudal3dProjectPicks();
+    const matches = picks.filter(
+      (row) => row.exists && projectDisplayName(row.path).toLowerCase() === stem.toLowerCase(),
+    );
+    const preferred =
+      matches.find((row) => /[\\/]models[\\/]/i.test(row.path)) ||
+      matches.find((row) => !/[\\/]my_data[\\/]feudal3d_projects[\\/]/i.test(row.path)) ||
+      matches[0];
+    if (preferred?.path) {
+      setFeudal3dProjectFilePath(preferred.path);
+      return preferred.path;
+    }
+  } catch {
+    /* 列表失败时仍清空旧路径，避免误显示 */
+  }
+  setFeudal3dProjectFilePath("");
+  return "";
 }
 
 export function feudal3dProjectDir(filePath: string): string {

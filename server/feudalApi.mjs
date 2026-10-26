@@ -403,11 +403,24 @@ async function publishOpenIndex(instance) {
 }
 
 /** 项目文件的修改时间不落盘。页面用它判断要不要重读模型，选中零件不会误触发重载。 */
+function sessionFilePath(raw) {
+  const text = String(raw ?? "").trim();
+  if (text === "feudal3d:last") return "feudal3d:last";
+  const filePath = path.resolve(text);
+  if (!path.isAbsolute(filePath) || !/\.f3d\.json$/i.test(filePath)) {
+    const err = new Error("path 须为 .f3d.json 绝对路径");
+    err.statusCode = 400;
+    throw err;
+  }
+  return filePath;
+}
+
 async function withSourceMtime(session) {
   let sourceMtime = 0;
-  if (session.path) {
+  const statPath = session.path === "feudal3d:last" ? FEUDAL3D_LAST_JSON : session.path;
+  if (statPath) {
     try {
-      sourceMtime = (await fs.stat(session.path)).mtimeMs;
+      sourceMtime = (await fs.stat(statPath)).mtimeMs;
     } catch {
       sourceMtime = 0;
     }
@@ -431,6 +444,9 @@ function slotFromCandidate(prev, candidate, now) {
 async function resolveOpenProjectPath(snapshot, requestedPath) {
   const requested = String(requestedPath ?? "").trim();
   if (requested && path.isAbsolute(requested) && /\.f3d\.json$/i.test(requested)) return path.resolve(requested);
+  // 快照里已有源码/工程绝对路径时沿用，避免无 path 的推送把 models 工程又复制进 my_data
+  const fromSnap = String(snapshot?.sourcePath ?? "").trim();
+  if (fromSnap && path.isAbsolute(fromSnap) && /\.f3d\.json$/i.test(fromSnap)) return path.resolve(fromSnap);
   const stem = feudal3dSafeStem(snapshot?.name);
   return path.join(FEUDAL3D_VIEW_DIR, "feudal3d_projects", `${stem}.f3d.json`);
 }
@@ -899,7 +915,8 @@ export async function handleFeudal3dApi(req, res) {
         delete stored.thumbnail;
         delete stored.thumbnailFile;
         await fs.writeFile(filePath, JSON.stringify(stored), "utf8");
-        json(res, 200, { success: true, path: filePath });
+        const st = await fs.stat(filePath);
+        json(res, 200, { success: true, path: filePath, mtimeMs: st.mtimeMs, size: st.size });
       } catch (err) {
         json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
       }
@@ -1078,12 +1095,7 @@ export async function handleFeudal3dApi(req, res) {
             await writeOpenDoc(doc);
             return;
           }
-          const filePath = path.resolve(String(body?.path ?? "").trim());
-          if (!path.isAbsolute(filePath) || !/\.f3d\.json$/i.test(filePath)) {
-            const err = new Error("path 须为 .f3d.json 绝对路径");
-            err.statusCode = 400;
-            throw err;
-          }
+          const filePath = sessionFilePath(body?.path);
           const candidate = {
             kind: body?.kind === "part" ? "part" : "assembly",
             name: String(body?.name ?? "").slice(0, 200),
@@ -1096,7 +1108,7 @@ export async function handleFeudal3dApi(req, res) {
           const next = slotFromCandidate(prev, candidate, now);
           doc.windows[instance] = next;
           await writeOpenDoc(doc);
-          if (candidate.path && next.rev !== prev?.rev) await rememberFeudal3dRecentPaths([candidate.path], now);
+          if (candidate.path && candidate.path !== "feudal3d:last" && next.rev !== prev?.rev) await rememberFeudal3dRecentPaths([candidate.path], now);
         });
         const index = await publishOpenIndex(instance);
         json(res, 200, { success: true, path: FEUDAL3D_OPEN_JSON, ...index, claimed, claimedPath, claimedActivePartId });

@@ -44,6 +44,20 @@ export function feudal3dWindowLabel(row: { name?: string; path?: string }): stri
   return base.replace(/\.f3d\.json$/i, "") || "未命名项目";
 }
 
+/** 「更多 → 窗口」里的一行：当前 / 同一文档、装配或模型、文档名 */
+export function feudal3dWindowMenuLabel(
+  row: { instance?: string; kind?: string; name?: string; path?: string },
+  selfInstance: string,
+  sameDoc = false,
+): string {
+  const bits: string[] = [];
+  if (row.instance === selfInstance) bits.push("当前");
+  else if (sameDoc) bits.push("同一文档");
+  bits.push(row.kind === "part" ? "模型" : "装配");
+  bits.push(feudal3dWindowLabel(row));
+  return bits.join(" · ");
+}
+
 type AssemblyLike = {
   components?: Array<{ id?: string; name?: string; path?: string; assembly?: boolean }>;
 };

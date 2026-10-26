@@ -1376,6 +1376,8 @@ export class Feudal3dEngine {
   /** 半透明显示的实体（零件里按网格对象记，参数化零件另按序号记住，重建后还能套回去） */
   private ghostSolids = new Set<Solid>();
   private nativeGhost = new Set<number>();
+  /** Caps 键正按着。用来和 Tab 组成透明快捷键；松手或窗口失焦就清掉。 */
+  private capsDown = false;
   /** 暂时隐藏的实体：经典零件记宿主特征号，参数化零件记实体序号。网格重建后按这个套回去。 */
   private hiddenFeatureIds = new Set<number>();
   private nativeHidden = new Set<number>();
@@ -1949,6 +1951,8 @@ export class Feudal3dEngine {
     this.canvas.addEventListener("pointerleave", this.onPointerLeave);
     this.canvas.addEventListener("wheel", this.onWheel, { passive: false });
     window.addEventListener("keydown", this.onSketchKeyDown);
+    window.addEventListener("keyup", this.onCapsKey);
+    window.addEventListener("blur", this.onCapsBlur);
 
     this.resizeOb = new ResizeObserver(() => this.resize());
     this.resizeOb.observe(host);
@@ -2094,18 +2098,26 @@ export class Feudal3dEngine {
   }
 
   private toggleGhostSolid(solid: Solid) {
-    const on = this.ghostSolids.has(solid);
-    if (on) this.ghostSolids.delete(solid);
-    else this.ghostSolids.add(solid);
+    this.setSolidGhost(solid, !this.ghostSolids.has(solid), false);
+  }
+
+  private setSolidGhost(solid: Solid, on: boolean, viaPointer: boolean): boolean {
+    const has = this.ghostSolids.has(solid);
+    if (has === on) return false;
+    if (on) this.ghostSolids.add(solid);
+    else this.ghostSolids.delete(solid);
     const index = solid.mesh.userData.bodyIndex;
     if (typeof index === "number") {
-      if (on) this.nativeGhost.delete(index);
-      else this.nativeGhost.add(index);
+      if (on) this.nativeGhost.add(index);
+      else this.nativeGhost.delete(index);
     }
     this.syncSolidGhost(solid);
     const name = this.ghostName(solid);
-    this.msg(on ? `已取消透明：${name}` : `已透明化：${name}`);
+    this.msg(on
+      ? `已透明化：${name}${viaPointer ? "。指针放回原处按 Shift+Tab 可还原" : ""}`
+      : viaPointer ? `已还原：${name}` : `已取消透明：${name}`);
     this.emit();
+    return true;
   }
 
   /** 可单独隐藏的宿主实体（圆角、切除挂在它上面，不另算一个实体）。 */
@@ -2205,6 +2217,34 @@ export class Feudal3dEngine {
     if (at.clientX < rect.left || at.clientX > rect.right || at.clientY < rect.top || at.clientY > rect.bottom) return false;
     const top = document.elementFromPoint(at.clientX, at.clientY);
     return !!top && (top === this.canvas || this.canvas.contains(top));
+  }
+
+  /** 指针下的实体：按住 Caps 再按 Tab，把最近的不透明实体改成半透明（已透明的壳不挡住）；Shift+Tab 还原挡在最前面的透明实体。 */
+  private tabGhostAtPointer(restore: boolean): boolean {
+    const at = this.pointerClient;
+    if (!at || !this.pointerOnCanvas()) return false;
+    const solids = this.nativeGroup ? this.nativeSolids : this.solids;
+    this.raycaster.setFromCamera(this.ndc(at), this.viewCam);
+    let ghostHit: { d: number; solid: Solid } | null = null;
+    let solidHit: { d: number; solid: Solid } | null = null;
+    for (const solid of solids) {
+      if (this.isSolidHidden(solid) || !solid.mesh.visible) continue;
+      const hits: THREE.Intersection[] = [];
+      solid.mesh.raycast(this.raycaster, hits);
+      const hit = hits[0];
+      if (!hit) continue;
+      if (this.ghostSolids.has(solid)) {
+        if (!ghostHit || hit.distance < ghostHit.d) ghostHit = { d: hit.distance, solid };
+      } else if (!solidHit || hit.distance < solidHit.d) {
+        solidHit = { d: hit.distance, solid };
+      }
+    }
+    if (restore) {
+      if (!ghostHit || (solidHit && solidHit.d < ghostHit.d - 1e-4)) return false;
+      return this.setSolidGhost(ghostHit.solid, false, true);
+    }
+    if (!solidHit) return false;
+    return this.setSolidGhost(solidHit.solid, true, true);
   }
 
   /** 指针下的实体：Tab 穿过已隐藏的，藏最近的可见实体；Shift+Tab 显示挡在最前面的隐藏实体。鼠标不在这块画布上时不处理。 */
@@ -6167,6 +6207,8 @@ export class Feudal3dEngine {
     this.canvas.removeEventListener("pointerleave", this.onPointerLeave);
     this.canvas.removeEventListener("wheel", this.onWheel);
     window.removeEventListener("keydown", this.onSketchKeyDown);
+    window.removeEventListener("keyup", this.onCapsKey);
+    window.removeEventListener("blur", this.onCapsBlur);
     this.resizeOb.disconnect();
     this.scene.traverse((obj) => {
       if (obj instanceof THREE.Mesh || obj instanceof THREE.Line || obj instanceof THREE.Points) {
@@ -11205,6 +11247,12 @@ export class Feudal3dEngine {
     this.zoomBy(delta > 0 ? 1.12 : 1 / 1.12);
   };
 
+  private onCapsKey = (e: KeyboardEvent) => {
+    if (e.code === "CapsLock") this.capsDown = false;
+  };
+
+  private onCapsBlur = () => { this.capsDown = false; };
+
   private onSketchKeyDown = (e: KeyboardEvent) => {
     if (this.sketchPattern && (e.key === "Escape" || e.key === "Enter")) {
       const el = e.target as HTMLElement | null;
@@ -11221,13 +11269,17 @@ export class Feudal3dEngine {
       this.setMoveMode(false);
       return;
     }
-    // Tab：隐藏指针下的实体；Shift+Tab：在原处重新显示。输入框里留给焦点切换。
+    if (e.code === "CapsLock") this.capsDown = true;
+    // Tab：隐藏指针下的实体。按住 Caps 再按 Tab：透明化。Shift+Tab：先还原透明，否则在原处重新显示。输入框里留给焦点切换。
     if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat) {
       const el = e.target as HTMLElement | null;
       if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable)) return;
       if ((this.mode === "select" || this.mode === "measure") && !this.moveMode && this.pointerOnCanvas()) {
         e.preventDefault();
-        this.tabBodyAtPointer(e.shiftKey);
+        if (e.shiftKey) {
+          if (!this.tabGhostAtPointer(true)) this.tabBodyAtPointer(true);
+        } else if (this.capsDown) this.tabGhostAtPointer(false);
+        else this.tabBodyAtPointer(false);
       }
       return;
     }

@@ -17,9 +17,10 @@ import { matchesSheetFeature, type SheetHistoryFeature } from "./feudal3dSheetFe
 import { loopHighlightGeometry, operationHighlightGeometry, partialFeatureGeometry } from "./feudal3dFeatureHighlight";
 import { copyFeudal3dText, feudal3dPartNameOf } from "./feudal3dLog";
 import { getElectronApi } from "./electronApi";
-import { getFeudal3dProjectFilePath, noteFeudal3dFileStat, readFeudal3dProjectText, rememberFeudal3dProjectFileFromInput, savePastedFeudal3dProject, setFeudal3dProjectFilePath, writeOpenFeudal3dProject } from "./feudal3dProjectFile";
+import { getFeudal3dProjectFilePath, noteFeudal3dFileStat, notePublishedProject, projectPathKey, publishOpenFeudal3dProject, readFeudal3dProjectText, resolveOpenedFeudal3dProjectPath, savePastedFeudal3dProject, setFeudal3dProjectFilePath, writeOpenFeudal3dProject } from "./feudal3dProjectFile";
 import Feudal3dPurchasedPanel, { normalizePurchased, type PurchasedItem } from "./Feudal3dPurchasedPanel";
-import { feudal3dWindowLabel, partsFromAssembly, saveFeudal3dOpenSession, type Feudal3dLiveWindow, type Feudal3dOpenSession } from "./feudal3dOpenSession";
+import { feudal3dWindowMenuLabel, partsFromAssembly, saveFeudal3dOpenSession, type Feudal3dLiveWindow, type Feudal3dOpenSession } from "./feudal3dOpenSession";
+import { onDocChanged } from "./docBus";
 import Feudal3dRecentProjectsDialog from "./Feudal3dRecentProjectsDialog";
 import Feudal3dRegionScreenshot from "./Feudal3dRegionScreenshot";
 import { registerScreenshotRegionPicker } from "./feudal3dScreenshotPicker";
@@ -1221,7 +1222,12 @@ export async function loadFromRememberedDisk(): Promise<AssemblySnapshot | null>
     await noteFeudal3dFileStat(p);
     return validate(JSON.parse(text));
   } catch (err) {
-    throw new Error(`打不开 ${p}：${err instanceof Error ? err.message : String(err)}`);
+    const msg = err instanceof Error ? err.message : String(err);
+    // 仅在明确找不到文件时清路径；代理暂时连不上不要误清
+    if (/HTTP 404|ENOENT|不存在|not found/i.test(msg)) {
+      try { setFeudal3dProjectFilePath(""); } catch { /* ignore */ }
+    }
+    throw new Error(`打不开 ${p}：${msg}`);
   }
 }
 
@@ -1692,6 +1698,30 @@ function hiddenAncestor(id: string, hidden: Set<string>): string | null {
   return best;
 }
 
+/** 这个零件自己或某个上级被设成了透明时，返回真正记在 ghost 集合里的那个 id。 */
+function ghostAncestor(id: string, ghost: Set<string>): string | null {
+  if (ghost.has(id)) return id;
+  let best: string | null = null;
+  for (const g of ghost) {
+    if (id.startsWith(g + "/") && (!best || g.length > best.length)) best = g;
+  }
+  return best;
+}
+
+/** 沿场景父级找透明来源。子零件的编号不一定带上级前缀，但网格挂在上级节点下面。 */
+function ghostCause(obj: THREE.Object3D, ghost: Set<string>): string | null {
+  let current: THREE.Object3D | null = obj;
+  while (current) {
+    const id = current.userData.componentId as string | undefined;
+    if (id) {
+      const cause = ghostAncestor(id, ghost);
+      if (cause) return cause;
+    }
+    current = current.parent;
+  }
+  return null;
+}
+
 function pickableMesh(obj: THREE.Object3D): obj is THREE.Mesh {
   const mesh = obj as THREE.Mesh;
   if (!mesh.isMesh || mesh.userData.isCut || !mesh.userData.componentId) return false;
@@ -2010,7 +2040,7 @@ function featureOverlayMaterial() {
   });
 }
 
-function View({ root, fit, selected, hidden, ghost, isolated, componentNames, facePicks, pickFaces, pickLines, lineMarks, moveMode, moveTargetId, canMove, constrainDelta, onMoveCommit, onMoveBlocked, onSelect, onHiddenChange, onPickFace, focusKey, focusPoints, onCameraOrientation, align, featureFocus, featureSource }: { root: THREE.Group | null; fit: number; selected: string[]; hidden: Set<string>; ghost: Set<string>; isolated:string|null; componentNames: { id: string; name: string }[]; facePicks?: (MateFacePick & { slot?: number })[]; pickFaces?: boolean; pickLines?: boolean; lineMarks?: MeasureLine[]; moveMode?: boolean; moveTargetId?: string; canMove?: (id: string) => boolean; constrainDelta?: (id: string, delta: THREE.Matrix4) => THREE.Matrix4 | null; onMoveCommit?: (id: string, delta: THREE.Matrix4) => Promise<boolean> | boolean | void; onMoveBlocked?: () => void; onSelect: (id: string) => void; onHiddenChange?: (id: string, hidden: boolean) => void; onPickFace?: (face: MateFacePick | null, componentId: string, line?: MeasureLine | null) => void; focusKey?: string; focusPoints?: MateFocusPoint[]; onCameraOrientation?: (q: THREE.Quaternion) => void; align?: AssemblyViewAlign | null; featureFocus?: FeatureFocus | null; featureSource?: FittedPart | null }) {
+function View({ root, fit, selected, hidden, ghost, isolated, componentNames, facePicks, pickFaces, pickLines, lineMarks, moveMode, moveTargetId, canMove, constrainDelta, onMoveCommit, onMoveBlocked, onSelect, onHiddenChange, onGhostChange, onPickFace, focusKey, focusPoints, onCameraOrientation, align, featureFocus, featureSource }: { root: THREE.Group | null; fit: number; selected: string[]; hidden: Set<string>; ghost: Set<string>; isolated:string|null; componentNames: { id: string; name: string }[]; facePicks?: (MateFacePick & { slot?: number })[]; pickFaces?: boolean; pickLines?: boolean; lineMarks?: MeasureLine[]; moveMode?: boolean; moveTargetId?: string; canMove?: (id: string) => boolean; constrainDelta?: (id: string, delta: THREE.Matrix4) => THREE.Matrix4 | null; onMoveCommit?: (id: string, delta: THREE.Matrix4) => Promise<boolean> | boolean | void; onMoveBlocked?: () => void; onSelect: (id: string) => void; onHiddenChange?: (id: string, hidden: boolean) => void; onGhostChange?: (id: string, on: boolean) => void; onPickFace?: (face: MateFacePick | null, componentId: string, line?: MeasureLine | null) => void; focusKey?: string; focusPoints?: MateFocusPoint[]; onCameraOrientation?: (q: THREE.Quaternion) => void; align?: AssemblyViewAlign | null; featureFocus?: FeatureFocus | null; featureSource?: FittedPart | null }) {
   const { camera, size, gl, scene } = useThree();
   const orbit = useRef<any>(null);
   const gestureRef = useRef<MoveGesture | null>(null);
@@ -2565,13 +2595,22 @@ function View({ root, fit, selected, hidden, ghost, isolated, componentNames, fa
   hiddenRef.current = hidden;
   const onHiddenChangeRef = useRef(onHiddenChange);
   onHiddenChangeRef.current = onHiddenChange;
+  const ghostRef = useRef(ghost);
+  ghostRef.current = ghost;
+  const onGhostChangeRef = useRef(onGhostChange);
+  onGhostChangeRef.current = onGhostChange;
   useEffect(() => {
     const el = gl.domElement;
     const raycaster = new THREE.Raycaster();
     const ndc = new THREE.Vector2();
     let pointer: { x: number; y: number } | null = null;
+    let capsDown = false;
     const onMove = (e: PointerEvent) => { pointer = { x: e.clientX, y: e.clientY }; };
     const onLeave = () => { pointer = null; };
+    const onCaps = (e: KeyboardEvent) => {
+      if (e.code === "CapsLock") capsDown = e.type === "keydown";
+    };
+    const onBlur = () => { capsDown = false; };
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Tab" || e.ctrlKey || e.metaKey || e.altKey || e.repeat || moveModeRef.current) return;
       const t = e.target as HTMLElement | null;
@@ -2586,6 +2625,7 @@ function View({ root, fit, selected, hidden, ghost, isolated, componentNames, fa
       if (!model) return;
       ndc.set(((pointer.x - rect.left) / rect.width) * 2 - 1, -((pointer.y - rect.top) / rect.height) * 2 + 1);
       raycaster.setFromCamera(ndc, camera);
+      const makeGhost = !e.shiftKey && capsDown;
       for (const hit of raycaster.intersectObject(model, true)) {
         const mesh = hit.object as THREE.Mesh;
         if (!mesh.isMesh || mesh.userData.isCut || !mesh.userData.componentId) continue;
@@ -2596,15 +2636,25 @@ function View({ root, fit, selected, hidden, ghost, isolated, componentNames, fa
         if (blocked) continue;
         const id = String(mesh.userData.componentId);
         const cause = hiddenAncestor(id, hiddenRef.current);
+        const ghostId = ghostCause(mesh, ghostRef.current);
         if (e.shiftKey) {
+          // 最前面是透明零件时先还原成实体；否则仍按原处把隐藏零件显示回来
+          if (ghostId && mesh.visible && !cause) {
+            onGhostChangeRef.current?.(ghostId, false);
+            return;
+          }
           if (!cause) return;
-          e.preventDefault();
           onHiddenChangeRef.current?.(cause, false);
+          return;
+        }
+        if (makeGhost) {
+          // 已经透明的壳不挡住，继续透明里面还能看见的零件
+          if (cause || !mesh.visible || ghostId) continue;
+          onGhostChangeRef.current?.(id, true);
           return;
         }
         // 已隐藏的零件不挡 Tab，继续找壳里面还能看见的零件
         if (cause || !mesh.visible) continue;
-        e.preventDefault();
         onHiddenChangeRef.current?.(id, true);
         return;
       }
@@ -2612,10 +2662,16 @@ function View({ root, fit, selected, hidden, ghost, isolated, componentNames, fa
     el.addEventListener("pointermove", onMove);
     el.addEventListener("pointerleave", onLeave);
     window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onCaps);
+    window.addEventListener("keyup", onCaps);
+    window.addEventListener("blur", onBlur);
     return () => {
       el.removeEventListener("pointermove", onMove);
       el.removeEventListener("pointerleave", onLeave);
       window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onCaps);
+      window.removeEventListener("keyup", onCaps);
+      window.removeEventListener("blur", onBlur);
     };
   }, [gl, camera, scene]);
   useEffect(() => {
@@ -3076,7 +3132,7 @@ function lockedMoveChannels(s: AssemblySnapshot, selectedId: string, respectMate
 /** 模块重载时把已打开的层级树收起一次，页面上只留「更多」 */
 let closeAsmLevelOnLoad = true;
 
-export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=false, incomingSnapshot, onIncomingConsumed, initialRecentOpen=false, initialPurchasedOpen=false, onLiveSnapshot, onCopyModel, onPasteModel, focusPartId="", onOpenRecorded, otherWindows=[] }: { onClose: () => void; onOpenPart?: (part: Feudal3dPartHandoff) => void; captureOnOpen?:boolean; incomingSnapshot?: unknown; onIncomingConsumed?: () => void; initialRecentOpen?: boolean; initialPurchasedOpen?: boolean; onLiveSnapshot?: (snapshot: AssemblySnapshot | null) => void; onCopyModel?: () => void; onPasteModel?: () => void; focusPartId?: string; onOpenRecorded?: (session: Feudal3dOpenSession) => void; otherWindows?: Feudal3dLiveWindow[] }) {
+export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=false, incomingSnapshot, onIncomingConsumed, initialRecentOpen=false, initialPurchasedOpen=false, onLiveSnapshot, onCopyModel, onPasteModel, focusPartId="", onOpenRecorded, otherWindows=[], selfInstance="" }: { onClose: () => void; onOpenPart?: (part: Feudal3dPartHandoff) => void; captureOnOpen?:boolean; incomingSnapshot?: unknown; onIncomingConsumed?: () => void; initialRecentOpen?: boolean; initialPurchasedOpen?: boolean; onLiveSnapshot?: (snapshot: AssemblySnapshot | null) => void; onCopyModel?: () => void; onPasteModel?: () => void; focusPartId?: string; onOpenRecorded?: (session: Feudal3dOpenSession) => void; otherWindows?: Feudal3dLiveWindow[]; selfInstance?: string }) {
   const [snapshot, setSnapshot] = useState<AssemblySnapshot | null>(null);
   const [root, setRoot] = useState<THREE.Group | null>(null);
   const [busy, setBusy] = useState(false); const [message, setMessage] = useState("正在读取已保存的装配…");
@@ -3176,6 +3232,58 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   }
   const onOpenRecordedRef = useRef(onOpenRecorded);
   onOpenRecordedRef.current = onOpenRecorded;
+  const shareTimer = useRef(0);
+  const sharePending = useRef(false);
+  function cancelShare() {
+    sharePending.current = false;
+    window.clearTimeout(shareTimer.current);
+  }
+  /** 本地改动写回同一份项目文件，打开它的其它窗口会跟着变。从磁盘读入的不回写。 */
+  function shareSnapshot() {
+    sharePending.current = true;
+    window.clearTimeout(shareTimer.current);
+    shareTimer.current = window.setTimeout(() => {
+      sharePending.current = false;
+      const live = snapshotRef.current;
+      if (!live) return;
+      void publishOpenFeudal3dProject(live).catch((err) => {
+        setMessage(`同步到其他窗口失败：${err instanceof Error ? err.message : String(err)}`);
+      });
+    }, 400);
+  }
+  useEffect(() => onDocChanged((id) => {
+    const own = getFeudal3dProjectFilePath();
+    if (!own || projectPathKey(id) !== projectPathKey(own)) return;
+    cancelShare();
+  }), []);
+  function sameOpenDoc(path: string) {
+    const own = getFeudal3dProjectFilePath() || projectFilePath;
+    return !!own && !!path && path !== "feudal3d:last" && projectPathKey(path) === projectPathKey(own);
+  }
+  function windowItems(section: string) {
+    const rows = [...otherWindows].sort((a, b) => (a.instance === selfInstance ? -1 : b.instance === selfInstance ? 1 : 0));
+    return rows.filter((row) => row.path).map((row) => {
+      const self = row.instance === selfInstance;
+      const same = !self && sameOpenDoc(row.path);
+      return {
+        id: `win-${row.instance}`,
+        section,
+        label: feudal3dWindowMenuLabel(row, selfInstance, same),
+        title: self ? "这个窗口" : same ? "同一份文档，修改会写到这一份文件" : row.path,
+        disabled: self || busy,
+        run: () => {
+          if (self) return;
+          if (same) {
+            if (row.activePartId) setSelected(row.activePartId);
+            setMessage(row.kind === "part" ? "同一份模型文档，改动会一起变" : "同一份装配文档，改动会一起变");
+            return;
+          }
+          if (row.path === "feudal3d:last") { setMessage("那是建模页的模型文档"); return; }
+          void openProjectAt(row.path);
+        },
+      };
+    });
+  }
   async function recordOpen(snap: AssemblySnapshot, activePartId: string) {
     const filePath = getFeudal3dProjectFilePath();
     if (!/\.f3d\.json$/i.test(filePath)) return;
@@ -3238,6 +3346,12 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   useEffect(() => () => {
     onLiveSnapshotRef.current?.(null);
     window.clearTimeout(purchasedSaveTimer.current);
+    window.clearTimeout(shareTimer.current);
+    if (sharePending.current) {
+      sharePending.current = false;
+      const shared = snapshotRef.current;
+      if (shared) void publishOpenFeudal3dProject(shared).catch(() => undefined);
+    }
     const live = snapshotRef.current;
     if (live && purchasedDirty.current) {
       purchasedDirty.current = false;
@@ -3372,9 +3486,15 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     root.updateWorldMatrix(true, true);
   }
 
-  async function applySnapshot(s: AssemblySnapshot, keep?: { mateId?: string; selectedId?: string }) {
+  async function applySnapshot(s: AssemblySnapshot, keep?: { mateId?: string; selectedId?: string }, share = true) {
     validate(s);
     await save(s);
+    if (share) shareSnapshot();
+    else {
+      cancelShare();
+      const filePath = getFeudal3dProjectFilePath();
+      if (filePath) notePublishedProject(filePath, s);
+    }
     // Apply pose changes to existing nodes in place. Structural edits (components or
     // part rows changed) drop skipRebuildFor so the scene effect regenerates the tree;
     // rebuilds keep the camera (View only re-places it on first draw / fit / isolate).
@@ -3394,7 +3514,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     setHistory(h => (h[h.length - 1] === cur ? h : [...h.slice(-29), cur]));
     setFuture([]);
   }
-  async function accept(s: AssemblySnapshot, keep?: { mateId?: string; selectedId?: string }) { const cur = snapshotRef.current; if (cur) remember(cur); await applySnapshot(s, keep); }
+  async function accept(s: AssemblySnapshot, keep?: { mateId?: string; selectedId?: string }, share = true) { const cur = snapshotRef.current; if (cur) remember(cur); await applySnapshot(s, keep, share); }
   async function undoStep() {
     if (busy) return;
     const prev = history[history.length - 1];
@@ -3495,12 +3615,12 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       { id: "open", label: "打开项目", group: "项目", disabled: busy, run: () => { void openProjectFromDisk(); } },
       { id: "recent", label: recentOpen ? "关闭最近项目" : "最近项目", group: "项目", disabled: busy, run: () => setRecentOpen(open => !open) },
       { id: "new-window", label: "新窗口", group: "窗口", disabled: busy, run: () => { if (!openAnotherFeudal3dWindow()) setMessage("浏览器拦住了新窗口"); } },
-      ...otherWindows.map((row) => ({
-        id: `win-${row.instance}`,
-        label: `切到 ${feudal3dWindowLabel(row)}`,
+      ...windowItems("窗口").map((item) => ({
+        id: item.id,
+        label: item.label,
         group: "窗口" as const,
-        disabled: busy,
-        run: () => { void openProjectAt(row.path); },
+        disabled: item.disabled,
+        run: item.run,
       })),
       { id: "save", label: "保存项目", group: "项目", disabled: !snapshot || busy, run: () => { void saveProjectToDisk(); } },
       { id: "purchased", label: purchasedOpen ? "关闭外购清单" : `外购清单（${snapshot?.purchased?.length ?? 0}）`, group: "项目", disabled: busy, run: () => setPurchasedOpen(open => !open) },
@@ -3643,7 +3763,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       });
     }
     return registerFeudal3dGamepadMenu("assembly", actions);
-  }, [persp, moveMode, treeOpen, modelsOpen, busy, history.length, future.length, onClose, selected, multiSelectedIds, ghost, snapshot, root, recentOpen, purchasedOpen, arrayOpen, arrayPartIds, arrayAxis, arraySpacing, arrayCount, mateDraft, mateId, measurePlanes, measureItems.length, multiSelectMode, isolated, ignoreMateConstraints, moveChannel, mateListComponentId, selectedMateIds, hidden, onCopyModel, onPasteModel, onOpenPart, otherWindows]);
+  }, [persp, moveMode, treeOpen, modelsOpen, busy, history.length, future.length, onClose, selected, multiSelectedIds, ghost, snapshot, root, recentOpen, purchasedOpen, arrayOpen, arrayPartIds, arrayAxis, arraySpacing, arrayCount, mateDraft, mateId, measurePlanes, measureItems.length, multiSelectMode, isolated, ignoreMateConstraints, moveChannel, mateListComponentId, selectedMateIds, hidden, onCopyModel, onPasteModel, onOpenPart, otherWindows, selfInstance, projectFilePath]);
 
   // 接口弹入的项目快照（ZCode POST → server 待办 → Feudal3dPage 轮询 → 这里打开）
   useEffect(() => {
@@ -3653,7 +3773,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     void (async () => {
       try {
         const snap = validate(incomingSnapshot);
-        await accept(snap);
+        await accept(snap, undefined, false);
         if (/\.f3d\.json$/i.test(snap.sourcePath)) rememberProjectPath(snap.sourcePath);
         await recordOpen(snap, focusPartId);
         if (alive) setMessage("已通过接口打开项目");
@@ -3723,7 +3843,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       const text = await readFeudal3dProjectText(p);
       await noteFeudal3dFileStat(p);
       const snap = validate(JSON.parse(text));
-      await accept(snap);
+      await accept(snap, undefined, false);
       rememberProjectPath(p);
       await recordOpen(snap, "");
       setRecentOpen(false);
@@ -3894,6 +4014,20 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     });
     setEntityMenu(menu => menu?.id === id ? null : menu);
     setMessage(hide ? `已隐藏「${comp.name}」。指针放回原处按 Shift+Tab 可重新显示` : `已显示「${comp.name}」`);
+  }
+  function setComponentGhost(id: string, on: boolean) {
+    const comp = snapshot?.components.find(c => c.id === id);
+    if (!comp || comp.suppressed) return;
+    let changed = false;
+    setGhost(old => {
+      if (old.has(id) === on) return old;
+      changed = true;
+      const next = new Set(old);
+      if (on) next.add(id); else next.delete(id);
+      return next;
+    });
+    if (!changed) return;
+    setMessage(on ? `已透明化「${comp.name}」。指针放回原处按 Shift+Tab 可还原` : `已还原「${comp.name}」`);
   }
   function pickComponent(id: string) {
     setFeatureFocus(null);
@@ -4301,6 +4435,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       remember(cur);
       skipRebuildFor.current = next;
       setSnapshot(next);
+      shareSnapshot();
       const name = next.components.find(c => c.id === id)?.name ?? id;
       const f = (v: number) => String(Math.round(v * 10) / 10);
       const bits: string[] = [];
@@ -4342,6 +4477,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     remember(cur);
     skipRebuildFor.current = rebuildAfter ? null : next;
     setSnapshot(next);
+    shareSnapshot();
     const name = next.components.find(c => c.id === id)?.name ?? id;
     const f = (v: number) => String(Math.round(v * 10) / 10);
     const bits: string[] = [];
@@ -4412,6 +4548,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     skipRebuildFor.current = next;
     setSnapshot(next);
     syncExistingSceneTransforms(next);
+    shareSnapshot();
     setMessage(verb);
   }
   async function bindMotor(componentId: string) {
@@ -4702,7 +4839,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       <button
         type="button"
         aria-label={`透明 ${c.name}`}
-        title={componentIsGhost(c.id) ? "取消透明" : "透明化该零件，方便看内部；再点一次恢复"}
+        title={componentIsGhost(c.id) ? "取消透明。指针放在零件上按 Shift+Tab 同样可还原" : "透明化该零件，方便看内部；再点一次恢复。指针放在零件上按住 Caps 再按 Tab 同样有效"}
         disabled={c.suppressed}
         style={{ width: 16, flexShrink: 0, padding: 0, border: "none", background: "transparent", color: componentIsGhost(c.id) ? "#2563eb" : c.suppressed ? "#cbd5e1" : "#94a3b8", fontSize: 11, lineHeight: 1, cursor: c.suppressed ? "default" : "pointer" }}
         onClick={e => { e.stopPropagation(); toggleGhostIds([c.id]); }}
@@ -4769,14 +4906,14 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       <OrthoCamera active={!persp} />
       <hemisphereLight args={["#ffffff", "#667788", 2]} />
       <directionalLight position={[5, 8, 5]} intensity={2} />
-      {root && <View root={root} fit={fit} align={viewAlign} selected={highlights} hidden={hidden} ghost={ghost} isolated={isolated} componentNames={snapshot?.components.map(c => ({ id: c.id, name: c.name })) ?? []} facePicks={measurePlanes ? measureItems.flatMap((item, slot) => item.kind === "face" ? [{ ...item.face, slot }] : []) : mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER" ? mateDraft.faces : shownMateFaces} pickFaces={measurePlanes || mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} pickLines={measurePlanes} lineMarks={measureItems.flatMap((item, slot) => item.kind === "line" ? [{ ...item.line, slot }] : [])} moveMode={moveMode && !mateDraft && !busy && !measurePlanes} moveTargetId={moveTargetId} canMove={canMoveComponent} constrainDelta={constrainMoveDelta} onMoveCommit={commitMoveMatrix} onMoveBlocked={() => setMessage("重合配合已锁住贴合方向，不能沿法向把面分开；可以在面上滑动，或绕法向转动")} onSelect={pickComponent} onHiddenChange={setComponentHidden} onPickFace={measurePlanes ? pickMeasurePlane : pickMateFace} focusKey={chosenMate && !mateDraft ? chosenMate.id : ""} focusPoints={shownMateFocus} onCameraOrientation={onCameraOrientation} featureFocus={featureFocus} featureSource={featureSource} />}
+      {root && <View root={root} fit={fit} align={viewAlign} selected={highlights} hidden={hidden} ghost={ghost} isolated={isolated} componentNames={snapshot?.components.map(c => ({ id: c.id, name: c.name })) ?? []} facePicks={measurePlanes ? measureItems.flatMap((item, slot) => item.kind === "face" ? [{ ...item.face, slot }] : []) : mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER" ? mateDraft.faces : shownMateFaces} pickFaces={measurePlanes || mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} pickLines={measurePlanes} lineMarks={measureItems.flatMap((item, slot) => item.kind === "line" ? [{ ...item.line, slot }] : [])} moveMode={moveMode && !mateDraft && !busy && !measurePlanes} moveTargetId={moveTargetId} canMove={canMoveComponent} constrainDelta={constrainMoveDelta} onMoveCommit={commitMoveMatrix} onMoveBlocked={() => setMessage("重合配合已锁住贴合方向，不能沿法向把面分开；可以在面上滑动，或绕法向转动")} onSelect={pickComponent} onHiddenChange={setComponentHidden} onGhostChange={setComponentGhost} onPickFace={measurePlanes ? pickMeasurePlane : pickMateFace} focusKey={chosenMate && !mateDraft ? chosenMate.id : ""} focusPoints={shownMateFocus} onCameraOrientation={onCameraOrientation} featureFocus={featureFocus} featureSource={featureSource} />}
       <AssemblyGamepad moveMode={moveMode && !mateDraft && !busy && !measurePlanes} pickFaces={measurePlanes || mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} pickLines={measurePlanes} onFit={() => setFit(f => f + 1)} onTogglePersp={() => setPersp(p => !p)} onCancel={() => { if (measurePlanes) { setMeasurePlanes(false); setMeasureItems([]); setMessage("已退出测量"); } else if (moveMode) { setMoveMode(false); setMessage("已退出移动模式"); } }} onHint={setMessage} onSelect={pickComponent} onPickFace={measurePlanes ? pickMeasurePlane : pickMateFace} />
     </Canvas>
     <Feudal3dViewOrientation suspended={recentOpen || arrayOpen || asmShot} onPick={applyAssemblyView} />
     <Feudal3dGamepadCrosshair />
     <Feudal3dGamepadMenuOverlay />
     <Feudal3dGamepadRadialOverlay />
-    <input hidden ref={upload} type="file" accept=".json,.f3d.json" onChange={async e => { try { const f = e.target.files?.[0]; if (f) { rememberFeudal3dProjectFileFromInput(f); const disk = getFeudal3dProjectFilePath(); if (disk) setProjectFilePath(disk); const snap = validate(JSON.parse(await f.text())); await accept(snap); if (disk) await recordOpen(snap, ""); setMessage(disk ? `已打开 ${disk}` : "已打开项目（未拿到磁盘路径，DXF 无法写到 f3d 同目录）"); } } catch (err) { setMessage(String(err)); } e.target.value = ""; }} />
+    <input hidden ref={upload} type="file" accept=".json,.f3d.json" onChange={async e => { try { const f = e.target.files?.[0]; if (f) { const disk = await resolveOpenedFeudal3dProjectPath(f); setProjectFilePath(disk); const snap = validate(JSON.parse(await f.text())); await accept(snap, undefined, false); if (disk) { rememberProjectPath(disk); await recordOpen(snap, ""); } setMessage(disk ? `已打开 ${disk}` : "已打开项目（未拿到磁盘路径，DXF 无法写到 f3d 同目录）"); } } catch (err) { setMessage(String(err)); } e.target.value = ""; }} />
     {recentOpen ? <Feudal3dRecentProjectsDialog busy={busy} onClose={() => setRecentOpen(false)} onOpen={(p) => { void openProjectAt(p); }} /> : null}
     {purchasedOpen ? <Feudal3dPurchasedPanel items={snapshot?.purchased ?? []} projectName={snapshot?.name ?? ""} projectFilePath={projectFilePath} busy={busy} onClose={() => setPurchasedOpen(false)} onCommit={commitPurchased} /> : null}
     {arrayOpen ? <div style={{ position: "absolute", inset: 0, zIndex: 100, background: "#0f172a66", display: "grid", placeItems: "center", padding: 16 }}>
@@ -4822,14 +4959,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
               { id: "open", section: "项目", label: "打开项目", disabled: busy, run: () => { void openProjectFromDisk(); } },
               { id: "recent", section: "项目", label: "最近项目", title: "打开最近打开过的 .f3d.json，以及项目目录里的文件", disabled: busy, run: () => setRecentOpen(true) },
               { id: "new-window", section: "窗口", label: "新窗口", title: "再开一个 Feudal3D，这个窗口的项目留在这里", hrefOnClick: anotherFeudal3dWindowUrl, run: () => undefined },
-              ...otherWindows.map((row) => ({
-                id: `win-${row.instance}`,
-                section: "窗口",
-                label: `切到 ${feudal3dWindowLabel(row)}`,
-                title: row.path,
-                disabled: busy,
-                run: () => { void openProjectAt(row.path); },
-              })),
+              ...windowItems("窗口"),
               { id: "save", section: "项目", label: "保存项目", disabled: !snapshot || busy, run: () => { void saveProjectToDisk(); } },
               { id: "purchased", section: "项目", label: purchasedOpen ? "关闭外购清单" : `外购清单（${snapshot?.purchased?.length ?? 0}）`, title: "写下螺丝、轴承、电机等外购件，记在当前项目里", primary: purchasedOpen, disabled: busy, run: () => setPurchasedOpen(open => !open) },
               { id: "copy", section: "项目", label: "复制模型", title: "复制当前项目到剪贴板，另一台 Feudal3D 可粘贴", disabled: !snapshot || busy, run: () => onCopyModel?.() },

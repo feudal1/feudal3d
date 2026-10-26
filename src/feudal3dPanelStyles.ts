@@ -156,10 +156,11 @@ export const miniDangerBtnStyle: CSSProperties = {
   color: "#dc2626",
 };
 
-/** 弹出菜单容器（特征树实体菜单等）：观感与「更多」菜单一致 */
+/** 弹出菜单容器（特征树实体菜单等）：观感与「更多」菜单一致；须自带 pointerEvents，因常挂在 hintChipStyle（none）下 */
 export const popupMenuStyle: CSSProperties = {
   position: "fixed",
   zIndex: 1200,
+  pointerEvents: "auto",
   display: "flex",
   flexDirection: "column",
   gap: 4,

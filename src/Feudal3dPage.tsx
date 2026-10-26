@@ -27,7 +27,7 @@ import { clearFeudal3dMeshHandoff, FEUDAL3D_EDIT_EVENT, peekFeudal3dMesh, takeFe
 import { getFeudal3dLog, subscribeFeudal3dLog, appendFeudal3dLog, copyFeudal3dText, feudal3dPartNameOf } from "./feudal3dLog";
 import { FEUDAL3D_VIEW_EVENT, setAgentPageState, type Feudal3dView } from "./agentPageApi";
 import { FEUDAL3D_DEMO_DOCUMENT, loadLastFeudal3dDocument, saveLastFeudal3dDocument } from "./feudal3dDocument";
-import { claimFeudal3dOpenPending, feudal3dWindowLabel, leaveFeudal3dOpenWindow, openSessionProjectSig, touchFeudal3dOpenWindow, type Feudal3dLiveWindow, type Feudal3dOpenSession } from "./feudal3dOpenSession";
+import { claimFeudal3dOpenPending, feudal3dWindowMenuLabel, leaveFeudal3dOpenWindow, openSessionProjectSig, saveFeudal3dOpenSession, touchFeudal3dOpenWindow, type Feudal3dLiveWindow, type Feudal3dOpenSession } from "./feudal3dOpenSession";
 import { anotherFeudal3dWindowUrl, consumeFreshWindowFlag, getInstanceId, openAnotherFeudal3dWindow } from "./instanceScope";
 import { onDocChanged } from "./docBus";
 import { sheetKFactor } from "./feudal3dSheet";
@@ -51,7 +51,7 @@ import {
   thumbnailFromProject,
   type Feudal3dClipboardProject,
 } from "./feudal3dClipboard";
-import { adoptLegacyFeudal3dProjectPath, getFeudal3dProjectFilePath, readFeudal3dProjectText, savePastedFeudal3dProject, setFeudal3dProjectFilePath } from "./feudal3dProjectFile";
+import { adoptLegacyFeudal3dProjectPath, getFeudal3dProjectFilePath, isSelfProjectMtime, noteFeudal3dFileStat, notedProjectMtime, projectPathKey, readFeudal3dProjectText, savePastedFeudal3dProject, setFeudal3dProjectFilePath } from "./feudal3dProjectFile";
 
 /**
  * Feudal3D：自研三维建模页（面向平板触摸操作）。
@@ -59,7 +59,7 @@ import { adoptLegacyFeudal3dProjectPath, getFeudal3dProjectFilePath, readFeudal3
  * 矩形/圆形自动生成尺寸标注与放置位置标注（距面左下角），点击标注可直接改数值/位置。
  * 选中侧面可进入倒圆角：点选平行于拉伸方向的边线，设半径生成圆角（可撤销）。
  * 测量：点选两个平面，显示沿法向的垂直距离（须平行）。
- * 特征编辑：单击实体面只选中（底栏给删除/透明操作）；Ctrl 加选多个面或特征树上的实体，Delete 一起删除；双击实体面显示该特征参数（如拉伸长度），不进入草图；新草图是单击面后再点「草图」。指针放在实体上按 Tab 隐藏，Shift+Tab 在原处显示。特征树里点实体行弹出实体菜单，「编辑模型」进入该实体的修改（草图/深度），另有透明、隐藏、删除。
+ * 特征编辑：单击实体面只选中（底栏给删除/透明操作）；Ctrl 加选多个面或特征树上的实体，Delete 一起删除；双击实体面显示该特征参数（如拉伸长度），不进入草图；新草图是单击面后再点「草图」。指针放在实体上按 Tab 隐藏，Shift+Tab 在原处显示；按住 Caps 再按 Tab 透明化该实体，Shift+Tab 在透明实体上先还原成实体。特征树里点实体行弹出实体菜单，「编辑模型」进入该实体的修改（草图/深度），另有透明、隐藏、删除。
  * 草图模式左上角「更多」旁有「退出草图」键（Esc 同效）。
  * 名称在编辑面板里改；删除在选中面的底栏里（圆角在树面板删）。
  * 左侧特征树：树形视图（特征，以及画过的草图；没拉伸的草图也在里面）+ AI 可读的代码视图。
@@ -1086,15 +1086,21 @@ export default function Feudal3dPage() {
   const [openFocusPartId, setOpenFocusPartId] = useState("");
   const [openBooted, setOpenBooted] = useState(false);
   const [otherWindows, setOtherWindows] = useState<Feudal3dLiveWindow[]>([]);
+  const [partSync, setPartSync] = useState(0);
+  const selfInstance = useMemo(() => getInstanceId(), []);
   const appliedOpenSigRef = useRef("");
   const appliedMtimeRef = useRef(0);
   const holdDiskReloadRef = useRef(false);
   const otherWindowsRef = useRef<Feudal3dLiveWindow[]>([]);
-  otherWindowsRef.current = otherWindows;
+  const openListedWindowRef = useRef<(row: Feudal3dLiveWindow) => void>(() => {});
+  const nativePartRef = useRef<Feudal3dPartHandoff | null>(null);
+  const assemblyOpenRef = useRef(assemblyOpen);
+  assemblyOpenRef.current = assemblyOpen;
 
   const revealProject = useCallback(async (filePath: string) => {
     try {
       const text = await readFeudal3dProjectText(filePath);
+      await noteFeudal3dFileStat(filePath);
       const project = JSON.parse(text) as { sourcePath?: string };
       if (!/\.f3d\.json$/i.test(String(project.sourcePath ?? ""))) project.sourcePath = filePath;
       holdDiskReloadRef.current = true;
@@ -1109,7 +1115,31 @@ export default function Feudal3dPage() {
       setClipNote(`打不开：${err instanceof Error ? err.message : String(err)}`);
     }
   }, []);
+  openListedWindowRef.current = (row) => {
+    if (row.instance === selfInstance) return;
+    const own = getFeudal3dProjectFilePath();
+    const same = !!own && row.path !== "feudal3d:last" && projectPathKey(row.path) === projectPathKey(own);
+    if (row.path === "feudal3d:last") {
+      setNativePart(null);
+      setPendingPart(null);
+      setAssemblyOpen(false);
+      void loadLastFeudal3dDocument().then((last) => {
+        if (!last?.fromServer) return;
+        suppressNextAutosaveRef.current = true;
+        engineRef.current?.applyDocument(last.doc, "已打开模型文档");
+      });
+      setClipNote("已打开模型文档");
+      return;
+    }
+    if (same) {
+      if (row.kind === "part" && row.activePartId && assemblyOpenRef.current) setOpenFocusPartId(row.activePartId);
+      setClipNote(row.kind === "part" ? "同一份模型文档，改动会一起变" : "同一份装配文档，改动会一起变");
+      return;
+    }
+    void revealProject(row.path);
+  };
   const [nativePart,setNativePart]=useState<Feudal3dPartHandoff|null>(null);
+  nativePartRef.current = nativePart;
   const nativeActions = useRef<NativePartActions | null>(null);
   const [nativeSnap, setNativeSnap] = useState<NativePartSnap | null>(null);
   const onNativeSnap = useCallback((snap: NativePartSnap | null) => setNativeSnap(snap), []);
@@ -1117,6 +1147,24 @@ export default function Feudal3dPage() {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<Feudal3dEngine | null>(null);
   const [st, setSt] = useState<Feudal3dState>(initialState);
+  const openPath = getFeudal3dProjectFilePath();
+  const listedWindows = useMemo(() => {
+    if (otherWindows.some((row) => row.instance === selfInstance)) return otherWindows;
+    const selfRow: Feudal3dLiveWindow = {
+      instance: selfInstance,
+      rev: 0,
+      openedAt: 0,
+      seenAt: 0,
+      focused: true,
+      kind: nativePart || !assemblyOpen ? "part" : "assembly",
+      name: nativePart?.name || st.partName || (assemblyOpen ? "装配" : "模型"),
+      path: /\.f3d\.json$/i.test(openPath) ? openPath : "feudal3d:last",
+      activePartId: nativePart?.partKey || "",
+      parts: [],
+    };
+    return [selfRow, ...otherWindows];
+  }, [otherWindows, selfInstance, nativePart, assemblyOpen, st.partName, openPath]);
+  otherWindowsRef.current = listedWindows;
   const [sketchXform, setSketchXform] = useState<SketchXformKind | null>(null);
   /** 特征树默认收起，入口在「更多」菜单 */
   const [treeOpen, setTreeOpen] = useState(false);
@@ -1459,14 +1507,25 @@ export default function Feudal3dPage() {
   // ZCode 等外部工具「打开装配项目」：server 收 POST 快照，这里轮询弹出并切到装配页打开
   useEffect(() => {
     return onDocChanged((id) => {
-      if (id !== "feudal3d_last") return;
-      void loadLastFeudal3dDocument().then((last) => {
-        if (!last?.fromServer) return;
-        suppressNextAutosaveRef.current = true;
-        engineRef.current?.applyDocument(last.doc);
-      });
+      if (id === "feudal3d_last") {
+        if (nativePartRef.current) return;
+        void loadLastFeudal3dDocument().then((last) => {
+          if (!last?.fromServer) return;
+          suppressNextAutosaveRef.current = true;
+          engineRef.current?.applyDocument(last.doc);
+        });
+        return;
+      }
+      const own = getFeudal3dProjectFilePath();
+      if (!own || projectPathKey(id) !== projectPathKey(own)) return;
+      if (nativePartRef.current) {
+        setPartSync((n) => n + 1);
+        return;
+      }
+      if (!assemblyOpenRef.current || holdDiskReloadRef.current) return;
+      void revealProject(own);
     });
-  }, []);
+  }, [revealProject]);
 
   const assemblyOpenSeenRef = useRef("");
   useEffect(() => {
@@ -1498,10 +1557,10 @@ export default function Feudal3dPage() {
       try {
         const index = await touchFeudal3dOpenWindow(instance, document.hasFocus() && document.visibilityState === "visible");
         if (!alive) return;
-        const others = index.windows.filter((row) => row.instance !== instance && row.path && row.kind !== "empty");
+        const opened = index.windows.filter((row) => row.path && row.kind !== "empty");
         setOtherWindows((current) => {
-          const sig = (rows: Feudal3dLiveWindow[]) => rows.map((row) => `${row.instance}\n${row.path}\n${row.name}`).join("|");
-          return sig(current) === sig(others) ? current : others;
+          const sig = (rows: Feudal3dLiveWindow[]) => rows.map((row) => `${row.instance}\n${row.kind}\n${row.path}\n${row.name}\n${row.activePartId}`).join("|");
+          return sig(current) === sig(opened) ? current : opened;
         });
         if (boot) {
           let own = getFeudal3dProjectFilePath();
@@ -1514,18 +1573,18 @@ export default function Feudal3dPage() {
         }
         const session = index.session;
         const own = getFeudal3dProjectFilePath();
-        if (
-          !boot &&
-          !holdDiskReloadRef.current &&
-          session?.path &&
-          own &&
-          samePath(session.path, own) &&
-          session.sourceMtime &&
-          appliedMtimeRef.current &&
-          session.sourceMtime !== appliedMtimeRef.current
-        ) {
-          await revealProject(session.path);
-          if (alive) appliedMtimeRef.current = session.sourceMtime;
+        const mtime = session?.sourceMtime || 0;
+        if (!boot && session?.path && own && samePath(session.path, own) && /\.f3d\.json$/i.test(own) && mtime && !holdDiskReloadRef.current) {
+          const noted = notedProjectMtime(own);
+          const remote = !isSelfProjectMtime(own, mtime) && (!appliedMtimeRef.current ? !!noted && Math.abs(mtime - noted) >= 5 : mtime !== appliedMtimeRef.current);
+          if (!appliedMtimeRef.current) appliedMtimeRef.current = noted || mtime;
+          if (remote) {
+            appliedMtimeRef.current = mtime;
+            if (nativePartRef.current) setPartSync((n) => n + 1);
+            else if (assemblyOpenRef.current) await revealProject(own);
+          } else if (isSelfProjectMtime(own, mtime)) {
+            appliedMtimeRef.current = mtime;
+          }
         }
         if (session?.path && samePath(session.path, own) && session.activePartId !== undefined) {
           const nextFocus = session.activePartId || "";
@@ -1548,6 +1607,24 @@ export default function Feudal3dPage() {
       window.removeEventListener("pagehide", onHide);
     };
   }, [revealProject]);
+
+  useEffect(() => {
+    if (assemblyOpen) return;
+    const path = getFeudal3dProjectFilePath();
+    const filePath = /\.f3d\.json$/i.test(path) ? path : "feudal3d:last";
+    const name = nativePart?.name || st.partName || "模型";
+    const timer = window.setTimeout(() => {
+      void saveFeudal3dOpenSession({
+        instance: selfInstance,
+        kind: "part",
+        name,
+        path: filePath,
+        activePartId: nativePart?.partKey || "",
+        parts: [],
+      }).catch(() => undefined);
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [assemblyOpen, nativePart, st.partName, selfInstance]);
 
   // 装配页反向建模的零件 → 载入特征树，保存路径预填为零件名
   useEffect(() => {
@@ -1972,12 +2049,18 @@ export default function Feudal3dPage() {
       { id: "more-buy", label: "外购清单", group: "文件", run: () => { setTopMoreOpen(false); setCaptureAssembly(false); setPurchasedOnAssembly(true); if (nativePart) nativeActions.current?.persist(true); else setAssemblyOpen(true); } },
       { id: "more-recent", label: "最近项目", group: "文件", run: () => { setTopMoreOpen(false); setCaptureAssembly(false); setRecentOnAssembly(true); setAssemblyOpen(true); } },
       { id: "more-new-window", label: "新窗口", group: "窗口", run: () => { setTopMoreOpen(false); if (!openAnotherFeudal3dWindow()) setClipNote("浏览器拦住了新窗口"); } },
-      ...otherWindowsRef.current.map((row) => ({
-        id: `more-win-${row.instance}`,
-        label: `切到 ${feudal3dWindowLabel(row)}`,
-        group: "窗口" as const,
-        run: () => { setTopMoreOpen(false); void revealProject(row.path); },
-      })),
+      ...[...otherWindowsRef.current].sort((a, b) => (a.instance === selfInstance ? -1 : b.instance === selfInstance ? 1 : 0)).map((row) => {
+        const self = row.instance === selfInstance;
+        const own = getFeudal3dProjectFilePath();
+        const same = !self && !!own && row.path !== "feudal3d:last" && projectPathKey(row.path) === projectPathKey(own);
+        return {
+          id: `more-win-${row.instance}`,
+          label: feudal3dWindowMenuLabel(row, selfInstance, same),
+          group: "窗口" as const,
+          disabled: self,
+          run: () => { setTopMoreOpen(false); openListedWindowRef.current(row); },
+        };
+      }),
       { id: "more-copy", label: "复制模型", group: "文件", run: () => { void copyModel(); } },
       { id: "more-paste", label: "粘贴模型", group: "文件", run: () => { void pasteModel(); } },
       { id: "more-step", label: showStep ? "关闭 STEP 预览" : "STEP 预览", group: "文件", run: () => { setTopMoreOpen(false); setShowStep((open) => !open); } },
@@ -2065,7 +2148,7 @@ export default function Feudal3dPage() {
     refSiteId,
     nameCopied,
     selFeat,
-    otherWindows,
+    listedWindows,
   ]);
 
   const copyModel = async () => {
@@ -2176,10 +2259,10 @@ export default function Feudal3dPage() {
           initialRecentOpen={recentOnAssembly}
           initialPurchasedOpen={purchasedOnAssembly}
           focusPartId={openFocusPartId}
-          otherWindows={otherWindows}
+          otherWindows={listedWindows}
+          selfInstance={selfInstance}
           onOpenRecorded={(session: Feudal3dOpenSession) => {
             appliedOpenSigRef.current = openSessionProjectSig(session);
-            appliedMtimeRef.current = session.sourceMtime || appliedMtimeRef.current;
             holdDiskReloadRef.current = false;
             setOpenFocusPartId(session.activePartId || "");
           }}
@@ -2220,7 +2303,7 @@ export default function Feudal3dPage() {
       {!assemblyOpen && <Feudal3dGamepadMenuOverlay />}
       {!assemblyOpen && <Feudal3dGamepadRadialOverlay />}
 
-      {nativePart&&engineRef.current&&<Feudal3dNativePartEditor mode={st.mode} tool={st.tool} sprocketTeeth={st.sprocketTeeth} moveMode={st.moveMode} hasSelection={st.hasSelection||st.selectedFeatureId!=null} selectedGhost={st.selectedGhost} ghostCount={st.ghostCount} solidSizes={st.solidSizes} part={nativePart} engine={engineRef.current} actionsRef={nativeActions} onSnap={onNativeSnap} onClose={()=>{setNativePart(null);setCaptureAssembly(false);setAssemblyOpen(true);}}/>}
+      {nativePart&&engineRef.current&&<Feudal3dNativePartEditor mode={st.mode} tool={st.tool} sprocketTeeth={st.sprocketTeeth} moveMode={st.moveMode} hasSelection={st.hasSelection||st.selectedFeatureId!=null} selectedGhost={st.selectedGhost} ghostCount={st.ghostCount} solidSizes={st.solidSizes} part={nativePart} partSync={partSync} engine={engineRef.current} actionsRef={nativeActions} onSnap={onNativeSnap} onClose={()=>{setNativePart(null);setCaptureAssembly(false);setAssemblyOpen(true);}}/>}
       {/* 左上：状态提示 + 特征树。零件编辑和普通建模共用这一页 */}
       <div style={hintChipStyle}>
         <div style={{ ...cardStyle, width: "max-content", maxWidth: "min(420px, calc(100vw - 24px))", overflow: "visible", padding: "6px 8px" }}>
@@ -2357,9 +2440,14 @@ export default function Feudal3dPage() {
                   <button type="button" role="menuitem" style={topMoreItemStyle} title="打开最近打开过的 Feudal3D 项目" onClick={() => { setTopMoreOpen(false); setCaptureAssembly(false); setRecentOnAssembly(true); setAssemblyOpen(true); }}>最近项目</button>
                   <div style={menuSectionStyle}>窗口</div>
                   <a role="menuitem" href="#new-window" target="_blank" rel="noopener" style={{ ...topMoreItemStyle, textDecoration: "none" }} title="再开一个 Feudal3D，各自打开项目" onMouseDown={(event) => { event.currentTarget.href = anotherFeudal3dWindowUrl(); }} onClick={() => setTopMoreOpen(false)}>新窗口</a>
-                  {otherWindows.map((row) => (
-                    <button key={row.instance} type="button" role="menuitem" style={topMoreItemStyle} title={row.path} onClick={() => { setTopMoreOpen(false); void revealProject(row.path); }}>切到 {feudal3dWindowLabel(row)}</button>
-                  ))}
+                  {[...listedWindows].sort((a, b) => (a.instance === selfInstance ? -1 : b.instance === selfInstance ? 1 : 0)).map((row) => {
+                    const self = row.instance === selfInstance;
+                    const own = getFeudal3dProjectFilePath();
+                    const same = !self && !!own && row.path !== "feudal3d:last" && projectPathKey(row.path) === projectPathKey(own);
+                    return (
+                      <button key={row.instance} type="button" role="menuitem" disabled={self} style={topMoreItemStyle} title={self ? "这个窗口" : same ? "同一份文档，修改会写到这一份文件" : row.path} onClick={() => { setTopMoreOpen(false); openListedWindowRef.current(row); }}>{feudal3dWindowMenuLabel(row, selfInstance, same)}</button>
+                    );
+                  })}
                   <button type="button" role="menuitem" style={topMoreItemStyle} title="把当前零件或已打开的项目复制到剪贴板，公网和本地可以互相粘贴" onClick={() => { void copyModel(); }}>复制模型</button>
                   <button type="button" role="menuitem" style={topMoreItemStyle} title="从剪贴板读入另一台 Feudal3D 复制的模型，保存进最近项目并打开" onClick={() => { void pasteModel(); }}>粘贴模型</button>
                   <div style={menuSectionStyle}>出图</div>

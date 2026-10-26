@@ -2,12 +2,11 @@ import {useEffect,useRef,useState,type MutableRefObject} from "react";
 import {type Feudal3dEngine,type Feudal3dMode,type Feudal3dSolidSize,type Feudal3dTool} from "./feudal3dEngine";
 import {formatAabbMm} from "./feudal3d3mf";
 import {loadCurrentProject,save,type Feudal3dPartHandoff} from "./Feudal3dAssembly";
+import {getFeudal3dProjectFilePath,publishOpenFeudal3dProject} from "./feudal3dProjectFile";
 import {bodyGeometry,copyNativeBody,extrudeDepthSign,frameNormal,offsetExtrudeStart,signedExtrudeDepth,toggleNativeOperationKind,translateNativeBody,type NativeBody,type NativeOperation,type NativeSketchPrim} from "./feudal3dNative";
 import {copyFeudal3dText,feudal3dPartNameOf} from "./feudal3dLog";
 import {FEUDAL3D_OPEN_VIEWS} from "./Feudal3dViewOrientation";
 import {registerFeudal3dGamepadMenu,type Feudal3dGamepadMenuAction} from "./feudal3dGamepad";
-import {getElectronApi} from "./electronApi";
-import {getFeudal3dProjectFilePath,writeFeudal3dProjectJson} from "./feudal3dProjectFile";
 
 import {type Feudal3dBodyPick} from "./Feudal3dBodyEditor";
 import {Feudal3dSolidClient} from "./feudal3dSolidClient";
@@ -57,9 +56,9 @@ export type NativePartActions = {
   cancelCalc: () => void;
 };
 
-export default function Feudal3dNativePartEditor({part,engine,onClose,mode,tool,sprocketTeeth,moveMode,hasSelection,selectedGhost,ghostCount,solidSizes,actionsRef,onSnap}:{mode:Feudal3dMode;part:Feudal3dPartHandoff;engine:Feudal3dEngine;onClose:()=>void;tool:Feudal3dTool;sprocketTeeth:number;moveMode:boolean;hasSelection:boolean;selectedGhost:boolean;ghostCount:number;solidSizes:Feudal3dSolidSize[];actionsRef:MutableRefObject<NativePartActions|null>;onSnap:(snap:NativePartSnap|null)=>void}){
+export default function Feudal3dNativePartEditor({part,engine,onClose,mode,tool,sprocketTeeth,moveMode,hasSelection,selectedGhost,ghostCount,solidSizes,actionsRef,onSnap,partSync=0}:{mode:Feudal3dMode;part:Feudal3dPartHandoff;engine:Feudal3dEngine;onClose:()=>void;tool:Feudal3dTool;sprocketTeeth:number;moveMode:boolean;hasSelection:boolean;selectedGhost:boolean;ghostCount:number;solidSizes:Feudal3dSolidSize[];actionsRef:MutableRefObject<NativePartActions|null>;onSnap:(snap:NativePartSnap|null)=>void;partSync?:number}){
   const [bodies,setBodies]=useState(part.nativeBodies!),[bodiesReady,setBodiesReady]=useState(false),[_pick,setPick]=useState<Feudal3dBodyPick|null>(null),[busy,setBusy]=useState(true),[message,setMessage]=useState("正在准备零件模型…"),[selected,setSelected]=useState(""),[nameCopied,setNameCopied]=useState(false);
-  const history=useRef<{undo:NativeBody[][];redo:NativeBody[][]}>({undo:[],redo:[]}),client=useRef(new Feudal3dSolidClient()),lock=useRef(false),alive=useRef(true),prevCount=useRef(-1);
+  const history=useRef<{undo:NativeBody[][];redo:NativeBody[][]}>({undo:[],redo:[]}),client=useRef(new Feudal3dSolidClient()),lock=useRef(false),alive=useRef(true),prevCount=useRef(-1),dirty=useRef(false),pendingRemote=useRef(false);
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;client.current.dispose();engine.setNativeCommit(null);engine.hideNativeBodies();};},[engine]);
   // Ctrl+Z 撤销、Ctrl+Y / Ctrl+Shift+Z 重做（输入框内交给原生撤销；草图模式由引擎的草图撤销接管）
   useEffect(()=>{const onKey=(e:KeyboardEvent)=>{if(mode==="sketch"||!e.ctrlKey||e.metaKey||e.altKey||e.repeat)return;const key=e.key.toLowerCase();const dir=key==="z"&&!e.shiftKey?"undo":key==="y"||(key==="z"&&e.shiftKey)?"redo":null;if(!dir)return;const t=e.target as HTMLElement|null;if(t&&(t.tagName==="INPUT"||t.tagName==="TEXTAREA"||t.isContentEditable))return;if(busy||lock.current||!history.current[dir].length)return;e.preventDefault();travel(dir);};window.addEventListener("keydown",onKey);return()=>window.removeEventListener("keydown",onKey);});
@@ -80,6 +79,7 @@ export default function Feudal3dNativePartEditor({part,engine,onClose,mode,tool,
         return body;
       }));
       if(!go||!alive.current)return;
+      dirty.current=false;
       setBodies(prepared);setBodiesReady(true);setBusy(false);setMessage("零件模型已载入");
     })().catch(error=>{
       if(go&&alive.current){setBusy(false);setMessage(`零件模型计算失败：${String(error)}`);}
@@ -89,7 +89,7 @@ export default function Feudal3dNativePartEditor({part,engine,onClose,mode,tool,
   useEffect(()=>{if(!bodiesReady)return;engine.showNativeBodies(bodies,setPick,prevCount.current<=0);prevCount.current=bodies.length;},[bodies,bodiesReady,engine]);
   async function change(index:number,mutate:(b:NativeBody)=>void){
     if(lock.current)return;lock.current=true;setBusy(true);
-    try{const next=bodies.map(copyNativeBody);mutate(next[index]);delete next[index].evaluated;if(next[index].operations?.length)next[index].evaluated=await client.current.evaluate(next[index]);const g=bodyGeometry(next[index]);g.dispose();if(!alive.current)return;history.current.undo.push(bodies);if(history.current.undo.length>10)history.current.undo.shift();history.current.redo=[];setBodies(next);setPick(null);setMessage("修改尚未保存到项目");}
+    try{const next=bodies.map(copyNativeBody);mutate(next[index]);delete next[index].evaluated;if(next[index].operations?.length)next[index].evaluated=await client.current.evaluate(next[index]);const g=bodyGeometry(next[index]);g.dispose();if(!alive.current)return;history.current.undo.push(bodies);if(history.current.undo.length>10)history.current.undo.shift();history.current.redo=[];dirty.current=true;setBodies(next);setPick(null);setMessage("修改尚未保存到项目");}
     catch(e){if(alive.current)setMessage(`修改失败：${String(e)}`);}finally{lock.current=false;if(alive.current)setBusy(false);}
   }
   async function applyNative(index:number,op:NativeOperation){
@@ -114,7 +114,7 @@ export default function Feudal3dNativePartEditor({part,engine,onClose,mode,tool,
       }
       if(!alive.current)return;
       history.current.undo.push(bodies);if(history.current.undo.length>10)history.current.undo.shift();history.current.redo=[];
-      setBodies(next);setPick(null);setMessage(index<0?"已生成基体，尚未保存到项目":"修改尚未保存到项目");
+      dirty.current=true;setBodies(next);setPick(null);setMessage(index<0?"已生成基体，尚未保存到项目":"修改尚未保存到项目");
     }catch(e){if(alive.current)setMessage(`修改失败：${String(e)}`);}finally{lock.current=false;if(alive.current)setBusy(false);}
   }
   useEffect(()=>{engine.setNativeCommit((index,op)=>{void applyNative(index,op);});return()=>engine.setNativeCommit(null);},[bodies,engine]);
@@ -127,14 +127,30 @@ export default function Feudal3dNativePartEditor({part,engine,onClose,mode,tool,
       history.current.undo.push(bodies);
       if(history.current.undo.length>10)history.current.undo.shift();
       history.current.redo=[];
+      dirty.current=true;
       setBodies(next);
       setMessage("已移动实体，尚未保存到项目（视角未变）");
       return true;
     });
     return()=>engine.setNativeMove(null);
   },[bodies,engine]);
-  function travel(mode:"undo"|"redo"){const next=history.current[mode].pop();if(!next)return;history.current[mode==="undo"?"redo":"undo"].push(bodies);setBodies(next);setPick(null);setMessage("修改尚未保存到项目");}
-  async function persist(close=false){if(lock.current)return;lock.current=true;setBusy(true);try{const s=await loadCurrentProject();if(!s||!part.partKey||!s.parts[part.partKey])throw new Error("找不到对应项目零件，请从装配页重新打开");const next={...s,parts:{...s.parts,[part.partKey]:{...s.parts[part.partKey],nativeBodies:bodies}}};await save(next);const p=getFeudal3dProjectFilePath();const api=getElectronApi();if(p&&api?.writeTextFile)await writeFeudal3dProjectJson(p,JSON.stringify(next));if(alive.current){setMessage("已保存到项目，同零件的实例会一起更新。");if(close)onClose();}}catch(e){if(alive.current)setMessage(`保存失败：${String(e)}`);}finally{lock.current=false;if(alive.current)setBusy(false);}}
+  function travel(dir:"undo"|"redo"){const next=history.current[dir].pop();if(!next)return;history.current[dir==="undo"?"redo":"undo"].push(bodies);dirty.current=true;setBodies(next);setPick(null);setMessage("修改尚未保存到项目");}
+  async function pullRemote(){
+    if(!part.partKey)return;
+    if(lock.current||dirty.current||mode!=="select"){pendingRemote.current=true;if(dirty.current&&alive.current)setMessage("另一窗口改了同一份模型。这边还有未保存的修改，没有覆盖");return;}
+    pendingRemote.current=false;
+    try{
+      const s=await loadCurrentProject();
+      const loaded=s?.parts[part.partKey]?.nativeBodies;
+      if(!loaded||!alive.current||dirty.current)return;
+      const prepared=await Promise.all(loaded.map(async source=>{const body=copyNativeBody(source);if((body.operations?.length??0)>0&&!body.evaluated)body.evaluated=await client.current.evaluate(body);return body;}));
+      if(!alive.current||dirty.current)return;
+      setBodies(prepared);setMessage("另一窗口改了这份模型，已同步");
+    }catch(e){if(alive.current)setMessage(`同步另一窗口的模型失败：${e instanceof Error?e.message:String(e)}`);}
+  }
+  useEffect(()=>{if(!partSync)return;void pullRemote();},[partSync]);
+  useEffect(()=>{if(mode==="select"&&pendingRemote.current)void pullRemote();},[mode]);
+  async function persist(close=false){if(lock.current)return;lock.current=true;setBusy(true);try{const s=await loadCurrentProject();if(!s||!part.partKey||!s.parts[part.partKey])throw new Error("找不到对应项目零件，请从装配页重新打开");const next={...s,parts:{...s.parts,[part.partKey]:{...s.parts[part.partKey],nativeBodies:bodies}}};await save(next);const p=getFeudal3dProjectFilePath();if(/\.f3d\.json$/i.test(p))await publishOpenFeudal3dProject(next);dirty.current=false;if(alive.current){setMessage(/\.f3d\.json$/i.test(p)?"已保存。同一份模型在其它窗口会一起变。":"已记在本窗口。还没有项目文件，其它窗口不会一起变。");if(close)onClose();}}catch(e){if(alive.current)setMessage(`保存失败：${e instanceof Error?e.message:String(e)}`);}finally{lock.current=false;if(alive.current)setBusy(false);}}
   const nodes: PartTreeNode[] = [];
   {
     let sketchNo = 1;
