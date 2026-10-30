@@ -1,7 +1,73 @@
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
 import * as THREE from "three";
-import { disposeStepGroup, parseStepFile, stepResultToGroup } from "./stepLoader";
+import { objectFromPmx, rememberModelRelativePath } from "./pmxLoader";
+import { parseStepFile, stepResultToGroup } from "./stepLoader";
+
+export const REFERENCE_MODEL_ACCEPT = ".step,.stp,.stl,.glb,.gltf,.pmx,.png,.jpg,.jpeg,.bmp,.tga,.webp,.gif";
+
+const MODEL_EXT = /\.(step|stp|stl|glb|gltf|pmx)$/i;
+
+export function referenceModelRejectMessage(name: string): string {
+  return `不支持的文件：${name}（用 .step / .stp / .stl / .glb / .gltf / .pmx）`;
+}
+
+/** 多个模型里若只有一个 PMX，用它（文件夹里常夹着别的格式）；否则用第一个模型。 */
+export function pickModelFile(files: File[]): { file: File; siblings: File[] } | null {
+  const models = files.filter((item) => MODEL_EXT.test(item.name));
+  if (!models.length) return null;
+  const pmx = models.filter((item) => /\.pmx$/i.test(item.name));
+  const file = pmx.length === 1 ? pmx[0] : models[0];
+  return { file, siblings: files.filter((item) => item !== file) };
+}
+
+function fileFromEntry(entry: FileSystemFileEntry): Promise<File> {
+  return new Promise((resolve, reject) => entry.file(resolve, reject));
+}
+
+function readAllEntries(reader: FileSystemDirectoryReader): Promise<FileSystemEntry[]> {
+  return new Promise((resolve, reject) => {
+    const all: FileSystemEntry[] = [];
+    const read = () => {
+      reader.readEntries((batch) => {
+        if (!batch.length) resolve(all);
+        else {
+          all.push(...batch);
+          read();
+        }
+      }, reject);
+    };
+    read();
+  });
+}
+
+async function filesFromEntry(entry: FileSystemEntry, prefix: string): Promise<File[]> {
+  if (entry.isFile) {
+    const file = await fileFromEntry(entry as FileSystemFileEntry);
+    rememberModelRelativePath(file, prefix + file.name);
+    return [file];
+  }
+  if (!entry.isDirectory) return [];
+  const reader = (entry as FileSystemDirectoryEntry).createReader();
+  const children = await readAllEntries(reader);
+  const nested = await Promise.all(children.map((child) => filesFromEntry(child, `${prefix}${entry.name}/`)));
+  return nested.flat();
+}
+
+/** 拖入文件或整个文件夹。文件夹会记下相对路径，PMX 贴图按这个路径对。 */
+export async function filesFromDataTransfer(data: DataTransfer): Promise<File[]> {
+  const entries: FileSystemEntry[] = [];
+  for (const item of data.items) {
+    const entry = item.webkitGetAsEntry?.();
+    if (entry) entries.push(entry);
+  }
+  if (entries.length) {
+    const nested = await Promise.all(entries.map((entry) => filesFromEntry(entry, "")));
+    const files = nested.flat();
+    if (files.length) return files;
+  }
+  return [...data.files];
+}
 
 /** 参考查看里的轨迹球：旋转只转视线方向与 up 两个向量，没有极角死位。摇杆只改这组数，再套到相机上。 */
 export type ReferenceOrbit = {
@@ -133,22 +199,37 @@ async function gltfRoot(buffer: ArrayBuffer, fileName: string): Promise<THREE.Ob
   return gltf.scene;
 }
 
-export async function objectFromModelFile(file: File): Promise<THREE.Object3D> {
+export async function objectFromModelFile(file: File, siblings?: File[]): Promise<THREE.Object3D> {
   const name = file.name.toLowerCase();
   if (/\.(step|stp)$/.test(name)) return stepResultToGroup(await parseStepFile(file));
   if (/\.stl$/.test(name)) return stlRoot(await file.arrayBuffer());
   if (/\.(glb|gltf)$/.test(name)) return gltfRoot(await file.arrayBuffer(), file.name);
-  throw new Error(`不支持的文件：${file.name}（用 .step / .stp / .stl / .glb）`);
+  if (/\.pmx$/.test(name)) return objectFromPmx(await file.arrayBuffer(), file, siblings);
+  throw new Error(referenceModelRejectMessage(file.name));
+}
+
+function disposeMaterial(material: THREE.Material, textures: Set<THREE.Texture>): void {
+  const textured = material as THREE.MeshStandardMaterial & THREE.MeshPhongMaterial;
+  for (const map of [textured.map, textured.alphaMap, textured.aoMap, textured.emissiveMap, textured.normalMap, textured.roughnessMap, textured.metalnessMap, textured.specularMap]) {
+    if (!map || textures.has(map)) continue;
+    textures.add(map);
+    map.dispose();
+  }
+  material.dispose();
 }
 
 export function disposeReferenceObject(object: THREE.Object3D): void {
-  if (object instanceof THREE.Group) disposeStepGroup(object);
-  else {
-    object.traverse((node) => {
-      if (!(node instanceof THREE.Mesh)) return;
-      node.geometry?.dispose();
-    });
-  }
+  const textures = new Set<THREE.Texture>();
+  const geometries = new Set<THREE.BufferGeometry>();
+  object.traverse((node) => {
+    if (!(node instanceof THREE.Mesh)) return;
+    if (node.geometry && !geometries.has(node.geometry)) {
+      geometries.add(node.geometry);
+      node.geometry.dispose();
+    }
+    const materials = Array.isArray(node.material) ? node.material : [node.material];
+    for (const material of materials) disposeMaterial(material, textures);
+  });
 }
 
 /** 画一张静态缩略图。物体画完会从临时场景拿掉，几何留给正式查看。 */

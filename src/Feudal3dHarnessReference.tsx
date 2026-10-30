@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import type { CSSProperties, ChangeEvent, DragEvent } from "react";
+import type { CSSProperties, DragEvent } from "react";
 import { createPortal } from "react-dom";
 import Feudal3dReferenceModelView from "./Feudal3dReferenceModelView";
 import { registerFeudal3dGamepadBack, registerFeudal3dReferenceSession, registerFeudal3dReferenceToggle } from "./feudal3dGamepad";
-import { disposeReferenceObject, objectFromModelFile, renderReferenceThumb } from "./feudal3dReferenceModel";
+import {
+  disposeReferenceObject,
+  filesFromDataTransfer,
+  objectFromModelFile,
+  renderReferenceThumb,
+} from "./feudal3dReferenceModel";
 import {
   FEUDAL3D_REFERENCE_EVENT,
   FEUDAL3D_REFERENCE_MODEL_EVENT,
@@ -70,7 +75,7 @@ function referenceIdentity(modelName: string | null | undefined, imageId: string
 }
 
 /**
- * 右上角参考。图由 harness 推送；模型由本地导入（STEP / STL / GLB）。
+ * 右上角参考。图由 harness 推送；练习件模型仍进这里。自行导入的 PMX 等进模型空间。
  * 三杠键打开。模型打开后左摇杆旋转、右摇杆平移、LB/RB 缩放；鼠标拖动旋转、Shift 上下拖缩放、Ctrl 拖平移。B 或再按三杠关闭。
  * 角落缩略卡带 ✕ 可收起，刷新后保持收起；推送新参考或重新导入模型时再出现。收起期间三杠仍能打开大窗。
  * 大窗开着刷新仍开着，关掉刷新仍关着。
@@ -91,7 +96,6 @@ export default function Feudal3dHarnessReference() {
   useEffect(() => {
     setRowEl(document.getElementById("feudal3d-page-row"));
   }, []);
-  const fileRef = useRef<HTMLInputElement | null>(null);
   const modelRef = useRef<LocalModel | null>(null);
   modelRef.current = model;
 
@@ -151,11 +155,11 @@ export default function Feudal3dHarnessReference() {
   }, [open, model]);
 
   /** autoOpen=false：启动恢复缓存时不弹大窗；reveal=false：同一份参考保持收起；save=false：恢复的模型不再回写存档。 */
-  const takeFile = async (file: File | undefined, opts?: { autoOpen?: boolean; save?: boolean; reveal?: boolean }) => {
+  const takeFile = async (file: File | undefined, opts?: { autoOpen?: boolean; save?: boolean; reveal?: boolean; siblings?: File[] }) => {
     if (!file) return;
     setError("");
     try {
-      const root = await objectFromModelFile(file);
+      const root = await objectFromModelFile(file, opts?.siblings);
       const thumbUrl = renderReferenceThumb(root);
       const next = { name: file.name, root, thumbUrl };
       setModel((prev) => {
@@ -214,21 +218,14 @@ export default function Feudal3dHarnessReference() {
     return () => window.removeEventListener(FEUDAL3D_REFERENCE_MODEL_EVENT, onModel);
   }, []);
 
-  useEffect(() => {
-    const onImportRequest = () => fileRef.current?.click();
-    window.addEventListener("feudal3d-reference-import", onImportRequest);
-    return () => window.removeEventListener("feudal3d-reference-import", onImportRequest);
-  }, []);
-
-  const onFile = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    void takeFile(file);
-  };
-
   const onDrop = (event: DragEvent) => {
     event.preventDefault();
-    void takeFile(event.dataTransfer.files?.[0]);
+    event.stopPropagation();
+    void filesFromDataTransfer(event.dataTransfer).then((files) => {
+      window.dispatchEvent(new CustomEvent("feudal3d-scene-model-files", { detail: { files } }));
+    }).catch((err) => {
+      setError(err instanceof Error ? err.message : String(err));
+    });
   };
 
   const clearModel = () => {
@@ -293,7 +290,6 @@ export default function Feudal3dHarnessReference() {
             </button>
           </div>
         ) : null}
-        <input ref={fileRef} type="file" accept=".step,.stp,.stl,.glb,.gltf" style={{ display: "none" }} onChange={onFile} />
         {error ? <div style={errorStyle}>{error}</div> : null}
       </div>
       {showingModel && viewMode === "right" && rowEl
@@ -303,6 +299,7 @@ export default function Feudal3dHarnessReference() {
                 <Feudal3dReferenceModelView key={model.name} object={model.root} modelName={model.name} />
                 <div style={captionStyle}>
                   <strong>{model.name}</strong>
+                  {model.root.userData.pmxNote ? <span style={{ color: "#b45309" }}>{String(model.root.userData.pmxNote)}</span> : null}
                   <span style={{ color: "#86909c" }} title="滚轮也可缩放。手柄：左摇杆旋转，右摇杆平移，LB/RB 缩放">拖动旋转 · Shift 上下拖缩放 · Ctrl 拖平移</span>
                   <span style={{ marginLeft: "auto", color: "#86909c" }}>三杠或 B 关闭</span>
                   <button
@@ -327,6 +324,7 @@ export default function Feudal3dHarnessReference() {
             <Feudal3dReferenceModelView key={model.name} object={model.root} modelName={model.name} />
             <div style={captionStyle}>
               <strong>{model.name}</strong>
+              {model.root.userData.pmxNote ? <span style={{ color: "#b45309" }}>{String(model.root.userData.pmxNote)}</span> : null}
               <span style={{ color: "#86909c" }} title="滚轮也可缩放。手柄：左摇杆旋转，右摇杆平移，LB/RB 缩放">拖动旋转 · Shift 上下拖缩放 · Ctrl 拖平移</span>
               <span style={{ marginLeft: "auto", color: "#86909c" }}>三杠或 B 关闭</span>
               <button

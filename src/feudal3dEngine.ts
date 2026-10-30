@@ -10,6 +10,7 @@ import * as THREE from "three";
 import { matchesSheetFeature, resolveSheetHistory, sheetPatternInstances, type SheetHistoryFeature } from './feudal3dSheetFeatures';
 import { appendFeudal3dLog } from "./feudal3dLog";
 import { aabbSizeMm, download3mf, downloadStl as saveStlFile, fileStem3mf, meshFromGeometry, type Mesh3mf } from "./feudal3d3mf";
+import { disposeReferenceObject, objectFromModelFile, pickModelFile, referenceModelRejectMessage } from "./feudal3dReferenceModel";
 import {
   buildSheetFlatGeometry,
   buildSheetGeometry,
@@ -171,6 +172,11 @@ export type Feudal3dState = {
   hiddenBodyIndexes: number[];
   /** 进行中的草图阵列 / 草图圆周阵列；null = 没在这条命令里 */
   sketchPattern: Feudal3dSketchPattern | null;
+  /** 模型空间里有一份导入的网格（PMX / STL 等），不参与实体和导出 */
+  sceneModel: boolean;
+  /** 导入网格是否显示贴图和材质色 */
+  sceneModelColors: boolean;
+  sceneModelName: string;
 };
 
 /** 草图阵列 / 草图圆周阵列命令参数（写入前只预览） */
@@ -1989,9 +1995,103 @@ export class Feudal3dEngine {
   }
 
   /** 适应窗口：保持当前视角，把模型整体适配到视口；模型为空时回到默认视角 */
+  /** 放进主场景的参考网格。不进实体列表，不参与导出。 */
+  private sceneModelRoot: THREE.Object3D | null = null;
+  private sceneModelName = "";
+  private sceneModelColors = true;
+  private readonly sceneModelPlain = new THREE.MeshStandardMaterial({
+    color: "#c5ceda",
+    metalness: 0.12,
+    roughness: 0.58,
+    side: THREE.DoubleSide,
+  });
+
+  /** 把 PMX / STEP / STL / GLB 放进模型空间，并转到能看清它的视角。再导入会换掉上一份。 */
+  async importModelFiles(files: File[]) {
+    try {
+      const picked = pickModelFile(files);
+      if (!picked) {
+        this.msg(files.length === 1 ? referenceModelRejectMessage(files[0].name) : "没有找到模型文件（.step / .stp / .stl / .glb / .gltf / .pmx）");
+        return;
+      }
+      const root = await objectFromModelFile(picked.file, picked.siblings);
+      const note = typeof root.userData.pmxNote === "string" ? root.userData.pmxNote : "";
+      this.showSceneModel(root, picked.file.name, note);
+    } catch (err) {
+      this.msg(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  showSceneModel(root: THREE.Object3D, name: string, note = "") {
+    this.clearSceneModel(true);
+    root.traverse((node) => {
+      if (!(node instanceof THREE.Mesh)) return;
+      node.userData.sceneColorMaterial = node.material;
+    });
+    this.sceneModelRoot = root;
+    this.sceneModelName = name;
+    this.sceneModelColors = true;
+    this.scene.add(root);
+    this.applySceneModelColors();
+    this.frameObject(root);
+    this.msg(note ? `已放入模型空间：${name}。${note}` : `已放入模型空间：${name}`);
+    this.emit();
+  }
+
+  setSceneModelColors(on: boolean) {
+    if (!this.sceneModelRoot || this.sceneModelColors === on) return;
+    this.sceneModelColors = on;
+    this.applySceneModelColors();
+    this.msg(on ? "已显示导入模型的颜色" : "已隐藏导入模型的颜色");
+    this.emit();
+  }
+
+  clearSceneModel(silent = false) {
+    const root = this.sceneModelRoot;
+    if (!root) return;
+    this.scene.remove(root);
+    root.traverse((node) => {
+      if (!(node instanceof THREE.Mesh)) return;
+      const colored = node.userData.sceneColorMaterial as THREE.Material | THREE.Material[] | undefined;
+      if (colored) node.material = colored;
+    });
+    disposeReferenceObject(root);
+    this.sceneModelRoot = null;
+    this.sceneModelName = "";
+    if (!silent) {
+      this.msg("已移出导入模型");
+      this.emit();
+    }
+  }
+
+  private applySceneModelColors() {
+    const root = this.sceneModelRoot;
+    if (!root) return;
+    root.traverse((node) => {
+      if (!(node instanceof THREE.Mesh)) return;
+      const colored = node.userData.sceneColorMaterial as THREE.Material | THREE.Material[] | undefined;
+      node.material = this.sceneModelColors && colored ? colored : this.sceneModelPlain;
+    });
+  }
+
+  private frameObject(object: THREE.Object3D) {
+    const box = new THREE.Box3().setFromObject(object);
+    if (box.isEmpty()) return;
+    const center = box.getCenter(new THREE.Vector3());
+    const radius = Math.max(box.getSize(new THREE.Vector3()).length() / 2, 1e-4);
+    const vHalf = (CAM_FOV_DEG * Math.PI) / 360;
+    const hHalf = Math.atan(Math.tan(vHalf) * this.camera.aspect);
+    const dist = THREE.MathUtils.clamp(radius / Math.sin(Math.min(vHalf, hHalf)) * 1.35, this.minDist(), DIST_MAX);
+    this.animateCamTo(
+      { tx: center.x, ty: center.y, tz: center.z, yaw: this.cam.yaw, pitch: this.cam.pitch, dist },
+      350,
+    );
+  }
+
   fitView() {
     const box = new THREE.Box3();
     if(this.nativeGroup)box.expandByObject(this.nativeGroup);else for (const s of this.solids) box.expandByObject(s.mesh);
+    if (this.sceneModelRoot) box.expandByObject(this.sceneModelRoot);
     if (box.isEmpty()) {
       this.animateCamTo({ ...DEFAULT_CAM }, 350);
       return;
@@ -6255,6 +6355,8 @@ export class Feudal3dEngine {
   }
 
   dispose() {
+    this.clearSceneModel(true);
+    this.sceneModelPlain.dispose();
     this.renderer.setAnimationLoop(null);
     if (this.msgTimer !== null) window.clearTimeout(this.msgTimer);
     if (this.pickClick) window.clearTimeout(this.pickClick.timer);
@@ -12351,6 +12453,7 @@ export class Feudal3dEngine {
       | { d: number; kind: "face"; solid: Solid; faceId: number }
       | { d: number; kind: "plane"; idx: number }
       | null = null;
+    const modelHit = this.sceneModelRoot ? this.raycaster.intersectObject(this.sceneModelRoot, true)[0] : undefined;
     const solidHits = this.raycaster.intersectObjects((this.nativeGroup?this.nativeSolids:this.solids).map((s) => s.mesh), false);
     const sHit = solidHits[0];
     if (sHit && sHit.faceIndex !== undefined && sHit.faceIndex !== null) {
@@ -12358,13 +12461,17 @@ export class Feudal3dEngine {
       const faceId = solid ? solid.triFace[sHit.faceIndex] : undefined;
       if (solid && faceId !== undefined) best = { d: sHit.distance, kind: "face", solid, faceId };
     }
-    if (this.nativeGroup && this.nativeSolids.length > 0 && !this.originPlanesShown()) return best;
+    if (this.nativeGroup && this.nativeSolids.length > 0 && !this.originPlanesShown()) {
+      if (best && modelHit && modelHit.distance < best.d - 1e-4) return null;
+      return best;
+    }
     const planeHits = this.raycaster.intersectObjects(this.planeMeshes, false);
     const pHit = planeHits[0];
     if (pHit) {
       const idx = this.planeMeshes.indexOf(pHit.object as THREE.Mesh);
       if (idx >= 0 && (!best || pHit.distance < best.d)) best = { d: pHit.distance, kind: "plane", idx };
     }
+    if (best && modelHit && modelHit.distance < best.d - 1e-4) return null;
     return best;
   }
 
@@ -13152,6 +13259,9 @@ export class Feudal3dEngine {
       hiddenCount: this.features.filter((f) => (f.type === "box" || f.type === "extrude" || f.type === "baseFlange") && this.hiddenFeatureIds.has(f.id)).length + (this.nativeGroup ? this.nativeHidden.size : 0),
       hiddenBodyIndexes: this.nativeGroup ? [...this.nativeHidden] : [],
       sketchPattern: this.sketchPattern ? { ...this.sketchPattern } : null,
+      sceneModel: this.sceneModelRoot != null,
+      sceneModelColors: this.sceneModelColors,
+      sceneModelName: this.sceneModelName,
     });
   }
 

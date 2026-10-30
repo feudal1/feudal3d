@@ -9,6 +9,7 @@ import {
   useState,
   useSyncExternalStore,
   type CSSProperties,
+  type ChangeEvent,
 } from "react";
 import { Feudal3dEngine, type Feudal3dFeatureInfo, type Feudal3dState, type Feudal3dTool } from "./feudal3dEngine";
 import { formatAabbMm } from "./feudal3d3mf";
@@ -17,6 +18,7 @@ import { applyDimKey, evalDimExpr, sanitizeDimExpr } from "./dimExpr";
 import { Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, registerFeudal3dGamepadBack, registerFeudal3dGamepadMenu, setFeudal3dGamepadMenuStatus, toggleFeudal3dGamepadLtMenu, type Feudal3dGamepadMenuAction } from "./feudal3dGamepad";
 import { buildInSolidWorks, defaultSwDocumentPath } from "./feudal3dSwBuild";
 import Feudal3dHarnessReference from "./Feudal3dHarnessReference";
+import { REFERENCE_MODEL_ACCEPT, filesFromDataTransfer } from "./feudal3dReferenceModel";
 import Feudal3dLogView from "./Feudal3dLogView";
 import Feudal3dDrawingPanel from "./Feudal3dDrawingPanel";
 import Feudal3dStepPreview from "./Feudal3dStepPreview";
@@ -128,6 +130,9 @@ const initialState: Feudal3dState = {
   hiddenCount: 0,
   hiddenBodyIndexes: [],
   sketchPattern: null,
+  sceneModel: false,
+  sceneModelColors: true,
+  sceneModelName: "",
 };
 
 /** 外层横排：左建模区 + 右侧参考面板（懒石网），面板关闭时与原来单栏一致 */
@@ -1164,6 +1169,7 @@ export default function Feudal3dPage() {
   const onNativeSnap = useCallback((snap: NativePartSnap | null) => setNativeSnap(snap), []);
   const [pendingPart, setPendingPart] = useState<Feudal3dPartHandoff | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const sceneFileRef = useRef<HTMLInputElement | null>(null);
   const engineRef = useRef<Feudal3dEngine | null>(null);
   const [st, setSt] = useState<Feudal3dState>(initialState);
   const openPath = getFeudal3dProjectFilePath();
@@ -1374,6 +1380,20 @@ export default function Feudal3dPage() {
   /** 挂载时若只拿到 localStorage 旧快照，跳过随后的首次自动保存，防止把旧文档回写覆盖服务器 */
   const suppressNextAutosaveRef = useRef(false);
 
+
+  useEffect(() => {
+    const onImport = () => sceneFileRef.current?.click();
+    const onFiles = (event: Event) => {
+      const files = ((event as CustomEvent<{ files?: File[] }>).detail?.files) ?? [];
+      if (files.length) void engineRef.current?.importModelFiles(files);
+    };
+    window.addEventListener("feudal3d-reference-import", onImport);
+    window.addEventListener("feudal3d-scene-model-files", onFiles);
+    return () => {
+      window.removeEventListener("feudal3d-reference-import", onImport);
+      window.removeEventListener("feudal3d-scene-model-files", onFiles);
+    };
+  }, []);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -2062,7 +2082,9 @@ export default function Feudal3dPage() {
       },
       { id: "ghost-clear", label: "恢复全部实体", group: "视图", disabled: st.ghostCount === 0, run: () => eng()?.clearGhost() },
       { id: "show-hidden", label: "显示全部隐藏实体", group: "视图", disabled: st.hiddenCount === 0, run: () => eng()?.showHiddenBodies() },
-      { id: "ref-import", label: "导入参考模型", group: "文件", run: () => window.dispatchEvent(new Event("feudal3d-reference-import")) },
+      { id: "ref-import", label: "导入到模型空间", group: "文件", run: () => window.dispatchEvent(new Event("feudal3d-reference-import")) },
+      { id: "scene-color", label: st.sceneModelColors ? "隐藏模型颜色" : "显示模型颜色", group: "视图", disabled: !st.sceneModel, run: () => eng()?.setSceneModelColors(!st.sceneModelColors) },
+      { id: "scene-clear", label: "移出导入模型", group: "文件", disabled: !st.sceneModel, run: () => eng()?.clearSceneModel() },
       { id: "export-3mf", label: "导出 3MF", group: "文件", disabled: st.solidCount === 0, run: () => eng()?.download3mf() },
       { id: "export-stl", label: "导出 STL", group: "文件", disabled: st.solidCount === 0, run: () => eng()?.downloadStl() },
       { id: "more-sw", label: "复刻当前 SW", group: "文件", run: () => { setTopMoreOpen(false); setCaptureAssembly(true); setAssemblyOpen(true); } },
@@ -2314,7 +2336,29 @@ export default function Feudal3dPage() {
           }}
         />
       )}
-      <div ref={hostRef} style={hostStyle} />
+      <div
+        ref={hostRef}
+        style={hostStyle}
+        onDragOver={(event) => event.preventDefault()}
+        onDrop={(event) => {
+          event.preventDefault();
+          void filesFromDataTransfer(event.dataTransfer)
+            .then((files) => engineRef.current?.importModelFiles(files))
+            .catch((err) => console.warn("[Feudal3D 导入]", err));
+        }}
+      />
+      <input
+        ref={sceneFileRef}
+        type="file"
+        accept={REFERENCE_MODEL_ACCEPT}
+        multiple
+        style={{ display: "none" }}
+        onChange={(event: ChangeEvent<HTMLInputElement>) => {
+          const files = [...(event.target.files ?? [])];
+          event.target.value = "";
+          void engineRef.current?.importModelFiles(files);
+        }}
+      />
       {!assemblyOpen && (
         <Feudal3dViewOrientation
           suspended={showDrawing || showLog || showStep || shotActive || practiceOpen}
@@ -2341,6 +2385,16 @@ export default function Feudal3dPage() {
               >
                 更多{topMoreOpen ? "▴" : "▾"}
               </button>
+              {st.sceneModel ? (
+                <button
+                  type="button"
+                  style={st.sceneModelColors ? miniPrimaryBtnStyle : miniBtnStyle}
+                  title={st.sceneModelColors ? "关掉导入模型的贴图和材质色，只留浅灰形体" : "显示导入模型的贴图和材质色"}
+                  onClick={() => eng()?.setSceneModelColors(!st.sceneModelColors)}
+                >
+                  显示颜色
+                </button>
+              ) : null}
               {st.mode === "sketch" && st.sketchIntent === "edit" ? (
                 <button
                   type="button"
@@ -2451,7 +2505,7 @@ export default function Feudal3dPage() {
                     </div>
                   ) : null}
                   <button type="button" role="menuitem" style={treeOpen ? topMoreItemPrimaryStyle : topMoreItemStyle} title="展开/收起特征树（快捷键 F9）" onClick={() => { setTopMoreOpen(false); setTreeOpen((v) => !v); }}>特征树（{nativeSnap ? nativeSnap.nodes.length : st.features.length + st.sketchNodes.length}）</button>
-                  <button type="button" role="menuitem" style={topMoreItemStyle} title="打开草图工具/视图菜单栏（适应窗口/正交/移动/透明/绘制工具/导入参考模型都在里面；手柄可用 LT）" onClick={() => { setTopMoreOpen(false); toggleFeudal3dGamepadLtMenu(); }}>草图菜单 / 工具</button>
+                  <button type="button" role="menuitem" style={topMoreItemStyle} title="打开草图工具/视图菜单栏（适应窗口/正交/移动/透明/绘制工具/导入到模型空间都在里面；手柄可用 LT）" onClick={() => { setTopMoreOpen(false); toggleFeudal3dGamepadLtMenu(); }}>草图菜单 / 工具</button>
                   <div style={{ height: 1, background: "#e5eaf1", margin: "2px 0" }} />
                   <div style={menuSectionStyle}>项目</div>
                   {nativePart ? <button type="button" role="menuitem" style={topMoreItemPrimaryStyle} title="把当前零件写回项目" disabled={nativeSnap?.blocked} onClick={() => { setTopMoreOpen(false); nativeActions.current?.persist(); }}>保存到项目</button> : null}
@@ -2478,6 +2532,31 @@ export default function Feudal3dPage() {
                     <Feudal3dRegionScreenshot partName={!assemblyOpen ? st.partName || undefined : undefined} buttonStyle={topMoreItemStyle} />
                   </div>
                   <div style={menuSectionStyle}>参考</div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    style={topMoreItemPrimaryStyle}
+                    title="把 PMX、STEP、STL、GLB 放进模型空间。PMX 贴图请把整个文件夹拖进视图，或和贴图一起多选"
+                    onClick={() => { setTopMoreOpen(false); window.dispatchEvent(new Event("feudal3d-reference-import")); }}
+                  >
+                    导入到模型空间
+                  </button>
+                  {st.sceneModel ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      style={st.sceneModelColors ? topMoreItemPrimaryStyle : topMoreItemStyle}
+                      title={st.sceneModelColors ? "关掉导入模型的贴图和材质色" : "显示导入模型的贴图和材质色"}
+                      onClick={() => eng()?.setSceneModelColors(!st.sceneModelColors)}
+                    >
+                      {st.sceneModelColors ? "显示颜色 ✓" : "显示颜色"}
+                    </button>
+                  ) : null}
+                  {st.sceneModel ? (
+                    <button type="button" role="menuitem" style={topMoreItemStyle} onClick={() => { setTopMoreOpen(false); eng()?.clearSceneModel(); }}>
+                      移出导入模型
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     role="menuitem"
