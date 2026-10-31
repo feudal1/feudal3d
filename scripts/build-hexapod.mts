@@ -5,7 +5,6 @@ import Module from "manifold-3d";
 import { evaluateNativeBody } from "../src/feudal3dSolidKernel.ts";
 import { bodyGeometry, matrixToTransformSI, worldMatrix, type NativeBody } from "../src/feudal3dNative.ts";
 import type { AssemblySnapshot } from "../src/Feudal3dAssembly.tsx";
-import type { PurchasedItem } from "../src/Feudal3dPurchasedPanel.tsx";
 
 // Run: npx tsx scripts/build-hexapod.mts [absolute-output.f3d.json]
 // Build a normal project file. No model-specific UI or automatic project replacement.
@@ -19,7 +18,7 @@ const project: AssemblySnapshot = {
   format: "feudal3d-assembly-2", name: "六足蜘蛛机器人 · 300mm楼梯版", sourcePath: output,
   configuration: "默认", capturedAt: new Date().toISOString(), components: [], parts: {}, mates: [], motors: [], purchased: [],
   warnings: [
-    "详细结构方案：六足，每足偏航/髋俯仰/膝俯仰三个关节，共18个总线舵机。外购件为包络示意，型号未定。",
+    "详细结构方案：六足，每足偏航/髋俯仰/膝俯仰三个关节，共18个总线舵机。外购件为包络示意，候选型号/报价见外购清单；机械匹配与连续扭矩尚未验证。",
     "30cm台阶间隔尚未明确指踏面深度或台阶高度；本模型没有完成爬梯步态、碰撞、稳定性或扭矩验证，不能据此承诺爬越300mm高台阶。",
   "打印件单件包围框校验不超过250mm。长胫节拆为上下两段，在胫节中点用无源刚性夹板拼接，不是活动关节。底盘与盖板分为前后两件。孔距和公差需按实际舵机与打印机标定。",
     "SLAM预留双目相机、IMU、Linux主控与线束通道；相机内外参、URDF惯量和关节限位需要后续标定。当前是静态设计装配，不是运动学仿真。",
@@ -236,21 +235,9 @@ instance("IMU","机身中心IMU",[0,0,267]);
 define("急停",[tube("急停底座",12,7,[0,0,0],C.metal),tube("红色急停帽",14,12,[0,0,8],"#b74438")],false);
 instance("急停","尾部急停开关",[0,153,271]);
 
-const buy = (id:string,name:string,spec:string,qty:string,unit="个",note=""): PurchasedItem => ({id,name,spec,qty,unit,vendor:"待选型",note});
-project.purchased = [
-  buy("servo-18","带位置/电流反馈的总线舵机","模型包络48×32×46mm，轴型/孔距待实物确认","18","个","每足3个；型号、连续扭矩与散热须按负载工况核算"),
-  buy("servo-horns","金属舵盘","与所选舵机花键匹配","18"),
-  buy("bearings","关节支撑轴承/轴套","内径按关节销与舵盘选型","24"),
-  buy("rgbd","同步双目或RGB-D相机","模型115×30×34mm，需Linux驱动/同步支持","1"),
-  buy("imu","IMU模块","时间同步、安装坐标外参待标定","1"),
-  buy("linux","Linux计算板与散热器","模型85×56mm，ROS 2/视觉SLAM","1","套"),
-  buy("bus","总线舵机控制器与线束","18路总线、电流采样、急停输入","1","套"),
-  buy("battery","动力电池与平衡充电器","电压按舵机额定值；4S仅作空间示意","1","套"),
-  buy("power","DC-DC、电源分配与保险丝","独立计算/舵机供电，峰值电流待实测","1","套"),
-  buy("estop","硬件急停开关","应切断驱动电源","1"),
-  buy("bolts","M3/M4螺钉、锁紧螺母、热熔嵌件","长度依实物装配确认","1","套"),
-  buy("straps","电池绑带、线束护套与扎带","电池绑带2条，其余按布线","1","套"),
-];
+// Share the selected, dated purchasing list with the existing-project patcher.
+const { loadHexapodProcurement, toPurchasedItems } = await import("./apply-hexapod-procurement.mjs");
+project.purchased = toPurchasedItems(await loadHexapodProcurement());
 
 // Evaluate each unique body and check actual printable-piece extents, not assembled leg length.
 let maxPrinted = 0, bodyCount = 0;
