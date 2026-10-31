@@ -5179,10 +5179,10 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
         const comp = snapshot?.components.find(c => c.id === entityMenu.id);
         if (!comp || comp.assembly) return null;
         const part = fittedCache.current.get(docKeyOf(comp));
-        const width = 176, pad = 8;
+        const width = 190, pad = 8;
         let left = Math.min(entityMenu.x, window.innerWidth - width - pad);
         if (left < pad) left = pad;
-        let top = Math.min(entityMenu.y, window.innerHeight - 220);
+        let top = Math.min(entityMenu.y, window.innerHeight - 260);
         if (top < pad) top = pad;
         const close = () => setEntityMenu(null);
         return (
@@ -5195,6 +5195,17 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
               if (part.nativeBodies) { onOpenPart?.({ name: comp.name, features: [], nativeBodies: part.nativeBodies.map(copyNativeBody), partKey: docKeyOf(comp), sourcePath: snapshot.sourcePath, capturedAt: snapshot.capturedAt }); return; }
               onOpenPart?.({ name: comp.name, features: part.features });
             }}>编辑模型</button>
+            <button type="button" role="menuitem" style={popupMenuItemStyle} title="复制该零件中每个实体的实体名称，可粘贴到建模工具或清单里" disabled={!part} onClick={() => {
+              close();
+              if (!part) return;
+              const names = part.nativeBodies?.flatMap(body => {
+                const bodyName = body.name?.trim();
+                const operationNames = (body.operations ?? []).map(operation => operation.name?.trim()).filter((name): name is string => !!name);
+                return [...(bodyName ? [bodyName] : []), ...operationNames];
+              }) ?? part.features.map(feature => feature.name?.trim()).filter((name): name is string => !!name);
+              const uniqueNames = [...new Set(names)];
+              void copyFeudal3dText(uniqueNames.join("\n")).then(ok => setMessage(ok ? `已复制 ${uniqueNames.length} 个实体名称` : "复制实体名称失败"));
+            }}>复制实体名称</button>
             <button type="button" role="menuitem" style={popupMenuItemStyle} title="把这个零件画成半透明，方便看内部；再点一次恢复" disabled={comp.suppressed} onClick={() => { close(); toggleGhostIds([comp.id]); }}>{componentIsGhost(comp.id) ? "取消透明" : "透明"}</button>
             <button type="button" role="menuitem" style={popupMenuItemStyle} title={hidden.has(comp.id) ? "重新显示这个零件" : "暂时隐藏这个零件（不删除）。指针放在零件上按 Tab 同样有效，Shift+Tab 在原处显示"} disabled={comp.suppressed} onClick={() => { close(); setHidden(old => { const next = new Set(old); if (next.has(comp.id)) next.delete(comp.id); else next.add(comp.id); return next; }); }}>{hidden.has(comp.id) ? "显示" : "隐藏"}</button>
             <button type="button" role="menuitem" style={popupMenuItemStyle} title="从项目中删除该零件；子装配连子件、相关配合一并移除（确认后删除）" disabled={busy} onClick={() => { close(); void deleteSelected(); }}>删除零件</button>

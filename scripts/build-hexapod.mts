@@ -21,7 +21,7 @@ const project: AssemblySnapshot = {
   warnings: [
     "详细结构方案：六足，每足偏航/髋俯仰/膝俯仰三个关节，共18个总线舵机。外购件为包络示意，型号未定。",
     "30cm台阶间隔尚未明确指踏面深度或台阶高度；本模型没有完成爬梯步态、碰撞、稳定性或扭矩验证，不能据此承诺爬越300mm高台阶。",
-    "打印件单件包围框校验不超过250mm。长胫节拆成两件连接，底盘与盖板分为前后两件。孔距和公差需按实际舵机与打印机标定。",
+  "打印件单件包围框校验不超过250mm。长胫节拆为上下两段，在胫节中点用无源刚性夹板拼接，不是活动关节。底盘与盖板分为前后两件。孔距和公差需按实际舵机与打印机标定。",
     "SLAM预留双目相机、IMU、Linux主控与线束通道；相机内外参、URDF惯量和关节限位需要后续标定。当前是静态设计装配，不是运动学仿真。",
   ],
 };
@@ -152,8 +152,8 @@ define("脚掌",[
   ...[-12,12].map(x=>bolt([x,0,17])),
 ]);
 const legs = [
-  {id:"左前",at:[-93,-118,235] as V,yaw:-2.55}, {id:"左中",at:[-100,0,235] as V,yaw:Math.PI}, {id:"左后",at:[-93,118,235] as V,yaw:2.55},
-  {id:"右前",at:[93,-118,235] as V,yaw:-.59}, {id:"右中",at:[100,0,235] as V,yaw:0}, {id:"右后",at:[93,118,235] as V,yaw:.59},
+  {id:"左前",at:[-130,-118,235] as V,yaw:-2.55}, {id:"左中",at:[-132,0,235] as V,yaw:Math.PI}, {id:"左后",at:[-130,118,235] as V,yaw:2.55},
+  {id:"右前",at:[130,-118,235] as V,yaw:-.59}, {id:"右中",at:[132,0,235] as V,yaw:0}, {id:"右后",at:[130,118,235] as V,yaw:.59},
 ];
 for (const leg of legs) {
   group(`${leg.id}腿总成`,leg.at,leg.yaw);
@@ -163,8 +163,8 @@ for (const leg of legs) {
   const drop = knee[2]-27, reach = Math.sqrt((lowerA+lowerB)**2-drop**2);
   const foot: V = [knee[0]+u[0]*reach,knee[1]+u[1]*reach,27];
   const mid: V = [(knee[0]+foot[0])/2,(knee[1]+foot[1])/2,(knee[2]+foot[2])/2];
-  instance("总线舵机",`${leg.id}偏航舵机`,p(0,219),leg.yaw,`${leg.id}腿总成`);
-  instance("水平舵盘",`${leg.id}偏航舵盘`,p(0,247),leg.yaw,`${leg.id}腿总成`);
+  instance("总线舵机",`${leg.id}偏航舵机`,p(0,193),leg.yaw,`${leg.id}腿总成`);
+  instance("水平舵盘",`${leg.id}偏航舵盘`,p(0,218),leg.yaw,`${leg.id}腿总成`);
   instance("髋桥",`${leg.id}髋桥`,p(0,249),leg.yaw,`${leg.id}腿总成`);
   // Rotate a standard Z-output servo so its shaft coincides with the leg's tangential pitch axis.
   for (const [label,at] of [["髋俯仰",hip],["膝俯仰",knee]] as const) {
@@ -176,11 +176,11 @@ for (const leg of legs) {
   orientedInstance("大腿双侧连杆",`${leg.id}镂空大腿`,hip,knee,t,`${leg.id}腿总成`);
   orientedInstance("上胫节",`${leg.id}上胫节`,knee,mid,t,`${leg.id}腿总成`);
   orientedInstance("下胫节",`${leg.id}下胫节`,mid,foot,t,`${leg.id}腿总成`);
-  orientedInstance("胫节接头",`${leg.id}胫节拼接夹板`,mid,foot,t,`${leg.id}腿总成`);
+  orientedInstance("胫节接头",`${leg.id}中段刚性夹板`,mid,new THREE.Vector3(...mid).addScaledVector(new THREE.Vector3(...t),46).toArray() as V,[0,0,1],`${leg.id}腿总成`);
   instance("脚掌",`${leg.id}TPU脚掌`,[foot[0],foot[1],0],leg.yaw,`${leg.id}腿总成`);
   const rise=knee[2]-hip[2], run=Math.hypot(knee[0]-hip[0],knee[1]-hip[1]);
   const wireKey=`${leg.id}线束`;
-  define(wireKey,[cable("关节总线保护线束",[[40,-39,-18],[45,-43,10],[65,-43,30],[100,-39,32+rise*.2],[60+run*.65,-39,rise*.65+23],[60+run-10,-39,rise+18],[60+run+8,-35,rise],[60+run+8,-28,rise-10]],2.2,C.dark),
+  define(wireKey,[cable("关节总线保护线束",[[40,-39,-42],[45,-43,-10],[65,-43,8],[100,-39,18+rise*.2],[60+run*.65,-39,rise*.65+23],[60+run-10,-39,rise+18],[60+run+8,-35,rise],[60+run+8,-28,rise-10]],2.2,C.dark),
     cable("总线识别线",[[67,-45,29],[100,-41,32+rise*.2],[60+run*.65,-41,rise*.65+23],[60+run-12,-41,rise+18]],.8,C.accent)],false);
   instance(wireKey,`${leg.id}关节总线线束`,p(0,249),leg.yaw,`${leg.id}腿总成`);
 }
