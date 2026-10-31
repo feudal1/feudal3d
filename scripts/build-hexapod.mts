@@ -90,15 +90,16 @@ define("半顶盖",[
 define("前侧装甲",[plate("前斜切防撞装甲",[chamfer(160,26,10),...[-48,0,48].map(x=>chamfer(23,5,2,x,0))],5,[0,0,0],C.accent,[1,0,0],[0,0,1],[0,-1,0])]);
 define("纵向拼接板",[plate("前后底盘M4拼接桥",[chamfer(48,102,8),...[-15,15].flatMap(x=>[-36,36].map(y=>circle(2.2,x,y)))],8,[0,0,0],C.metal)]);
 define("支柱",[tube("M4中空支柱",5,32,[0,0,0],C.metal,[0,0,1],2.2)],false);
+group("机身总成",[0,0,0]);
 for (const y of [-85,85]) {
   const prefix = y < 0 ? "前" : "后";
-  instance("半底盘",`${prefix}底盘`,[0,y,223]);
-  instance("半舱壁",`${prefix}半舱壁`,[0,y,227]);
-  instance("半顶盖",`${prefix}检修顶盖`,[0,y,262]);
-  for (const x of [-77,77]) for(const dy of [-68,68]) instance("支柱",`${prefix}舱支柱${x}-${dy}`,[x,y+dy,244]);
+  instance("半底盘",`${prefix}底盘`,[0,y,223],0,"机身总成");
+  instance("半舱壁",`${prefix}半舱壁`,[0,y,227],0,"机身总成");
+  instance("半顶盖",`${prefix}检修顶盖`,[0,y,262],0,"机身总成");
+  for (const x of [-77,77]) for(const dy of [-68,68]) instance("支柱",`${prefix}舱支柱${x}-${dy}`,[x,y+dy,244],0,"机身总成");
 }
-instance("前侧装甲","前端护杠",[0,-172,244]);
-for(const x of [-56,56])instance("纵向拼接板",`底盘拼接板${x}`,[x,0,216]);
+instance("前侧装甲","前端护杠",[0,-172,244],0,"机身总成");
+for(const x of [-56,56])instance("纵向拼接板",`底盘拼接板${x}`,[x,0,216],0,"机身总成");
 
 // Servo casing, mounting ears, output bearing and visible service screws.
 define("总线舵机",[
@@ -114,6 +115,12 @@ define("总线舵机",[
 define("水平舵盘",[
   plate("带四孔的铝舵盘",[circle(20),circle(4),...[-12,12].map(x=>circle(1.7,x,0)),...[-12,12].map(y=>circle(1.7,0,y))],5,[0,0,0],C.accent),
   tube("舵盘中心压盖",7,3,[0,0,6],C.metal,[0,0,1],1.7),
+]);
+define("舱底舵机固定支架",[
+  block("舱底连接翼",[54,34,4],[-20,0,5],C.metal,1.5),
+  block("偏航舵机耳托板",[54,34,4],[-20,0,-3],C.metal,1.5),
+  block("舱体到舵耳连接腹板",[42,5,8],[-20,0,1],C.frame,1),
+  ...[-40,0].flatMap(x=>[-10,10].map(y=>bolt([x,y,7]))),
 ]);
 // All link geometry is in joint-local coordinates; X points from one joint to the next.
 define("髋桥",[
@@ -164,6 +171,8 @@ for (const leg of legs) {
   const foot: V = [knee[0]+u[0]*reach,knee[1]+u[1]*reach,27];
   const mid: V = [(knee[0]+foot[0])/2,(knee[1]+foot[1])/2,(knee[2]+foot[2])/2];
   instance("总线舵机",`${leg.id}偏航舵机`,p(0,193),leg.yaw,`${leg.id}腿总成`);
+  // Fixed dog-leg bracket ties the yaw servo mounting ears into the chassis underside.
+  instance("舱底舵机固定支架",`${leg.id}舱底固定式偏航支架`,p(0,212),leg.yaw,"机身总成");
   instance("水平舵盘",`${leg.id}偏航舵盘`,p(0,218),leg.yaw,`${leg.id}腿总成`);
   // Seat the bridge on the yaw servo horn; its upright ears overlap the pitch servos.
   instance("髋桥",`${leg.id}髋桥`,p(0,222),leg.yaw,`${leg.id}腿总成`);
