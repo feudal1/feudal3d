@@ -165,7 +165,8 @@ for (const leg of legs) {
   const mid: V = [(knee[0]+foot[0])/2,(knee[1]+foot[1])/2,(knee[2]+foot[2])/2];
   instance("总线舵机",`${leg.id}偏航舵机`,p(0,193),leg.yaw,`${leg.id}腿总成`);
   instance("水平舵盘",`${leg.id}偏航舵盘`,p(0,218),leg.yaw,`${leg.id}腿总成`);
-  instance("髋桥",`${leg.id}髋桥`,p(0,249),leg.yaw,`${leg.id}腿总成`);
+  // Seat the bridge on the yaw servo horn; its upright ears overlap the pitch servos.
+  instance("髋桥",`${leg.id}髋桥`,p(0,222),leg.yaw,`${leg.id}腿总成`);
   // Rotate a standard Z-output servo so its shaft coincides with the leg's tangential pitch axis.
   for (const [label,at] of [["髋俯仰",hip],["膝俯仰",knee]] as const) {
     const servoAt = new THREE.Vector3(...at).addScaledVector(new THREE.Vector3(...t),-30).toArray() as V;

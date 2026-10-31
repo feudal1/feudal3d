@@ -1,59 +1,73 @@
 {
-  "score": 1.1559,
+  "score": 0.2362,
   "parameters": [
-    0.8254999431981807,
-    2.4903874876736167,
-    6.168585159635525,
-    2.374514301947829,
-    3.50911383067998,
-    0.4559401533252636,
-    0.03,
-    0.4937720994368736,
-    0.30679746812561975,
-    0.38739878696125224,
-    0.0
+    0.19462531463643815,
+    3.449429479358206,
+    6.212105758293678,
+    3.031072186822685,
+    2.5793371000869403,
+    6.119401704907087,
+    0.24965084980360758,
+    0.30480279863514564,
+    0.503280733068081,
+    0.6198511393085638,
+    0.07150244592295346
   ],
+  "start_x_m": -0.75,
   "tread_m": 0.3,
   "rise_m": 0.08,
   "steps": 3,
   "required_progress_m": 1.8,
   "repeat_trials": [
     {
-      "progress_m": 1.081,
-      "base_height_m": 0.215,
-      "pitch_rad": 0.0,
-      "sim_seconds": 12.0,
+      "progress_m": 0.201,
+      "base_height_m": 0.477,
+      "pitch_rad": 0.023,
+      "roll_rad": 0.016,
+      "sim_seconds": 8.0,
       "fallen": false
     },
     {
-      "progress_m": 1.081,
-      "base_height_m": 0.215,
-      "pitch_rad": 0.0,
-      "sim_seconds": 12.0,
+      "progress_m": 0.201,
+      "base_height_m": 0.477,
+      "pitch_rad": 0.023,
+      "roll_rad": 0.016,
+      "sim_seconds": 8.0,
       "fallen": false
     },
     {
-      "progress_m": 1.081,
-      "base_height_m": 0.215,
-      "pitch_rad": 0.0,
-      "sim_seconds": 12.0,
+      "progress_m": 0.201,
+      "base_height_m": 0.477,
+      "pitch_rad": 0.023,
+      "roll_rad": 0.016,
+      "sim_seconds": 8.0,
       "fallen": false
     },
     {
-      "progress_m": 1.081,
-      "base_height_m": 0.215,
-      "pitch_rad": 0.0,
-      "sim_seconds": 12.0,
+      "progress_m": 0.201,
+      "base_height_m": 0.477,
+      "pitch_rad": 0.023,
+      "roll_rad": 0.016,
+      "sim_seconds": 8.0,
       "fallen": false
     },
     {
-      "progress_m": 1.081,
-      "base_height_m": 0.215,
-      "pitch_rad": 0.0,
-      "sim_seconds": 12.0,
+      "progress_m": 0.201,
+      "base_height_m": 0.477,
+      "pitch_rad": 0.023,
+      "roll_rad": 0.016,
+      "sim_seconds": 8.0,
       "fallen": false
     }
   ],
   "full_traverse_rate": 0.0,
+  "demo_rollout": {
+    "sim_seconds": 12.0,
+    "progress_m": 0.403,
+    "base_height_m": 0.471,
+    "pitch_rad": 0.05,
+    "roll_rad": 0.049,
+    "fallen": false
+  },
   "caveat": "Simulation only. Not a hardware stair-climbing or torque validation."
 }

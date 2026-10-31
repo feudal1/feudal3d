@@ -20,7 +20,8 @@ LEGS = ((.13, -.11, -.7, -1), (0, -.13, -math.pi/2, -1), (-.13, -.11, -math.pi+.
         (.13, .11, .7, 1), (0, .13, math.pi/2, 1), (-.13, .11, math.pi-.7, 1))
 UPPER, LOWER = 0.16, 0.302
 HIP_HOME, KNEE_HOME = 0.35, 0.55
-BODY_Z = 0.36
+BODY_Z = 0.52
+START_X = -0.75
 
 
 def xml_model(tread: float, rise: float, steps: int) -> str:
@@ -48,25 +49,29 @@ def xml_model(tread: float, rise: float, steps: int) -> str:
         </body>''')
     actuators = []
     for i in range(6):
-        for joint, effort in (("yaw", 18), ("hip", 35), ("knee", 35)):
-            actuators.append(f'<position name="leg{i}_{joint}_servo" joint="leg{i}_{joint}_j" kp="80" kv="5" ctrlrange="-3.14 3.14" forcerange="{-effort} {effort}"/>')
+        for joint, effort in (("yaw", 6), ("hip", 15), ("knee", 15)):
+            actuators.append(f'<position name="leg{i}_{joint}_servo" joint="leg{i}_{joint}_j" kp="35" kv="3" ctrlrange="-3.14 3.14" forcerange="{-effort} {effort}"/>')
     return f'''<mujoco model="hexapod_stairs">
       <compiler angle="radian" autolimits="true"/><option timestep=".003" gravity="0 0 -9.81" integrator="implicitfast"/><size njmax="3000" nconmax="1000"/>
       <default><joint armature=".02"/><geom condim="3" friction=".9 .02 .002" solref=".006 1" solimp=".95 .99 .001"/></default>
       <visual><global offwidth="1280" offheight="800"/><quality shadowsize="2048"/><map znear=".01" zfar="30"/></visual>
       <worldbody><light pos="0 -2 5" dir="0 .3 -1" diffuse=".8 .8 .8"/><camera name="overview" pos="-1.6 -2.6 1.5" xyaxes=".86 -.51 0 .21 .35 .91"/>
       {''.join(terrain)}
-      <body name="torso" pos="-.25 0 {BODY_Z}"><freejoint name="torso_free"/><geom name="chassis" type="box" size=".22 .16 .055" mass="4.2" rgba=".78 .81 .83 1"/><geom type="box" size=".035 .025 .018" pos=".19 0 .06" mass=".01" rgba=".19 .48 .62 1"/>{''.join(legs)}</body>
+      <body name="torso" pos="-.25 0 {BODY_Z}"><camera name="tracking" pos="-1.1 -2.0 1.1" xyaxes=".86 -.51 0 .21 .35 .91"/><freejoint name="torso_free"/><geom name="chassis" type="box" size=".22 .16 .055" mass="4.2" rgba=".78 .81 .83 1"/><geom type="box" size=".035 .025 .018" pos=".19 0 .06" mass=".01" rgba=".19 .48 .62 1"/>{''.join(legs)}</body>
       </worldbody><actuator>{''.join(actuators)}</actuator>
     </mujoco>'''
 
 
 class StairEnv:
-    def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False):
+    def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None):
         self.model = mujoco.MjModel.from_xml_string(xml_model(tread, rise, steps))
         self.data = mujoco.MjData(self.model)
         self.seconds, self.render = seconds, render
+        self.tread, self.rise, self.steps = tread, rise, steps
         self.viewer = None
+        self.record_path = record_path
+        self.renderer = None
+        self.tracking_renderer = None
         self.nstep = round(seconds / self.model.opt.timestep)
         self.qpos = [self.model.joint(f"leg{i}_{j}_j").qposadr[0] for i in range(6) for j in ("yaw", "hip", "knee")]
         self.qvel = [self.model.joint(f"leg{i}_{j}_j").dofadr[0] for i in range(6) for j in ("yaw", "hip", "knee")]
@@ -74,10 +79,13 @@ class StairEnv:
         if render:
             from mujoco import viewer
             self.viewer = viewer.launch_passive(self.model, self.data)
+        if record_path:
+            self.renderer = mujoco.Renderer(self.model, height=720, width=640)
+            self.tracking_renderer = mujoco.Renderer(self.model, height=720, width=640)
 
     def rollout(self, params: np.ndarray) -> tuple[float, dict]:
         mujoco.mj_resetData(self.model, self.data)
-        self.data.qpos[self.base:self.base+3] = [-.75, 0, BODY_Z]
+        self.data.qpos[self.base:self.base+3] = [START_X, 0, BODY_Z]
         self.data.qpos[self.base+3:self.base+7] = [1, 0, 0, 0]
         phases = params[:6]
         hip_amp, knee_amp, yaw_amp, freq, lift = params[6:]
@@ -86,31 +94,88 @@ class StairEnv:
             self.data.qpos[self.qpos[3*i]] = yaw_home
             self.data.qpos[self.qpos[3*i+1]] = HIP_HOME
             self.data.qpos[self.qpos[3*i+2]] = KNEE_HOME
+            self.data.ctrl[3*i] = yaw_home
+            self.data.ctrl[3*i+1] = HIP_HOME
+            self.data.ctrl[3*i+2] = KNEE_HOME
         mujoco.mj_forward(self.model, self.data)
+        settle_steps = round(.5 / self.model.opt.timestep)
+        for _ in range(settle_steps):
+            mujoco.mj_step(self.model, self.data)
         start_x = float(self.data.qpos[self.base])
+        writer = None
+        frame_period = max(1, round(1 / (30 * self.model.opt.timestep)))
+        overlay_font = None
+        if self.record_path:
+            import imageio_ffmpeg
+            from PIL import ImageFont
+            font_path = Path("C:/Windows/Fonts/msyh.ttc")
+            overlay_font = ImageFont.truetype(str(font_path), 20) if font_path.exists() else ImageFont.load_default()
+            writer = imageio_ffmpeg.write_frames(self.record_path, (1280, 720), fps=30, codec="libx264", pix_fmt_in="rgb24", pix_fmt_out="yuv420p", output_params=["-crf", "18", "-movflags", "+faststart"])
+            writer.send(None)
+        fall_event = False
         for k in range(self.nstep):
             t = k * self.model.opt.timestep
+            ramp = min(1.0, t / .8)
             for i, (_, _, yaw_home, side) in enumerate(LEGS):
                 phase = 2 * math.pi * freq * t + phases[i]
                 swing = math.sin(phase)
                 stance = max(0, math.cos(phase))
-                self.data.ctrl[3*i] = np.clip(yaw_home + yaw_amp * swing * side, -3.14, 3.14)
-                self.data.ctrl[3*i+1] = HIP_HOME + hip_amp * swing
-                self.data.ctrl[3*i+2] = KNEE_HOME + knee_amp * max(0, swing) + lift * stance
+                self.data.ctrl[3*i] = np.clip(yaw_home + ramp * yaw_amp * swing * side, -3.14, 3.14)
+                self.data.ctrl[3*i+1] = HIP_HOME + ramp * hip_amp * swing
+                self.data.ctrl[3*i+2] = KNEE_HOME + ramp * (knee_amp * max(0, swing) + lift * stance)
             mujoco.mj_step(self.model, self.data)
+            if writer and (k % frame_period == 0 or k == self.nstep - 1):
+                self.renderer.update_scene(self.data, camera="overview")
+                frame = self.renderer.render()
+                from PIL import Image, ImageDraw
+                self.tracking_renderer.update_scene(self.data, camera="tracking")
+                tracking = self.tracking_renderer.render()
+                image = Image.new("RGB", (1280, 720), (14, 18, 21))
+                image.paste(Image.fromarray(frame), (0, 0))
+                image.paste(Image.fromarray(tracking), (640, 0))
+                draw = ImageDraw.Draw(image)
+                progress = float(self.data.qpos[self.base]) - start_x
+                frame_rotation = np.empty(9)
+                mujoco.mju_quat2Mat(frame_rotation, self.data.qpos[self.base+3:self.base+7])
+                frame_pitch = abs(math.asin(float(np.clip(-frame_rotation[6], -1, 1))))
+                frame_roll = abs(math.atan2(float(frame_rotation[7]), float(frame_rotation[8])))
+                state = "fall risk" if self.data.qpos[self.base+2] < .35 or max(frame_pitch, frame_roll) > .9 else "moving"
+                draw.text((24, 20), f"MuJoCo  |  tread {self.tread*1000:.0f} mm  |  rise {self.rise*1000:.0f} mm  |  {self.steps} steps", font=overlay_font, fill=(255, 255, 255), stroke_width=2, stroke_fill=(20, 25, 28))
+                draw.text((24, 50), f"t={t:.1f}s   progress={progress:.2f}m   {state}", font=overlay_font, fill=(255, 255, 255), stroke_width=2, stroke_fill=(20, 25, 28))
+                frame = np.asarray(image)
+                writer.send(np.ascontiguousarray(frame).tobytes())
             if self.viewer:
                 self.viewer.sync()
                 time.sleep(self.model.opt.timestep)
-            if self.data.qpos[self.base+2] < .13 or not np.isfinite(self.data.qpos).all():
+            if not np.isfinite(self.data.qpos).all(): break
+            q = self.data.qpos[self.base+3:self.base+7]
+            current_rotation = np.empty(9)
+            mujoco.mju_quat2Mat(current_rotation, q)
+            current_pitch = abs(math.asin(float(np.clip(-current_rotation[6], -1, 1))))
+            current_roll = abs(math.atan2(float(current_rotation[7]), float(current_rotation[8])))
+            current_z = float(self.data.qpos[self.base+2])
+            if current_z < .35 or current_z > 1.2 or max(current_pitch, current_roll) > .9:
+                fall_event = True
                 break
         x, z = float(self.data.qpos[self.base]), float(self.data.qpos[self.base+2])
         quat = self.data.qpos[self.base+3:self.base+7]
         rot = np.empty(9)
         mujoco.mju_quat2Mat(rot, quat)
         pitch = abs(math.asin(float(np.clip(-rot[6], -1, 1))))
+        roll = abs(math.atan2(float(rot[7]), float(rot[8])))
         time_used = k * self.model.opt.timestep
-        score = (x - start_x) + 0.35 * min(z, .5) - 1.2 * pitch - max(0, .2-z) * 4
-        info = {"progress_m": round(x-start_x, 3), "base_height_m": round(z, 3), "pitch_rad": round(pitch, 3), "sim_seconds": round(time_used, 2), "fallen": z < .13}
+        fallen = fall_event or z < .35 or z > 1.2 or pitch > .9 or roll > .9
+        climb_reward = sum(
+            max(0.0, min(z - BODY_Z, step * self.rise * .7))
+            for step in range(1, self.steps + 1)
+            if x > (step - 1) * self.tread + .08
+        )
+        score = (x - start_x) + 6 * climb_reward + .2 * min(z, .5) - 1.5 * pitch - 1.5 * roll - max(0, .30-z) * 4 - (3 if fallen else 0)
+        info = {"progress_m": round(x-start_x, 3), "base_height_m": round(z, 3), "pitch_rad": round(pitch, 3), "roll_rad": round(roll, 3), "sim_seconds": round(time_used, 2), "fallen": fallen}
+        if writer:
+            writer.close()
+            self.renderer.close()
+            self.tracking_renderer.close()
         return score, info
 
     def close(self):
@@ -121,9 +186,9 @@ class StairEnv:
 def train(args):
     env = StairEnv(args.tread, args.rise, args.steps, args.seconds)
     rng = np.random.default_rng(args.seed)
-    mean = np.array([0, math.pi, 0, math.pi, math.pi, 0, .16, .24, .12, .8, .08], dtype=float)
+    mean = np.array([0, math.pi, 0, math.pi, math.pi, 0, .45, .5, .35, .7, .22], dtype=float)
     # Compact search over 11 gait values: 6 leg phases, three amplitudes, frequency, stance lift.
-    scale = np.array([.7]*6 + [.25, .25, .2, .3, .15])
+    scale = np.array([.45]*6 + [.3, .3, .22, .25, .18])
     best = (-1e9, None, None)
     for generation in range(args.generations):
         candidates = mean + rng.normal(size=(args.population, len(mean))) * scale
@@ -144,9 +209,9 @@ def train(args):
         print(f"generation {generation+1}/{args.generations}: best_score={best[0]:.3f} progress={best[2]['progress_m']:.3f}m fallen={best[2]['fallen']}", flush=True)
     score, params, _ = best
     final_rolls = [env.rollout(params)[1] for _ in range(5)]
-    start_x = -.75
+    start_x = START_X
     required_progress = -start_x + args.steps * args.tread + .15
-    result = {"score": round(float(score), 4), "parameters": params.tolist(), "tread_m": args.tread, "rise_m": args.rise, "steps": args.steps, "required_progress_m": round(required_progress, 3), "repeat_trials": final_rolls, "full_traverse_rate": sum(x["progress_m"] >= required_progress and not x["fallen"] for x in final_rolls)/len(final_rolls), "caveat": "Simulation only. Not a hardware stair-climbing or torque validation."}
+    result = {"score": round(float(score), 4), "parameters": params.tolist(), "start_x_m": START_X, "tread_m": args.tread, "rise_m": args.rise, "steps": args.steps, "required_progress_m": round(required_progress, 3), "repeat_trials": final_rolls, "full_traverse_rate": sum(x["progress_m"] >= required_progress and not x["fallen"] for x in final_rolls)/len(final_rolls), "caveat": "Simulation only. Not a hardware stair-climbing or torque validation."}
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(result, indent=2), encoding="utf-8")
@@ -159,6 +224,14 @@ def view(args):
     env = StairEnv(args.tread or result["tread_m"], args.rise or result["rise_m"], args.steps or result["steps"], args.seconds, True)
     _, info = env.rollout(np.asarray(result["parameters"]))
     print(json.dumps(info, indent=2))
+    env.close()
+
+
+def record(args):
+    result = json.loads(Path(args.policy).read_text(encoding="utf-8"))
+    env = StairEnv(args.tread or result["tread_m"], args.rise or result["rise_m"], args.steps or result["steps"], args.seconds, record_path=args.output)
+    _, info = env.rollout(np.asarray(result["parameters"]))
+    print(json.dumps({"video": str(Path(args.output).resolve()), **info}, indent=2))
     env.close()
 
 
@@ -182,6 +255,14 @@ def main():
     view_parser.add_argument("--steps", type=int)
     view_parser.add_argument("--seconds", type=float, default=8)
     view_parser.set_defaults(func=view)
+    record_parser = sub.add_parser("record", help="render a MuJoCo rollout to an MP4 video")
+    record_parser.add_argument("--policy", default=str(ROOT / "trained_gait.json"))
+    record_parser.add_argument("--output", default=str(ROOT / "stair-climb-demo.mp4"))
+    record_parser.add_argument("--tread", type=float)
+    record_parser.add_argument("--rise", type=float)
+    record_parser.add_argument("--steps", type=int)
+    record_parser.add_argument("--seconds", type=float, default=12)
+    record_parser.set_defaults(func=record)
     args = parser.parse_args()
     args.func(args)
 
