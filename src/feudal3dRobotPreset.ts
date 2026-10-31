@@ -87,11 +87,15 @@ export function buildHexapodRobotSnapshot(): AssemblySnapshot {
   const parts: Record<string, { nativeBodies: NativeBody[] }> = {};
   const motors: AssemblyMotor[] = [];
   addPart(components, parts, "机身底盘", box("机身底盘", 210, 150, 34, "#334155"), transform(0, 0, 115), true);
+  addPart(components, parts, "腹部防护板", box("腹部防护板", 178, 116, 10, "#1e293b"), transform(0, 0, 91));
+  addPart(components, parts, "左侧结构梁", box("左侧结构梁", 178, 12, 16, "#475569"), transform(0, 69, 108));
+  addPart(components, parts, "右侧结构梁", box("右侧结构梁", 178, 12, 16, "#475569"), transform(0, -69, 108));
+  addPart(components, parts, "前端防撞梁", box("前端防撞梁", 176, 14, 18, "#64748b"), transform(0, -79, 108));
   addPart(components, parts, "上层电池舱", box("上层电池舱", 150, 112, 22, "#64748b"), transform(0, 0, 145));
   addPart(components, parts, "SLAM计算舱", box("SLAM计算舱", 92, 78, 30, "#0f766e"), transform(0, 0, 174));
   addPart(components, parts, "摄像头支架", box("摄像头支架", 34, 34, 62, "#f59e0b"), transform(0, 0, 218));
-  addPart(components, parts, "深度摄像头", box("深度摄像头", 48, 30, 28, "#1e293b"), transform(0, -9, 257));
-  addPart(components, parts, "摄像头镜头", cylinder("摄像头镜头", 10, 5, "#38bdf8"), transform(0, -26, 257, 0, Math.PI / 2));
+  addPart(components, parts, "深度摄像头", box("深度摄像头", 48, 30, 28, "#1e293b"), transform(0, -9, 257, 0, -0.12));
+  addPart(components, parts, "摄像头镜头", cylinder("摄像头镜头", 10, 5, "#38bdf8"), transform(0, -27, 254, 0, Math.PI / 2 - 0.12));
   addPart(components, parts, "后置急停按钮", cylinder("后置急停按钮", 9, 12, "#dc2626"), transform(66, 45, 168));
   addPart(components, parts, "前置IMU安装板", box("前置IMU安装板", 70, 32, 5, "#94a3b8"), transform(0, -66, 139));
 
@@ -116,6 +120,7 @@ export function buildHexapodRobotSnapshot(): AssemblySnapshot {
     addMotor(motors, servoCoxa, "z", `${leg.label}髋关节`);
     const femur = addPart(components, parts, `${leg.label}大腿`, box(`${leg.label}大腿`, 88, 18, 18, "#2563eb"), transform(femurX, femurY, 72, leg.angle, leg.side * 0.12));
     addPart(components, parts, `${leg.label}膝舵机`, box(`${leg.label}膝舵机`, 30, 26, 30, "#eab308"), transform(kneeX, kneeY, 56, leg.angle));
+    addPart(components, parts, `${leg.label}膝关节轴`, cylinder(`${leg.label}膝关节轴`, 13, 22, "#f8fafc"), transform(kneeX, kneeY, 56));
     addMotor(motors, femur, "y", `${leg.label}大腿摆动`);
     const tibia = addPart(components, parts, `${leg.label}小腿`, box(`${leg.label}小腿`, 112, 16, 16, "#1d4ed8"), transform(kneeX + ux * 54, kneeY + uy * 54, 12, leg.angle, leg.side * 0.32));
     addMotor(motors, tibia, "y", `${leg.label}膝关节`);

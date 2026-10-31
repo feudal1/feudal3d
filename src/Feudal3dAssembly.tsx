@@ -3920,27 +3920,6 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       setMessage(`已新建项目「${name}」，并记为最近项目：${saved.path}`);
     } catch (e) { setMessage(String(e)); }
   }
-  async function loadHexapodRobot() {
-    if (busy) return;
-    const current = snapshotRef.current;
-    if (current && (current.components.length > 0 || current.mates.length > 0 || (current.purchased?.length ?? 0) > 0)) {
-      if (!window.confirm("载入六足机器人预设会替换当前装配。未保存的修改不会保留。继续？")) return;
-    }
-    try {
-      const next = buildHexapodRobotSnapshot();
-      const saved = await savePastedFeudal3dProject(next, next.name);
-      await accept(next);
-      rememberProjectPath(saved.path);
-      await recordOpen(next, "");
-      setRecentOpen(false);
-      setPurchasedOpen(true);
-      setModelsOpen(false);
-      setTreeOpen(false);
-      setMessage(`已载入「${next.name}」：${next.components.length} 个组件，最大打印件 210 mm`);
-    } catch (e) {
-      setMessage(`载入六足机器人失败：${e instanceof Error ? e.message : String(e)}`);
-    }
-  }
   function defaultOrdinaryName(s: AssemblySnapshot | null) {
     const n = 1 + (s?.components.filter(c => c.path.startsWith("feudal3d:")).length ?? 0);
     return `零件${n}`;
@@ -3962,7 +3941,16 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     try {
       const text = await readFeudal3dProjectText(p);
       await noteFeudal3dFileStat(p);
-      const snap = validate(JSON.parse(text));
+      let snap = validate(JSON.parse(text));
+      // Keep the robot available through Recent Projects while upgrading the generated preset in place.
+      if (snap.sourcePath === "feudal3d://hexapod-stair-300") {
+        const upgraded = buildHexapodRobotSnapshot();
+        if (snap.components.length < upgraded.components.length) {
+          upgraded.sourcePath = snap.sourcePath;
+          snap = upgraded;
+          try { await writeOpenFeudal3dProject(p, snap); } catch { /* read-only recent entry */ }
+        }
+      }
       await accept(snap, undefined, false);
       rememberProjectPath(p);
       await recordOpen(snap, "");
@@ -5094,7 +5082,6 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
             hint={[snapshot?.name || "未打开", projectFilePath, message].filter(Boolean).join("\n")}
             items={[
               { id: "new-project", section: "项目", label: "新建项目", title: "新建一个空项目，不覆盖当前已保存的文件", disabled: busy, primary: true, run: () => { void createProject(); } },
-              { id: "hexapod", section: "项目", label: "载入六足蜘蛛机器人", title: "打开可打印的六足平台预设：18 个舵机位、SLAM 摄像头支架、300 mm 台阶行程设计", disabled: busy, primary: true, run: () => { void loadHexapodRobot(); } },
               { id: "capture", section: "项目", label: busy ? "读取中…" : "读取 SW 装配", disabled: busy, run: () => { void capture(); } },
               { id: "open", section: "项目", label: "打开项目", disabled: busy, run: () => { void openProjectFromDisk(); } },
               { id: "recent", section: "项目", label: "最近项目", title: "打开最近打开过的 .f3d.json，以及项目目录里的文件", disabled: busy, run: () => setRecentOpen(true) },
