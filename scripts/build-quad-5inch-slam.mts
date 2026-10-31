@@ -18,9 +18,9 @@ project.sourcePath = output;
 project.capturedAt = Date.now();
 project.warnings = [
   "5寸碳纤维X机架为布局概念，220mm电机对角距、3mm中心板/5mm机臂均待所选机架实物核对。",
-  "2207电机、5寸三叶桨、30.5mm四合一电调与电池均为几何占位；KV、电芯数、容量、额定电流及推力表未定，不是采购清单。",
+  "2207电机、5寸桨、30.5mm飞塔与电池均为几何占位；飞塔目标为H7飞控+6S 60A四合一电调，电调品牌/固件/持续电流及电池参数需按电机桨叶测试表确认，不是采购清单。",
   "树莓派4板卡按85×56mm示意。双目相机按50×24mm、36mm基线示意，均为安装占位；相机硬件同步、标定参数、UVC格式与算法兼容性待选型确认。",
-  "保留已购买AET-H743-BASIC飞控与独立MAVLink数传；SLAM视频链路规划为双目相机→树莓派4→地面电脑。",
+  "飞控改为通用30.5mm高性能H7飞塔布局位，替代AET专用托架/飞控；保留独立MAVLink数传。飞塔仍需焊接电池输入与4路电机线。SLAM视频链路规划为双目相机→树莓派4→地面电脑。",
   "此布局替代3寸/无SLAM旧方案用于评估；请勿按旧采购表采购动力件。",
 ];
 project.purchased = [];
@@ -129,10 +129,15 @@ for (const key of ["feudal3d:螺旋桨CW|默认", "feudal3d:螺旋桨CCW|默认"
 
 parts["feudal3d:电池|默认"].nativeBodies = [boxPart("大容量电池外形占位（型号未定）", 82, 40, 36, "#d6a94e")];
 parts["feudal3d:四合一电调|默认"].nativeBodies = [boxPart(
-  "30.5mm安装规格四合一电调包络（电流/电压待匹配）",
+  "30.5mm安装规格四合一电调（6S 60A目标占位，规格待实物确认）",
   36, 36, 4, "#303c45",
   [[-15.25, -15.25], [15.25, -15.25], [-15.25, 15.25], [15.25, 15.25]],
 )];
+parts["feudal3d:H7飞控|默认"] = { nativeBodies: [boxPart(
+  "30.5mm高性能H7飞控包络（具体MCU/接口待选型）",
+  30.5, 30.5, 1.6, "#276c75",
+  [[-15.25, -15.25], [15.25, -15.25], [-15.25, 15.25], [15.25, 15.25]],
+)] };
 parts["feudal3d:树莓派4|默认"] = { nativeBodies: [boxPart(
   "Raspberry Pi 4 Model B板卡外形占位",
   85, 56, 1.6, "#2f855a",
@@ -166,9 +171,10 @@ for (const component of project.components) {
     positions.set(component.id, [0, 0, -0.007]);
   } else if (component.path === "feudal3d:20mm软安装柱") {
     positions.set(component.id, [0, 0, -0.003]);
-  } else if (component.path === "feudal3d:AET飞控托架") {
-    positions.set(component.id, [0, 0, 0.003]);
   } else if (component.path === "feudal3d:AET-H743-BASIC飞控") {
+    component.id = "H7飞控-1";
+    component.name = "H7飞控-1";
+    component.path = "feudal3d:H7飞控";
     positions.set(component.id, [0, 0, 0.006]);
   } else if (component.path === "feudal3d:AET+70 GPS模块") {
     positions.set(component.id, [-0.028, 0, 0.026]);
@@ -188,12 +194,15 @@ const obsoletePaths = new Set([
   "feudal3d:电池防滑垫",
   "feudal3d:电池绑带",
   "feudal3d:20mm软安装柱",
+  "feudal3d:AET飞控托架",
 ]);
 project.components = project.components.filter((component: { path: string }) => !obsoletePaths.has(component.path));
 delete parts["feudal3d:TFmini-S雷达|默认"];
 delete parts["feudal3d:电池防滑垫|默认"];
 delete parts["feudal3d:电池绑带|默认"];
 delete parts["feudal3d:20mm软安装柱|默认"];
+delete parts["feudal3d:AET飞控托架|默认"];
+delete parts["feudal3d:AET-H743-BASIC飞控|默认"];
 project.components.push(
   { id: "树莓派4-1", parentId: "", name: "树莓派4-1", path: "feudal3d:树莓派4", configuration: "默认", assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: [1, 0, 0, 0, 1, 0, 0, 0, 1, -0.025, 0, 0.021, 1] },
   { id: "同步双目USB相机-1", parentId: "", name: "同步双目USB相机-1", path: "feudal3d:同步双目USB相机占位", configuration: "默认", assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: [1, 0, 0, 0, 1, 0, 0, 0, 1, 0.04, 0, 0.006, 1] },
