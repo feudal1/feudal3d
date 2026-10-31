@@ -1,5 +1,14 @@
 # Hexapod stair simulation
 
+Updated requirement (2026-10-31): the user confirmed **0.30 m vertical rise per
+step**, with purchased parts and shipping capped at CNY 1,000. Tread depth has
+not been confirmed. The existing policy is an older 0.08 m rise / 0.30 m tread
+experiment with full_traverse_rate = 0.0. Neither that policy nor the legacy
+0.12 m training default demonstrates the requested 0.30 m climb. Do not present
+the low-cost flat-ground proposal as meeting this requirement. See
+`../../scripts/hexapod-stairs-300mm-budget.md`. Defaults and saved policy are
+retained as historical experiments, not silently relabelled as successful tests.
+
 The MuJoCo model follows the Feudal3D hexapod layout: six CAD hip anchors and
 heading angles, a 370 x 200 mm central chassis, 175 mm upper links, and 302 mm
 lower links. The CAD's forward (-Y) direction is rotated to world +X to keep
