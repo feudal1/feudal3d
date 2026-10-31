@@ -31,7 +31,6 @@ import { claimFeudal3dGamepad, FEUDAL3D_GAMEPAD_HINT, Feudal3dGamepadCrosshair, 
 import { assemblyAxisProbe, hingeAxisMoves, rigidDeltaMoves, solvePlanarHinges, type AssemblyAxisChannel } from "./feudal3dHinge";
 import { applyMotorAngle, defaultMotorAxis, type AssemblyMotor, type MotorAxis } from "./feudal3dMotor";
 import { aabbSizeMm, download3mf, downloadStl, fileStem3mf, formatAabbMm, meshFromGeometry, type Mesh3mf } from "./feudal3d3mf";
-import { buildHexapodRobotSnapshot } from "./feudal3dRobotPreset";
 
 type Component = { id: string; parentId: string; name: string; path: string; configuration: string; assembly: boolean; suppressed: boolean; hidden: boolean; fixed: boolean; transformSI?: number[] };
 type MoveChannel = "tx" | "ty" | "tz" | "rx" | "ry" | "rz";
@@ -3941,16 +3940,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     try {
       const text = await readFeudal3dProjectText(p);
       await noteFeudal3dFileStat(p);
-      let snap = validate(JSON.parse(text));
-      // Keep the robot available through Recent Projects while upgrading the generated preset in place.
-      if (snap.sourcePath === "feudal3d://hexapod-stair-300") {
-        const upgraded = buildHexapodRobotSnapshot();
-        if (snap.components.length < upgraded.components.length) {
-          upgraded.sourcePath = snap.sourcePath;
-          snap = upgraded;
-          try { await writeOpenFeudal3dProject(p, snap); } catch { /* read-only recent entry */ }
-        }
-      }
+      const snap = validate(JSON.parse(text));
       await accept(snap, undefined, false);
       rememberProjectPath(p);
       await recordOpen(snap, "");
