@@ -1,4 +1,66 @@
-# Hexapod stair simulation
+# 六足机器人台阶仿真与训练
+
+完整CAD模型与生成源码见[六足机器人入口](../../examples/hexapod/README.md)。本目录提供MuJoCo模型、步态搜索、无窗口评估、预览和视频录制。
+
+## 安装与复现
+
+在仓库根目录使用Python 3.10+创建独立环境：
+
+```powershell
+python -m venv .venv-hexapod
+.venv-hexapod/Scripts/python.exe -m pip install -r simulation/hexapod/requirements.txt
+.venv-hexapod/Scripts/python.exe simulation/hexapod/train_stairs.py --help
+```
+
+Linux/macOS将`.venv-hexapod/Scripts/python.exe`替换为`.venv-hexapod/bin/python`。训练和评估无需窗口；预览及录像需要可用的图形/OpenGL环境。
+
+用户要求每级垂直高度300毫米，但踏面尚未确认。下列`--tread .30`只是实验假设，不能当作需求确认。必须明确传入`--rise .30`，因为脚本保留了历史默认高度0.12米。
+
+### 训练和评估
+
+```powershell
+.venv-hexapod/Scripts/python.exe simulation/hexapod/train_stairs.py train --rise .30 --tread .30 --steps 3 --seconds 5 --generations 2 --population 8 --seed 7 --output simulation/hexapod/runs/300mm-smoke.json
+.venv-hexapod/Scripts/python.exe simulation/hexapod/train_stairs.py evaluate --policy simulation/hexapod/runs/300mm-smoke.json --seconds 8 --trials 5 --output simulation/hexapod/runs/300mm-evaluation.json
+```
+
+该配置只检查流程。进一步搜索可增加代数、候选数及单次时长，例如20代、40候选、12秒，但不承诺训练成功。始终指定`--output`，不指定会覆盖默认`trained_gait.json`历史结果。
+
+复核旧实验，或将旧策略放到300毫米工况评估：
+
+```powershell
+.venv-hexapod/Scripts/python.exe simulation/hexapod/train_stairs.py evaluate --policy simulation/hexapod/trained_gait.json --seconds 8 --trials 5
+.venv-hexapod/Scripts/python.exe simulation/hexapod/train_stairs.py evaluate --policy simulation/hexapod/trained_gait.json --rise .30 --tread .30 --steps 3 --seconds 8 --trials 5 --output simulation/hexapod/runs/old-policy-at-300mm.json
+```
+
+`evaluate`只读取策略，不训练、不修改策略。输出记录实际评估工况；覆盖台阶参数后不能把该工况说成原策略的训练条件。
+
+### 预览和录像
+
+```powershell
+.venv-hexapod/Scripts/python.exe simulation/hexapod/train_stairs.py view --policy simulation/hexapod/runs/300mm-smoke.json --seconds 8
+.venv-hexapod/Scripts/python.exe simulation/hexapod/train_stairs.py record --policy simulation/hexapod/runs/300mm-smoke.json --seconds 8 --output simulation/hexapod/runs/300mm-demo.mp4
+```
+
+录制包含固定与跟随两个视角、台阶尺寸和前进距离。虚拟环境、Python缓存、`runs/`及默认录像已Git忽略。
+
+### 结果与局限
+
+| 文件 | 用途 |
+|---|---|
+| `requirements.txt` | 支持的依赖范围 |
+| `requirements-tested.txt` | 本轮实测环境版本，可用于同版本复现 |
+| `trained_gait.json` | 原样保留的80毫米台阶失败实验 |
+| `results/300mm-search-smoke.json` | 300毫米高、假设300毫米踏面的短搜索 |
+| `results/300mm-evaluation.json` | 对新策略进行较长时间评估 |
+| `results/README.md` | 参数、结论及结果解释 |
+
+算法是交叉熵法搜索11个步态参数，没有神经网络、PPO或额外权重文件。新训练JSON记录种子、搜索参数、软件版本、质量和执行器假设。`full_traverse_rate`只按水平距离与跌落标志统计，尚未验证所有脚掌越过台阶及有效支撑。重复运行是确定性的，不是独立扰动成功率试验。
+
+本轮将固定0.75米高度上限改为`steps × rise + 0.75米`：三阶300毫米楼梯总高0.9米，旧上限会错误终止高位运动。新上限仍仅为全局异常检查，不是完善的局部防跌判据。旧结果不回写，新测试不冒充已实现爬梯。
+
+仿真质量约8.25千克、偏航6牛·米、髋/膝15牛·米为假设，不是实物参数；尚无电机热、电池压降、传动回差、完整打印件碰撞或SLAM模型。策略不能直接下发实体机器人。
+
+## 历史实验与模型说明
 
 Updated requirement (2026-10-31): the user confirmed **0.30 m vertical rise per
 step**, with purchased parts and shipping capped at CNY 1,000. Tread depth has

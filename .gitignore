@@ -2,3 +2,10 @@ node_modules/
 dist/
 *.local
 .DS_Store
+
+# Local Python environments and generated simulation runs
+.venv*/
+__pycache__/
+*.py[cod]
+simulation/hexapod/runs/
+simulation/hexapod/*.mp4

@@ -10,6 +10,9 @@ import json
 import math
 from pathlib import Path
 import time
+import platform
+from datetime import datetime, timezone
+from importlib.metadata import version
 
 import mujoco
 import numpy as np
@@ -72,11 +75,14 @@ class StairEnv:
         self.data = mujoco.MjData(self.model)
         self.seconds, self.render = seconds, render
         self.tread, self.rise, self.steps = tread, rise, steps
+        # Three 300 mm risers reach 0.9 m: the legacy absolute 0.75 m
+        # ceiling incorrectly treated a valid high position as a fall.
+        self.height_ceiling = steps * rise + .75
         self.viewer = None
         self.record_path = record_path
         self.renderer = None
         self.tracking_renderer = None
-        self.nstep = round(seconds / self.model.opt.timestep)
+        self.nstep = max(1, round(seconds / self.model.opt.timestep))
         self.qpos = [self.model.joint(f"leg{i}_{j}_j").qposadr[0] for i in range(6) for j in ("yaw", "hip", "knee")]
         self.qvel = [self.model.joint(f"leg{i}_{j}_j").dofadr[0] for i in range(6) for j in ("yaw", "hip", "knee")]
         self.base = self.model.joint("torso_free").qposadr[0]
@@ -88,6 +94,8 @@ class StairEnv:
             self.tracking_renderer = mujoco.Renderer(self.model, height=720, width=640)
 
     def rollout(self, params: np.ndarray) -> tuple[float, dict]:
+        if params.shape != (11,) or not np.isfinite(params).all():
+            raise ValueError('Expected 11 finite gait parameters')
         mujoco.mj_resetData(self.model, self.data)
         self.data.qpos[self.base:self.base+3] = [START_X, 0, BODY_Z]
         self.data.qpos[self.base+3:self.base+7] = [1, 0, 0, 0]
@@ -146,14 +154,16 @@ class StairEnv:
             if self.viewer:
                 self.viewer.sync()
                 time.sleep(self.model.opt.timestep)
-            if not np.isfinite(self.data.qpos).all(): break
+            if not np.isfinite(self.data.qpos).all():
+                fall_event = True
+                break
             q = self.data.qpos[self.base+3:self.base+7]
             current_rotation = np.empty(9)
             mujoco.mju_quat2Mat(current_rotation, q)
             current_pitch = abs(math.asin(float(np.clip(-current_rotation[6], -1, 1))))
             current_roll = abs(math.atan2(float(current_rotation[7]), float(current_rotation[8])))
             current_z = float(self.data.qpos[self.base+2])
-            if current_z < .1 or current_z > .75 or max(current_pitch, current_roll) > .9:
+            if current_z < .1 or current_z > self.height_ceiling or max(current_pitch, current_roll) > .9:
                 fall_event = True
                 break
         x, z = float(self.data.qpos[self.base]), float(self.data.qpos[self.base+2])
@@ -163,7 +173,7 @@ class StairEnv:
         pitch = abs(math.asin(float(np.clip(-rot[6], -1, 1))))
         roll = abs(math.atan2(float(rot[7]), float(rot[8])))
         time_used = k * self.model.opt.timestep
-        fallen = fall_event or z < .1 or z > .75 or pitch > .9 or roll > .9
+        fallen = fall_event or z < .1 or z > self.height_ceiling or pitch > .9 or roll > .9
         climb_reward = sum(
             max(0.0, min(z - BODY_Z, step * self.rise * .7))
             for step in range(1, self.steps + 1)
@@ -211,6 +221,18 @@ def train(args):
     start_x = START_X
     required_progress = -start_x + args.steps * args.tread + .15
     result = {"score": round(float(score), 4), "parameters": params.tolist(), "start_x_m": START_X, "tread_m": args.tread, "rise_m": args.rise, "steps": args.steps, "required_progress_m": round(required_progress, 3), "repeat_trials": final_rolls, "full_traverse_rate": sum(x["progress_m"] >= required_progress and not x["fallen"] for x in final_rolls)/len(final_rolls), "caveat": "Simulation only. Not a hardware stair-climbing or torque validation."}
+    result['training'] = {
+        'method': 'cross-entropy gait parameter search',
+        'seed': args.seed, 'generations': args.generations,
+        'population': args.population, 'seconds': args.seconds,
+        'created_at': datetime.now(timezone.utc).isoformat(),
+        'python': platform.python_version(),
+        'packages': {name: version(name) for name in ('mujoco', 'numpy')},
+        'mass_kg_assumed': float(env.model.body_mass.sum()),
+        'actuator_limits_Nm_assumed': {'yaw': 6, 'hip': 15, 'knee': 15},
+        'tread_depth_user_confirmed': False,
+        'metric_note': 'Repeated deterministic rollouts; horizontal progress and fall checks only, not full-foot support or hardware acceptance.',
+    }
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(result, indent=2), encoding="utf-8")
@@ -224,6 +246,32 @@ def view(args):
     _, info = env.rollout(np.asarray(result["parameters"]))
     print(json.dumps(info, indent=2))
     env.close()
+
+
+def evaluate(args):
+    result = json.loads(Path(args.policy).read_text(encoding='utf-8'))
+    tread = args.tread if args.tread is not None else result['tread_m']
+    rise = args.rise if args.rise is not None else result['rise_m']
+    steps = args.steps if args.steps is not None else result['steps']
+    env = StairEnv(tread, rise, steps, args.seconds)
+    try:
+        trials = [env.rollout(np.asarray(result['parameters'], dtype=float))[1] for _ in range(args.trials)]
+    finally:
+        env.close()
+    required_progress = -START_X + steps * tread + .15
+    report = {
+        'policy': Path(args.policy).as_posix(), 'rise_m': rise,
+        'tread_m': tread, 'steps': steps, 'seconds': args.seconds,
+        'required_progress_m': round(required_progress, 3),
+        'repeat_trials': trials,
+        'full_traverse_rate': sum(t['progress_m'] >= required_progress and not t['fallen'] for t in trials) / len(trials),
+        'caveat': 'Deterministic simulation screening only. Horizontal progress does not certify full-foot support, robustness, hardware torque or stair-climbing acceptance.',
+    }
+    if args.output:
+        output = Path(args.output)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps(report, indent=2), encoding='utf-8')
+    print(json.dumps(report, indent=2))
 
 
 def record(args):
@@ -262,7 +310,25 @@ def main():
     record_parser.add_argument("--steps", type=int)
     record_parser.add_argument("--seconds", type=float, default=12)
     record_parser.set_defaults(func=record)
+    evaluate_parser = sub.add_parser('evaluate', help='headless repeated policy evaluation; no training')
+    evaluate_parser.add_argument('--policy', default=str(ROOT / 'trained_gait.json'))
+    evaluate_parser.add_argument('--tread', type=float)
+    evaluate_parser.add_argument('--rise', type=float)
+    evaluate_parser.add_argument('--steps', type=int)
+    evaluate_parser.add_argument('--seconds', type=float, default=8)
+    evaluate_parser.add_argument('--trials', type=int, default=5)
+    evaluate_parser.add_argument('--output')
+    evaluate_parser.set_defaults(func=evaluate)
     args = parser.parse_args()
+    for field in ('tread', 'rise', 'seconds'):
+        value = getattr(args, field, None)
+        if value is not None and (not math.isfinite(value) or value <= 0):
+            parser.error(f'--{field} must be finite and positive')
+    for field in ('steps', 'generations', 'population', 'trials'):
+        value = getattr(args, field, None)
+        minimum = 2 if field == 'population' else 1
+        if value is not None and value < minimum:
+            parser.error(f'--{field} must be at least {minimum}')
     args.func(args)
 
 

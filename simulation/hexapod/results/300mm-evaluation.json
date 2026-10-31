@@ -1,0 +1,52 @@
+{
+  "policy": "simulation/hexapod/results/300mm-search-smoke.json",
+  "rise_m": 0.3,
+  "tread_m": 0.3,
+  "steps": 3,
+  "seconds": 8.0,
+  "required_progress_m": 1.5,
+  "repeat_trials": [
+    {
+      "progress_m": 0.137,
+      "base_height_m": 0.288,
+      "pitch_rad": 0.002,
+      "roll_rad": 0.055,
+      "sim_seconds": 8.0,
+      "fallen": false
+    },
+    {
+      "progress_m": 0.137,
+      "base_height_m": 0.288,
+      "pitch_rad": 0.002,
+      "roll_rad": 0.055,
+      "sim_seconds": 8.0,
+      "fallen": false
+    },
+    {
+      "progress_m": 0.137,
+      "base_height_m": 0.288,
+      "pitch_rad": 0.002,
+      "roll_rad": 0.055,
+      "sim_seconds": 8.0,
+      "fallen": false
+    },
+    {
+      "progress_m": 0.137,
+      "base_height_m": 0.288,
+      "pitch_rad": 0.002,
+      "roll_rad": 0.055,
+      "sim_seconds": 8.0,
+      "fallen": false
+    },
+    {
+      "progress_m": 0.137,
+      "base_height_m": 0.288,
+      "pitch_rad": 0.002,
+      "roll_rad": 0.055,
+      "sim_seconds": 8.0,
+      "fallen": false
+    }
+  ],
+  "full_traverse_rate": 0.0,
+  "caveat": "Deterministic simulation screening only. Horizontal progress does not certify full-foot support, robustness, hardware torque or stair-climbing acceptance."
+}

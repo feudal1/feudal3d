@@ -1,5 +1,7 @@
 # 六足蜘蛛机器人详细结构模型
 
+可直接打开的仓库模型快照及完整源码索引见[六足机器人入口](../examples/hexapod/README.md)，训练环境、命令及300毫米工况短搜索记录见[仿真训练说明](../simulation/hexapod/README.md)。短搜索尚未通过爬梯。
+
 生成普通 Feudal3D 项目，通过「最近项目」打开，不在应用内增加模型专用入口。
 
 ```powershell
