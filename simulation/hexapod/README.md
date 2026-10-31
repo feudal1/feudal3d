@@ -1,9 +1,11 @@
 # Hexapod stair simulation
 
-This MuJoCo prototype models the concept as a free 4.2 kg chassis, six legs,
-three position-controlled joints per leg (18 actuators), contact feet, and a
-configurable box staircase. The passive mid-shin splice plates in the CAD
-assembly do not add joints.
+The MuJoCo model follows the Feudal3D hexapod layout: six CAD hip anchors and
+heading angles, a 370 x 200 mm central chassis, 175 mm upper links, and 302 mm
+lower links. The CAD's forward (-Y) direction is rotated to world +X to keep
+the stair run visible. It uses three position-controlled joints per leg (18
+actuators), contact feet, and a configurable box staircase. Link solids are
+capsule approximations; the passive mid-shin splice plates do not add joints.
 
 The default 0.30 m value is stair tread depth. Stair rise is a separate value
 and defaults to 0.12 m because the initial request did not specify it. Model

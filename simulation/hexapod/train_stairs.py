@@ -16,12 +16,15 @@ import numpy as np
 
 
 ROOT = Path(__file__).resolve().parent
-LEGS = ((.13, -.11, -.7, -1), (0, -.13, -math.pi/2, -1), (-.13, -.11, -math.pi+.7, -1),
-        (.13, .11, .7, 1), (0, .13, math.pi/2, 1), (-.13, .11, math.pi-.7, 1))
-UPPER, LOWER = 0.16, 0.302
-HIP_HOME, KNEE_HOME = 0.35, 0.55
-BODY_Z = 0.52
-START_X = -0.75
+CAD_LEGS = ((-.130, -.118, -2.55, -1), (-.132, 0, math.pi, -1), (-.130, .118, 2.55, -1),
+            (.130, -.118, -.59, 1), (.132, 0, 0, 1), (.130, .118, .59, 1))
+# Rotate the CAD's forward (-Y) axis to world +X so the stair run stays easy to inspect.
+LEGS = tuple((-y, x, yaw + math.pi / 2, side) for x, y, yaw, side in CAD_LEGS)
+UPPER = 0.175
+LOWER_HORIZONTAL, LOWER_VERTICAL = 0.147, -0.263
+LOWER = math.hypot(LOWER_HORIZONTAL, LOWER_VERTICAL)
+BODY_Z = 0.245
+START_X = -0.45
 
 
 def xml_model(tread: float, rise: float, steps: int) -> str:
@@ -32,32 +35,33 @@ def xml_model(tread: float, rise: float, steps: int) -> str:
         terrain.append(f'<geom name="step{i}" type="box" pos="{x0+tread/2:.4f} 0 {z/2:.4f}" size="{tread/2:.4f} 1.2 {z/2:.4f}" rgba=".62 .64 .61 1"/>')
     legs = []
     for i, (x, y, yaw_home, side) in enumerate(LEGS):
-        hip0, knee0 = HIP_HOME, KNEE_HOME
         legs.append(f'''
-        <body name="leg{i}_yaw" pos="{x} {y} 0">
-          <joint name="leg{i}_yaw_j" type="hinge" axis="0 0 1" range="-3.14 3.14" ref="{yaw_home:.3f}" damping=".4"/>
-          <geom type="cylinder" size=".035 .035" pos="0 0 0" mass=".12" rgba=".82 .36 .13 1"/>
-          <body name="leg{i}_upper" pos="0 0 0">
-            <joint name="leg{i}_hip_j" type="hinge" axis="0 1 0" range="-1.25 1.25" ref="{hip0:.3f}" damping=".7"/>
-            <geom type="capsule" fromto="0 0 0 0 0 {-UPPER:.5f}" size=".022" mass=".22" rgba=".25 .31 .36 1"/>
-            <body name="leg{i}_lower" pos="0 0 {-UPPER:.5f}">
-              <joint name="leg{i}_knee_j" type="hinge" axis="0 1 0" range="-0.5 1.5" ref="{knee0:.3f}" damping=".65"/>
-              <geom type="capsule" fromto="0 0 0 0 0 {-LOWER:.5f}" size=".018" mass=".27" rgba=".32 .38 .42 1"/>
-              <geom name="foot{i}" type="sphere" pos="0 0 {-LOWER:.5f}" size=".038" mass=".08" friction="1.1 .02 .002" rgba=".18 .22 .21 1"/>
+        <body name="leg{i}_yaw" pos="{x} {y} -.051" euler="0 0 {yaw_home:.5f}">
+          <joint name="leg{i}_yaw_j" type="hinge" axis="0 0 1" range="-.9 .9" damping=".35"/>
+          <geom type="box" size=".024 .018 .023" mass=".07" rgba=".82 .36 .13 1"/>
+          <body name="leg{i}_upper" pos=".060 0 .056">
+            <joint name="leg{i}_hip_j" type="hinge" axis="0 1 0" range="-.9 .9" damping=".55"/>
+            <geom type="box" size=".024 .018 .023" mass=".07" rgba=".82 .36 .13 1"/>
+            <geom type="capsule" fromto="0 0 0 {UPPER:.5f} 0 .04100" size=".022" mass=".18" rgba=".25 .31 .36 1"/>
+            <body name="leg{i}_lower" pos="{UPPER:.5f} 0 .04100">
+              <joint name="leg{i}_knee_j" type="hinge" axis="0 1 0" range="-.8 .8" damping=".5"/>
+              <geom type="box" size=".024 .018 .023" mass=".07" rgba=".82 .36 .13 1"/>
+              <geom type="capsule" fromto="0 0 0 {LOWER_HORIZONTAL:.5f} 0 {LOWER_VERTICAL:.5f}" size=".018" mass=".23" rgba=".32 .38 .42 1"/>
+              <geom name="foot{i}" type="sphere" pos="{LOWER_HORIZONTAL:.5f} 0 {LOWER_VERTICAL:.5f}" size=".032" mass=".05" friction="1.1 .02 .002" rgba=".18 .22 .21 1"/>
             </body>
           </body>
         </body>''')
     actuators = []
     for i in range(6):
         for joint, effort in (("yaw", 6), ("hip", 15), ("knee", 15)):
-            actuators.append(f'<position name="leg{i}_{joint}_servo" joint="leg{i}_{joint}_j" kp="35" kv="3" ctrlrange="-3.14 3.14" forcerange="{-effort} {effort}"/>')
+            actuators.append(f'<position name="leg{i}_{joint}_servo" joint="leg{i}_{joint}_j" kp="30" kv="2.5" ctrlrange="-.9 .9" forcerange="{-effort} {effort}"/>')
     return f'''<mujoco model="hexapod_stairs">
       <compiler angle="radian" autolimits="true"/><option timestep=".003" gravity="0 0 -9.81" integrator="implicitfast"/><size njmax="3000" nconmax="1000"/>
       <default><joint armature=".02"/><geom condim="3" friction=".9 .02 .002" solref=".006 1" solimp=".95 .99 .001"/></default>
       <visual><global offwidth="1280" offheight="800"/><quality shadowsize="2048"/><map znear=".01" zfar="30"/></visual>
       <worldbody><light pos="0 -2 5" dir="0 .3 -1" diffuse=".8 .8 .8"/><camera name="overview" pos="-1.6 -2.6 1.5" xyaxes=".86 -.51 0 .21 .35 .91"/>
       {''.join(terrain)}
-      <body name="torso" pos="-.25 0 {BODY_Z}"><camera name="tracking" pos="-1.1 -2.0 1.1" xyaxes=".86 -.51 0 .21 .35 .91"/><freejoint name="torso_free"/><geom name="chassis" type="box" size=".22 .16 .055" mass="4.2" rgba=".78 .81 .83 1"/><geom type="box" size=".035 .025 .018" pos=".19 0 .06" mass=".01" rgba=".19 .48 .62 1"/>{''.join(legs)}</body>
+      <body name="torso" pos="-.25 0 {BODY_Z}"><camera name="tracking" pos="-1.1 -2.0 1.1" xyaxes=".86 -.51 0 .21 .35 .91"/><freejoint name="torso_free"/><geom name="chassis" type="box" size=".185 .10 .035" mass="4.2" rgba=".78 .81 .83 1"/><geom type="box" size=".045 .018 .025" pos=".04 0 .095" mass=".02" rgba=".19 .48 .62 1"/><geom type="box" size=".03 .03 .025" pos=".04 0 .13" mass=".01" rgba=".82 .36 .13 1"/>{''.join(legs)}</body>
       </worldbody><actuator>{''.join(actuators)}</actuator>
     </mujoco>'''
 
@@ -90,13 +94,8 @@ class StairEnv:
         phases = params[:6]
         hip_amp, knee_amp, yaw_amp, freq, lift = params[6:]
         # Reflected initial joint angles match the symmetric CAD pose.
-        for i, (_, _, yaw_home, _) in enumerate(LEGS):
-            self.data.qpos[self.qpos[3*i]] = yaw_home
-            self.data.qpos[self.qpos[3*i+1]] = HIP_HOME
-            self.data.qpos[self.qpos[3*i+2]] = KNEE_HOME
-            self.data.ctrl[3*i] = yaw_home
-            self.data.ctrl[3*i+1] = HIP_HOME
-            self.data.ctrl[3*i+2] = KNEE_HOME
+        self.data.qpos[self.qpos] = 0
+        self.data.ctrl[:] = 0
         mujoco.mj_forward(self.model, self.data)
         settle_steps = round(.5 / self.model.opt.timestep)
         for _ in range(settle_steps):
@@ -116,13 +115,13 @@ class StairEnv:
         for k in range(self.nstep):
             t = k * self.model.opt.timestep
             ramp = min(1.0, t / .8)
-            for i, (_, _, yaw_home, side) in enumerate(LEGS):
+            for i, (_, _, _, side) in enumerate(LEGS):
                 phase = 2 * math.pi * freq * t + phases[i]
                 swing = math.sin(phase)
                 stance = max(0, math.cos(phase))
-                self.data.ctrl[3*i] = np.clip(yaw_home + ramp * yaw_amp * swing * side, -3.14, 3.14)
-                self.data.ctrl[3*i+1] = HIP_HOME + ramp * hip_amp * swing
-                self.data.ctrl[3*i+2] = KNEE_HOME + ramp * (knee_amp * max(0, swing) + lift * stance)
+                self.data.ctrl[3*i] = np.clip(ramp * yaw_amp * swing * side, -.9, .9)
+                self.data.ctrl[3*i+1] = ramp * hip_amp * swing
+                self.data.ctrl[3*i+2] = ramp * (knee_amp * max(0, swing) + lift * stance)
             mujoco.mj_step(self.model, self.data)
             if writer and (k % frame_period == 0 or k == self.nstep - 1):
                 self.renderer.update_scene(self.data, camera="overview")
@@ -139,7 +138,7 @@ class StairEnv:
                 mujoco.mju_quat2Mat(frame_rotation, self.data.qpos[self.base+3:self.base+7])
                 frame_pitch = abs(math.asin(float(np.clip(-frame_rotation[6], -1, 1))))
                 frame_roll = abs(math.atan2(float(frame_rotation[7]), float(frame_rotation[8])))
-                state = "fall risk" if self.data.qpos[self.base+2] < .35 or max(frame_pitch, frame_roll) > .9 else "moving"
+                state = "fall risk" if self.data.qpos[self.base+2] < .1 or max(frame_pitch, frame_roll) > .9 else "moving"
                 draw.text((24, 20), f"MuJoCo  |  tread {self.tread*1000:.0f} mm  |  rise {self.rise*1000:.0f} mm  |  {self.steps} steps", font=overlay_font, fill=(255, 255, 255), stroke_width=2, stroke_fill=(20, 25, 28))
                 draw.text((24, 50), f"t={t:.1f}s   progress={progress:.2f}m   {state}", font=overlay_font, fill=(255, 255, 255), stroke_width=2, stroke_fill=(20, 25, 28))
                 frame = np.asarray(image)
@@ -154,7 +153,7 @@ class StairEnv:
             current_pitch = abs(math.asin(float(np.clip(-current_rotation[6], -1, 1))))
             current_roll = abs(math.atan2(float(current_rotation[7]), float(current_rotation[8])))
             current_z = float(self.data.qpos[self.base+2])
-            if current_z < .35 or current_z > 1.2 or max(current_pitch, current_roll) > .9:
+            if current_z < .1 or current_z > .75 or max(current_pitch, current_roll) > .9:
                 fall_event = True
                 break
         x, z = float(self.data.qpos[self.base]), float(self.data.qpos[self.base+2])
@@ -164,7 +163,7 @@ class StairEnv:
         pitch = abs(math.asin(float(np.clip(-rot[6], -1, 1))))
         roll = abs(math.atan2(float(rot[7]), float(rot[8])))
         time_used = k * self.model.opt.timestep
-        fallen = fall_event or z < .35 or z > 1.2 or pitch > .9 or roll > .9
+        fallen = fall_event or z < .1 or z > .75 or pitch > .9 or roll > .9
         climb_reward = sum(
             max(0.0, min(z - BODY_Z, step * self.rise * .7))
             for step in range(1, self.steps + 1)
