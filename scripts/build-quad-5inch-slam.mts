@@ -18,9 +18,9 @@ project.sourcePath = output;
 project.capturedAt = Date.now();
 project.warnings = [
   "5寸碳纤维X机架为布局概念，220mm电机对角距、3mm中心板/5mm机臂均待所选机架实物核对。",
-  "2207电机、5寸桨、30.5mm飞塔与电池均为几何占位；飞塔目标为H7飞控+6S 60A四合一电调，电调品牌/固件/持续电流及电池参数需按电机桨叶测试表确认，不是采购清单。",
+  "2207电机、5寸桨、30.5mm飞塔与电池均为几何占位；飞塔按功能与性价比选型：优先确认ArduPilot/MAVLink兼容、UART数量、气压计/电流检测等实用功能，MCU无需追高；电调目标为6S约55-60A四合一，最终按电机桨叶测试表确认，不是采购清单。",
   "树莓派4板卡按85×56mm示意。双目相机按50×24mm、36mm基线示意，均为安装占位；相机硬件同步、标定参数、UVC格式与算法兼容性待选型确认。",
-  "飞控改为通用30.5mm高性能H7飞塔布局位，替代AET专用托架/飞控；保留独立MAVLink数传。飞塔仍需焊接电池输入与4路电机线。SLAM视频链路规划为双目相机→树莓派4→地面电脑。",
+  "飞控改为通用30.5mm多功能飞控布局位，替代AET专用托架/飞控；保留独立MAVLink数传。选型需确认飞控固件支持MAVLink及SLAM定位输入/控制链路，并留够串口。飞塔仍需焊接电池输入与4路电机线。SLAM视频链路规划为双目相机→树莓派4→地面电脑。",
   "此布局替代3寸/无SLAM旧方案用于评估；请勿按旧采购表采购动力件。",
 ];
 project.purchased = [];
@@ -133,8 +133,8 @@ parts["feudal3d:四合一电调|默认"].nativeBodies = [boxPart(
   36, 36, 4, "#303c45",
   [[-15.25, -15.25], [15.25, -15.25], [-15.25, 15.25], [15.25, 15.25]],
 )];
-parts["feudal3d:H7飞控|默认"] = { nativeBodies: [boxPart(
-  "30.5mm高性能H7飞控包络（具体MCU/接口待选型）",
+parts["feudal3d:多功能飞控|默认"] = { nativeBodies: [boxPart(
+  "30.5mm多功能飞控包络（固件/接口按性价比选型）",
   30.5, 30.5, 1.6, "#276c75",
   [[-15.25, -15.25], [15.25, -15.25], [-15.25, 15.25], [15.25, 15.25]],
 )] };
@@ -172,9 +172,9 @@ for (const component of project.components) {
   } else if (component.path === "feudal3d:20mm软安装柱") {
     positions.set(component.id, [0, 0, -0.003]);
   } else if (component.path === "feudal3d:AET-H743-BASIC飞控") {
-    component.id = "H7飞控-1";
-    component.name = "H7飞控-1";
-    component.path = "feudal3d:H7飞控";
+    component.id = "多功能飞控-1";
+    component.name = "多功能飞控-1";
+    component.path = "feudal3d:多功能飞控";
     positions.set(component.id, [0, 0, 0.006]);
   } else if (component.path === "feudal3d:AET+70 GPS模块") {
     positions.set(component.id, [-0.028, 0, 0.026]);
