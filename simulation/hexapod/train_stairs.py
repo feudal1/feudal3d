@@ -13,9 +13,11 @@ import time
 import platform
 from datetime import datetime, timezone
 from importlib.metadata import version
+from concurrent.futures import ProcessPoolExecutor
 
 import mujoco
 import numpy as np
+from terrain_gait import TerrainGait, NAMES as TERRAIN_NAMES, MEAN as TERRAIN_MEAN, SCALE as TERRAIN_SCALE, LOW as TERRAIN_LOW, HIGH as TERRAIN_HIGH
 
 
 ROOT = Path(__file__).resolve().parent
@@ -30,12 +32,13 @@ BODY_Z = 0.245
 START_X = -0.45
 
 
-def xml_model(tread: float, rise: float, steps: int) -> str:
+def xml_model(tread: float, rise: float, steps: int, landing: float = 0.) -> str:
     terrain = ['<geom name="ground" type="plane" size="20 5 .1" pos="0 0 -.02" rgba=".42 .45 .43 1"/>']
     for i in range(steps):
         x0 = i * tread
         z = (i + 1) * rise
-        terrain.append(f'<geom name="step{i}" type="box" pos="{x0+tread/2:.4f} 0 {z/2:.4f}" size="{tread/2:.4f} 1.2 {z/2:.4f}" rgba=".62 .64 .61 1"/>')
+        length = tread + (landing if i == steps-1 else 0.)
+        terrain.append(f'<geom name="step{i}" type="box" pos="{x0+length/2:.4f} 0 {z/2:.4f}" size="{length/2:.4f} 1.2 {z/2:.4f}" rgba=".62 .64 .61 1"/>')
     legs = []
     for i, (x, y, yaw_home, side) in enumerate(LEGS):
         legs.append(f'''
@@ -70,11 +73,13 @@ def xml_model(tread: float, rise: float, steps: int) -> str:
 
 
 class StairEnv:
-    def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None):
-        self.model = mujoco.MjModel.from_xml_string(xml_model(tread, rise, steps))
+    def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None, landing: float = 0.):
+        self.model = mujoco.MjModel.from_xml_string(xml_model(tread, rise, steps, landing))
         self.data = mujoco.MjData(self.model)
         self.seconds, self.render = seconds, render
         self.tread, self.rise, self.steps = tread, rise, steps
+        self.landing = landing
+        self.step_ids = {self.model.geom(f'step{i}').id: i+1 for i in range(steps)}
         # Three 300 mm risers reach 0.9 m: the legacy absolute 0.75 m
         # ceiling incorrectly treated a valid high position as a fall.
         self.height_ceiling = steps * rise + .75
@@ -85,6 +90,7 @@ class StairEnv:
         self.nstep = max(1, round(seconds / self.model.opt.timestep))
         self.qpos = [self.model.joint(f"leg{i}_{j}_j").qposadr[0] for i in range(6) for j in ("yaw", "hip", "knee")]
         self.qvel = [self.model.joint(f"leg{i}_{j}_j").dofadr[0] for i in range(6) for j in ("yaw", "hip", "knee")]
+        self.foot_ids = np.array([self.model.geom(f"foot{i}").id for i in range(6)])
         self.base = self.model.joint("torso_free").qposadr[0]
         if render:
             from mujoco import viewer
@@ -93,14 +99,16 @@ class StairEnv:
             self.renderer = mujoco.Renderer(self.model, height=720, width=640)
             self.tracking_renderer = mujoco.Renderer(self.model, height=720, width=640)
 
-    def rollout(self, params: np.ndarray) -> tuple[float, dict]:
-        if params.shape != (11,) or not np.isfinite(params).all():
-            raise ValueError('Expected 11 finite gait parameters')
+    def rollout(self, params: np.ndarray, terrain=False) -> tuple[float, dict]:
+        expected = len(TERRAIN_NAMES) if terrain else 11
+        if params.shape != (expected,) or not np.isfinite(params).all():
+            raise ValueError(f'Expected {expected} finite gait parameters')
         mujoco.mj_resetData(self.model, self.data)
         self.data.qpos[self.base:self.base+3] = [START_X, 0, BODY_Z]
         self.data.qpos[self.base+3:self.base+7] = [1, 0, 0, 0]
-        phases = params[:6]
-        hip_amp, knee_amp, yaw_amp, freq, lift = params[6:]
+        if not terrain:
+            phases = params[:6]
+            hip_amp, knee_amp, yaw_amp, freq, lift = params[6:]
         # Reflected initial joint angles match the symmetric CAD pose.
         self.data.qpos[self.qpos] = 0
         self.data.ctrl[:] = 0
@@ -109,6 +117,7 @@ class StairEnv:
         for _ in range(settle_steps):
             mujoco.mj_step(self.model, self.data)
         start_x = float(self.data.qpos[self.base])
+        gait = TerrainGait(self, params, LEGS) if terrain else None
         writer = None
         frame_period = max(1, round(1 / (30 * self.model.opt.timestep)))
         overlay_font = None
@@ -120,17 +129,48 @@ class StairEnv:
             writer = imageio_ffmpeg.write_frames(self.record_path, (1280, 720), fps=30, codec="libx264", pix_fmt_in="rgb24", pix_fmt_out="yuv420p", output_params=["-crf", "18", "-movflags", "+faststart"])
             writer.send(None)
         fall_event = False
+        max_supported_step = 0
+        max_feet_on_steps = 0
+        success_hold = 0.
+        max_success_hold = 0.
+        supported = {}
+        max_lateral = 0.
+        max_base_x = start_x
         for k in range(self.nstep):
             t = k * self.model.opt.timestep
-            ramp = min(1.0, t / .8)
-            for i, (_, _, _, side) in enumerate(LEGS):
-                phase = 2 * math.pi * freq * t + phases[i]
-                swing = math.sin(phase)
-                stance = max(0, math.cos(phase))
-                self.data.ctrl[3*i] = np.clip(ramp * yaw_amp * swing * side, -.9, .9)
-                self.data.ctrl[3*i+1] = ramp * hip_amp * swing
-                self.data.ctrl[3*i+2] = ramp * (knee_amp * max(0, swing) + lift * stance)
+            if terrain:
+                if k % 5 == 0:
+                    self.data.ctrl[:] = gait.control(t)
+            else:
+                ramp = min(1.0, t / .8)
+                for i, (_, _, _, side) in enumerate(LEGS):
+                    phase = 2 * math.pi * freq * t + phases[i]
+                    swing = math.sin(phase)
+                    stance = max(0, math.cos(phase))
+                    self.data.ctrl[3*i] = np.clip(ramp * yaw_amp * swing * side, -.9, .9)
+                    self.data.ctrl[3*i+1] = ramp * hip_amp * swing
+                    self.data.ctrl[3*i+2] = ramp * (knee_amp * max(0, swing) + lift * stance)
             mujoco.mj_step(self.model, self.data)
+            if k % 10 == 0:
+                supported = self.top_supports()
+                max_feet_on_steps = max(max_feet_on_steps, len(supported))
+                levels = list(supported.values())
+                for level in range(1, self.steps+1):
+                    if sum(v >= level for v in levels) >= 3 and self.data.qpos[self.base] > (level-1)*self.tread+.04:
+                        max_supported_step = max(max_supported_step, level)
+                max_lateral = max(max_lateral, abs(float(self.data.qpos[self.base+1])))
+                max_base_x = max(max_base_x, float(self.data.qpos[self.base]))
+                feet_x = self.data.geom_xpos[self.foot_ids, 0]
+                all_on_top = (np.min(feet_x) > (self.steps-1)*self.tread+.04
+                              and np.max(feet_x) < self.steps*self.tread+self.landing-.04
+                              and np.max(np.abs(self.data.geom_xpos[self.foot_ids, 1])) < 1.16
+                              and np.min(self.data.geom_xpos[self.foot_ids, 2]) > self.steps*self.rise+.012
+                              and len(levels) >= 3 and min(levels) == self.steps)
+                if all_on_top and self.data.qpos[self.base] > (self.steps-1)*self.tread+.25:
+                    success_hold += 10*self.model.opt.timestep
+                    max_success_hold = max(max_success_hold, success_hold)
+                else:
+                    success_hold = 0.
             if writer and (k % frame_period == 0 or k == self.nstep - 1):
                 self.renderer.update_scene(self.data, camera="overview")
                 frame = self.renderer.render()
@@ -166,58 +206,143 @@ class StairEnv:
             if current_z < .1 or current_z > self.height_ceiling or max(current_pitch, current_roll) > .9:
                 fall_event = True
                 break
+            if terrain and abs(float(self.data.qpos[self.base+1])) > .60:
+                fall_event = True
+                break
+            if max_success_hold >= 1.:
+                break
         x, z = float(self.data.qpos[self.base]), float(self.data.qpos[self.base+2])
         quat = self.data.qpos[self.base+3:self.base+7]
         rot = np.empty(9)
         mujoco.mju_quat2Mat(rot, quat)
         pitch = abs(math.asin(float(np.clip(-rot[6], -1, 1))))
         roll = abs(math.atan2(float(rot[7]), float(rot[8])))
-        time_used = k * self.model.opt.timestep
+        time_used = (k+1) * self.model.opt.timestep
         fallen = fall_event or z < .1 or z > self.height_ceiling or pitch > .9 or roll > .9
-        climb_reward = sum(
-            max(0.0, min(z - BODY_Z, step * self.rise * .7))
-            for step in range(1, self.steps + 1)
-            if x > (step - 1) * self.tread + .08
-        )
+        climb_reward = sum(max(0.0, min(z-BODY_Z, step*self.rise*.7))
+                           for step in range(1, self.steps+1)
+                           if x > (step-1)*self.tread+.08)
         score = (x - start_x) + 6 * climb_reward + .2 * min(z, .5) - 1.5 * pitch - 1.5 * roll - max(0, .30-z) * 4 - (3 if fallen else 0)
-        info = {"progress_m": round(x-start_x, 3), "base_height_m": round(z, 3), "pitch_rad": round(pitch, 3), "roll_rad": round(roll, 3), "sim_seconds": round(time_used, 2), "fallen": fallen}
+        if terrain:
+            score = (max_base_x-start_x + 1.5*max_supported_step + .15*max_feet_on_steps
+                     + .7*min(max(0., z-BODY_Z), self.steps*self.rise)
+                     - .7*max_lateral - .6*pitch - .8*roll - (2 if fallen else 0)
+                     + (10 if max_success_hold >= 1. and not fallen else 0))
+        info = {"progress_m": round(x-start_x, 3), "base_height_m": round(z, 3), "pitch_rad": round(pitch, 3), "roll_rad": round(roll, 3), "max_supported_step": int(max_supported_step), "max_feet_on_steps": int(max_feet_on_steps), "success": bool(max_success_hold >= 1. and not fallen), "top_support_hold_s": round(max_success_hold, 3), "lateral_m": round(float(self.data.qpos[self.base+1]), 3), "sim_seconds": round(time_used, 2), "fallen": bool(fallen)}
         if writer:
             writer.close()
             self.renderer.close()
             self.tracking_renderer.close()
         return score, info
 
+    def top_supports(self):
+        """Actual loaded foot contacts on horizontal step tops, excluding risers."""
+        supports = {}
+        for index, contact in enumerate(self.data.contact):
+            a, b = int(contact.geom1), int(contact.geom2)
+            if a in self.step_ids and b in self.foot_ids:
+                step, foot = a, b
+            elif b in self.step_ids and a in self.foot_ids:
+                step, foot = b, a
+            else:
+                continue
+            level = self.step_ids[step]
+            if abs(contact.frame[2]) < .9 or abs(contact.pos[2]-level*self.rise) > .015:
+                continue
+            force = np.zeros(6)
+            mujoco.mj_contactForce(self.model, self.data, index, force)
+            if force[0] > 1.:
+                supports[foot] = level
+        return supports
+
     def close(self):
         if self.viewer:
             self.viewer.close()
 
 
+_WORKER_ENV = None
+
+
+def _init_search_worker(tread, rise, steps, seconds, landing=0.):
+    global _WORKER_ENV
+    _WORKER_ENV = StairEnv(tread, rise, steps, seconds, landing=landing)
+
+
+def _search_rollout(parameters):
+    params, terrain = parameters
+    score, info = _WORKER_ENV.rollout(params, terrain=terrain)
+    return score, params, info
+
+
+def _save_json(path, result):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + '.tmp')
+    temporary.write_text(json.dumps(result, indent=2), encoding='utf-8')
+    temporary.replace(path)
+
+
 def train(args):
-    env = StairEnv(args.tread, args.rise, args.steps, args.seconds)
+    terrain = args.method == 'terrain'
+    env = StairEnv(args.tread, args.rise, args.steps, args.seconds, landing=args.landing)
     rng = np.random.default_rng(args.seed)
     mean = np.array([0, math.pi, 0, math.pi, math.pi, 0, .45, .5, .35, .7, .22], dtype=float)
     # Compact search over 11 gait values: 6 leg phases, three amplitudes, frequency, stance lift.
     scale = np.array([.45]*6 + [.3, .3, .22, .25, .18])
+    if terrain:
+        mean, scale = TERRAIN_MEAN.copy(), TERRAIN_SCALE.copy()
     best = (-1e9, None, None)
+    history = []
+    if args.resume:
+        previous = json.loads(Path(args.resume).read_text(encoding='utf-8'))
+        if previous.get('controller', 'sine') != args.method:
+            raise ValueError('Resume controller type does not match --method')
+        mean = np.asarray(previous['parameters'], dtype=float)
+        if mean.shape != ((len(TERRAIN_NAMES) if terrain else 11),) or not np.isfinite(mean).all():
+            raise ValueError('Resume policy parameter count does not match controller')
+        score, info = env.rollout(mean, terrain=terrain)
+        best = (score, mean.copy(), info)
+    pool = ProcessPoolExecutor(max_workers=args.workers, initializer=_init_search_worker,
+                               initargs=(args.tread, args.rise, args.steps, args.seconds, args.landing)) if args.workers > 1 else None
+    started = time.monotonic()
     for generation in range(args.generations):
         candidates = mean + rng.normal(size=(args.population, len(mean))) * scale
-        candidates[:, :6] = np.mod(candidates[:, :6], 2*math.pi)
-        candidates[:, 6:9] = np.clip(candidates[:, 6:9], .03, .8)
-        candidates[:, 9] = np.clip(candidates[:, 9], .35, 1.8)
-        candidates[:, 10] = np.clip(candidates[:, 10], 0, .45)
-        outcomes = []
-        for p in candidates:
-            score, info = env.rollout(p)
-            outcomes.append((score, p, info))
+        if terrain:
+            candidates = np.clip(candidates, TERRAIN_LOW, TERRAIN_HIGH)
+        else:
+            candidates[:, :6] = np.mod(candidates[:, :6], 2*math.pi)
+            candidates[:, 6:9] = np.clip(candidates[:, 6:9], .03, .8)
+            candidates[:, 9] = np.clip(candidates[:, 9], .35, 1.8)
+            candidates[:, 10] = np.clip(candidates[:, 10], 0, .45)
+        if best[1] is not None:
+            candidates[0] = best[1]
+        if pool:
+            outcomes = list(pool.map(_search_rollout, ((p, terrain) for p in candidates)))
+        else:
+            outcomes = []
+            for p in candidates:
+                score, info = env.rollout(p, terrain=terrain)
+                outcomes.append((score, p, info))
         outcomes.sort(key=lambda x: x[0], reverse=True)
         elite = outcomes[:max(2, args.population//5)]
         mean = np.mean([x[1] for x in elite], axis=0)
-        mean[:6] = np.angle(np.mean(np.exp(1j*np.array([x[1][:6] for x in elite])), axis=0)) % (2*math.pi)
-        scale *= .88
+        if terrain:
+            scale = np.maximum(.6*scale+.4*np.std([x[1] for x in elite], axis=0), TERRAIN_SCALE*.15)
+        else:
+            mean[:6] = np.angle(np.mean(np.exp(1j*np.array([x[1][:6] for x in elite])), axis=0)) % (2*math.pi)
+            scale *= .88
         if outcomes[0][0] > best[0]: best = outcomes[0]
+        history.append({'generation': generation + 1, 'best_score': float(best[0]),
+                        **best[2], 'elapsed_seconds': round(time.monotonic() - started, 1)})
+        _save_json(args.output, {'status': 'training', 'parameters': best[1].tolist(),
+                   'score': float(best[0]), 'tread_m': args.tread, 'rise_m': args.rise,
+                   'steps': args.steps, 'landing_m': args.landing, 'controller': args.method,
+                   'start_x_m': START_X, 'history': history})
         print(f"generation {generation+1}/{args.generations}: best_score={best[0]:.3f} progress={best[2]['progress_m']:.3f}m fallen={best[2]['fallen']}", flush=True)
+    if pool:
+        pool.shutdown()
     score, params, _ = best
-    final_rolls = [env.rollout(params)[1] for _ in range(5)]
+    final_rolls = [env.rollout(params, terrain=terrain)[1] for _ in range(5)]
     start_x = START_X
     required_progress = -start_x + args.steps * args.tread + .15
     result = {"score": round(float(score), 4), "parameters": params.tolist(), "start_x_m": START_X, "tread_m": args.tread, "rise_m": args.rise, "steps": args.steps, "required_progress_m": round(required_progress, 3), "repeat_trials": final_rolls, "full_traverse_rate": sum(x["progress_m"] >= required_progress and not x["fallen"] for x in final_rolls)/len(final_rolls), "caveat": "Simulation only. Not a hardware stair-climbing or torque validation."}
@@ -225,6 +350,8 @@ def train(args):
         'method': 'cross-entropy gait parameter search',
         'seed': args.seed, 'generations': args.generations,
         'population': args.population, 'seconds': args.seconds,
+        'workers': args.workers, 'resume_policy': args.resume,
+        'wall_seconds': round(time.monotonic() - started, 2),
         'created_at': datetime.now(timezone.utc).isoformat(),
         'python': platform.python_version(),
         'packages': {name: version(name) for name in ('mujoco', 'numpy')},
@@ -233,17 +360,23 @@ def train(args):
         'tread_depth_user_confirmed': False,
         'metric_note': 'Repeated deterministic rollouts; horizontal progress and fall checks only, not full-foot support or hardware acceptance.',
     }
-    out = Path(args.output)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    result['history'] = history
+    result['controller'] = args.method
+    result['landing_m'] = args.landing
+    result['support_success_rate'] = sum(x['success'] for x in final_rolls)/len(final_rolls)
+    if terrain:
+        result['parameter_names'] = TERRAIN_NAMES
+        result['training']['metric_note'] = 'Success requires all six feet beyond the final riser and at top height, at least three loaded top contacts and one second of sustained support. Known simulated terrain, not SLAM or hardware acceptance.'
+    result['status'] = 'complete'
+    _save_json(args.output, result)
     print(json.dumps(result, indent=2))
     env.close()
 
 
 def view(args):
     result = json.loads(Path(args.policy).read_text(encoding="utf-8"))
-    env = StairEnv(args.tread or result["tread_m"], args.rise or result["rise_m"], args.steps or result["steps"], args.seconds, True)
-    _, info = env.rollout(np.asarray(result["parameters"]))
+    env = StairEnv(args.tread or result["tread_m"], args.rise or result["rise_m"], args.steps or result["steps"], args.seconds, True, landing=result.get('landing_m', 0.))
+    _, info = env.rollout(np.asarray(result["parameters"]), terrain=result.get('controller') == 'terrain')
     print(json.dumps(info, indent=2))
     env.close()
 
@@ -253,15 +386,17 @@ def evaluate(args):
     tread = args.tread if args.tread is not None else result['tread_m']
     rise = args.rise if args.rise is not None else result['rise_m']
     steps = args.steps if args.steps is not None else result['steps']
-    env = StairEnv(tread, rise, steps, args.seconds)
+    env = StairEnv(tread, rise, steps, args.seconds, landing=result.get('landing_m', 0.))
     try:
-        trials = [env.rollout(np.asarray(result['parameters'], dtype=float))[1] for _ in range(args.trials)]
+        trials = [env.rollout(np.asarray(result['parameters'], dtype=float), terrain=result.get('controller') == 'terrain')[1] for _ in range(args.trials)]
     finally:
         env.close()
     required_progress = -START_X + steps * tread + .15
     report = {
         'policy': Path(args.policy).as_posix(), 'rise_m': rise,
         'tread_m': tread, 'steps': steps, 'seconds': args.seconds,
+        'controller': result.get('controller', 'sine'), 'landing_m': result.get('landing_m', 0.),
+        'support_success_rate': sum(t['success'] for t in trials)/len(trials),
         'required_progress_m': round(required_progress, 3),
         'repeat_trials': trials,
         'full_traverse_rate': sum(t['progress_m'] >= required_progress and not t['fallen'] for t in trials) / len(trials),
@@ -276,8 +411,9 @@ def evaluate(args):
 
 def record(args):
     result = json.loads(Path(args.policy).read_text(encoding="utf-8"))
-    env = StairEnv(args.tread or result["tread_m"], args.rise or result["rise_m"], args.steps or result["steps"], args.seconds, record_path=args.output)
-    _, info = env.rollout(np.asarray(result["parameters"]))
+    Path(args.output).parent.mkdir(parents=True, exist_ok=True)
+    env = StairEnv(args.tread or result["tread_m"], args.rise or result["rise_m"], args.steps or result["steps"], args.seconds, record_path=args.output, landing=result.get('landing_m', 0.))
+    _, info = env.rollout(np.asarray(result["parameters"]), terrain=result.get('controller') == 'terrain')
     print(json.dumps({"video": str(Path(args.output).resolve()), **info}, indent=2))
     env.close()
 
@@ -289,10 +425,14 @@ def main():
     train_parser.add_argument("--tread", type=float, default=.30, help="stair tread depth in metres")
     train_parser.add_argument("--rise", type=float, default=.12, help="stair height in metres; tune for intended staircase")
     train_parser.add_argument("--steps", type=int, default=3)
+    train_parser.add_argument('--method', choices=('sine', 'terrain'), default='sine')
+    train_parser.add_argument('--landing', type=float, default=0., help='extra top landing length in metres; an explicit terrain assumption')
     train_parser.add_argument("--seconds", type=float, default=5)
     train_parser.add_argument("--generations", type=int, default=8)
     train_parser.add_argument("--population", type=int, default=20)
     train_parser.add_argument("--seed", type=int, default=7)
+    train_parser.add_argument('--workers', type=int, default=1, help='parallel CPU rollout processes')
+    train_parser.add_argument('--resume', help='start search from an existing policy; re-score in this terrain')
     train_parser.add_argument("--output", default=str(ROOT / "trained_gait.json"))
     train_parser.set_defaults(func=train)
     view_parser = sub.add_parser("view")
@@ -320,11 +460,13 @@ def main():
     evaluate_parser.add_argument('--output')
     evaluate_parser.set_defaults(func=evaluate)
     args = parser.parse_args()
+    if getattr(args, 'landing', 0.) < 0 or not math.isfinite(getattr(args, 'landing', 0.)):
+        parser.error('--landing must be finite and nonnegative')
     for field in ('tread', 'rise', 'seconds'):
         value = getattr(args, field, None)
         if value is not None and (not math.isfinite(value) or value <= 0):
             parser.error(f'--{field} must be finite and positive')
-    for field in ('steps', 'generations', 'population', 'trials'):
+    for field in ('steps', 'generations', 'population', 'trials', 'workers'):
         value = getattr(args, field, None)
         minimum = 2 if field == 'population' else 1
         if value is not None and value < minimum:
