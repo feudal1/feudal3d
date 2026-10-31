@@ -3933,7 +3933,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       rememberProjectPath(saved.path);
       await recordOpen(next, "");
       setRecentOpen(false);
-      setPurchasedOpen(false);
+      setPurchasedOpen(true);
       setModelsOpen(false);
       setTreeOpen(false);
       setMessage(`已载入「${next.name}」：${next.components.length} 个组件，最大打印件 210 mm`);
