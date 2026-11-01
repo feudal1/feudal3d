@@ -73,9 +73,11 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
 
 
 class StairEnv:
-    def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8)):
+    def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), low_reach_cap: float = .40, torque_weight: float = 1.):
         self.model = mujoco.MjModel.from_xml_string(xml_model(tread, rise, steps, landing, efforts, travel))
         self.travel = tuple(travel)
+        self.low_reach_cap = float(low_reach_cap)
+        self.torque_weight = float(torque_weight)
         self.data = mujoco.MjData(self.model)
         self.seconds, self.render = seconds, render
         self.tread, self.rise, self.steps = tread, rise, steps
@@ -137,6 +139,9 @@ class StairEnv:
         supported = {}
         max_lateral = 0.
         max_base_x = start_x
+        force_sum = np.zeros(self.model.nu)
+        force_peak = np.zeros(self.model.nu)
+        force_steps = 0
         for k in range(self.nstep):
             t = k * self.model.opt.timestep
             if terrain:
@@ -152,6 +157,10 @@ class StairEnv:
                     self.data.ctrl[3*i+1] = ramp * hip_amp * swing
                     self.data.ctrl[3*i+2] = ramp * (knee_amp * max(0, swing) + lift * stance)
             mujoco.mj_step(self.model, self.data)
+            force = np.abs(self.data.actuator_force)
+            force_sum += force
+            force_peak = np.maximum(force_peak, force)
+            force_steps += 1
             if k % 10 == 0:
                 supported = self.top_supports()
                 max_feet_on_steps = max(max_feet_on_steps, len(supported))
@@ -225,11 +234,16 @@ class StairEnv:
                            if x > (step-1)*self.tread+.08)
         score = (x - start_x) + 6 * climb_reward + .2 * min(z, .5) - 1.5 * pitch - 1.5 * roll - max(0, .30-z) * 4 - (3 if fallen else 0)
         if terrain:
+            force_mean = force_sum / max(1, force_steps)
             score = (max_base_x-start_x + 1.5*max_supported_step + .15*max_feet_on_steps
                      + .7*min(max(0., z-BODY_Z), self.steps*self.rise)
                      - .7*max_lateral - .6*pitch - .8*roll - (2 if fallen else 0)
-                     + (10 if max_success_hold >= 1. and not fallen else 0))
+                     + (10 if max_success_hold >= 1. and not fallen else 0)
+                     - self.torque_weight*(.15*float(force_mean.max()) + .05*float(force_peak.max())))
         info = {"progress_m": round(x-start_x, 3), "base_height_m": round(z, 3), "pitch_rad": round(pitch, 3), "roll_rad": round(roll, 3), "max_supported_step": int(max_supported_step), "max_feet_on_steps": int(max_feet_on_steps), "success": bool(max_success_hold >= 1. and not fallen), "top_support_hold_s": round(max_success_hold, 3), "lateral_m": round(float(self.data.qpos[self.base+1]), 3), "sim_seconds": round(time_used, 2), "fallen": bool(fallen)}
+        if terrain:
+            info["force_mean_Nm"] = round(float(force_mean.max()), 2)
+            info["force_peak_Nm"] = round(float(force_peak.max()), 2)
         if writer:
             writer.close()
             self.renderer.close()
@@ -264,9 +278,9 @@ class StairEnv:
 _WORKER_ENV = None
 
 
-def _init_search_worker(tread, rise, steps, seconds, landing=0., efforts=(6, 15, 15), travel=(.9, .8)):
+def _init_search_worker(tread, rise, steps, seconds, landing=0., efforts=(6, 15, 15), travel=(.9, .8), low_reach_cap=.40, torque_weight=1.):
     global _WORKER_ENV
-    _WORKER_ENV = StairEnv(tread, rise, steps, seconds, landing=landing, efforts=efforts, travel=travel)
+    _WORKER_ENV = StairEnv(tread, rise, steps, seconds, landing=landing, efforts=efforts, travel=travel, low_reach_cap=low_reach_cap, torque_weight=torque_weight)
 
 
 def _search_rollout(parameters):
@@ -287,7 +301,7 @@ def train(args):
     terrain = args.method == 'terrain'
     efforts = (args.effort_yaw, args.effort_hip, args.effort_knee)
     travel = (args.travel_hip, args.travel_knee)
-    env = StairEnv(args.tread, args.rise, args.steps, args.seconds, landing=args.landing, efforts=efforts, travel=travel)
+    env = StairEnv(args.tread, args.rise, args.steps, args.seconds, landing=args.landing, efforts=efforts, travel=travel, low_reach_cap=args.low_reach_cap, torque_weight=args.torque_weight)
     rng = np.random.default_rng(args.seed)
     mean = np.array([0, math.pi, 0, math.pi, math.pi, 0, .45, .5, .35, .7, .22], dtype=float)
     # Compact search over 11 gait values: 6 leg phases, three amplitudes, frequency, stance lift.
@@ -306,7 +320,7 @@ def train(args):
         score, info = env.rollout(mean, terrain=terrain)
         best = (score, mean.copy(), info)
     pool = ProcessPoolExecutor(max_workers=args.workers, initializer=_init_search_worker,
-                               initargs=(args.tread, args.rise, args.steps, args.seconds, args.landing, efforts, travel)) if args.workers > 1 else None
+                               initargs=(args.tread, args.rise, args.steps, args.seconds, args.landing, efforts, travel, args.low_reach_cap, args.torque_weight)) if args.workers > 1 else None
     started = time.monotonic()
     for generation in range(args.generations):
         candidates = mean + rng.normal(size=(args.population, len(mean))) * scale
@@ -342,6 +356,8 @@ def train(args):
                    'steps': args.steps, 'landing_m': args.landing, 'controller': args.method,
                    'efforts_Nm': {'yaw': efforts[0], 'hip': efforts[1], 'knee': efforts[2]},
                    'joint_travel_rad': {'hip': travel[0], 'knee': travel[1]},
+                   'low_reach_cap_m': args.low_reach_cap,
+                   'torque_weight': args.torque_weight,
                    'start_x_m': START_X, 'history': history})
         print(f"generation {generation+1}/{args.generations}: best_score={best[0]:.3f} progress={best[2]['progress_m']:.3f}m fallen={best[2]['fallen']}", flush=True)
     if pool:
@@ -363,6 +379,8 @@ def train(args):
         'mass_kg_assumed': float(env.model.body_mass.sum()),
         'actuator_limits_Nm_assumed': {'yaw': efforts[0], 'hip': efforts[1], 'knee': efforts[2]},
         'joint_travel_rad_assumed': {'hip': travel[0], 'knee': travel[1]},
+        'low_reach_cap_m': args.low_reach_cap,
+        'torque_weight': args.torque_weight,
         'tread_depth_user_confirmed': False,
         'metric_note': 'Repeated deterministic rollouts; horizontal progress and fall checks only, not full-foot support or hardware acceptance.',
     }
@@ -371,6 +389,7 @@ def train(args):
     result['landing_m'] = args.landing
     result['efforts_Nm'] = {'yaw': efforts[0], 'hip': efforts[1], 'knee': efforts[2]}
     result['joint_travel_rad'] = {'hip': travel[0], 'knee': travel[1]}
+    result['low_reach_cap_m'] = args.low_reach_cap
     result['support_success_rate'] = sum(x['success'] for x in final_rolls)/len(final_rolls)
     if terrain:
         result['parameter_names'] = TERRAIN_NAMES
@@ -397,9 +416,14 @@ def result_travel(result) -> tuple:
     return (.9, .8)
 
 
+def result_low_cap(result) -> float:
+    """Low-foot reach cap a policy was trained under; legacy policies used the default."""
+    return float(result.get('low_reach_cap_m', .40))
+
+
 def view(args):
     result = json.loads(Path(args.policy).read_text(encoding="utf-8"))
-    env = StairEnv(args.tread or result["tread_m"], args.rise or result["rise_m"], args.steps or result["steps"], args.seconds, True, landing=result.get('landing_m', 0.), efforts=result_efforts(result), travel=result_travel(result))
+    env = StairEnv(args.tread or result["tread_m"], args.rise or result["rise_m"], args.steps or result["steps"], args.seconds, True, landing=result.get('landing_m', 0.), efforts=result_efforts(result), travel=result_travel(result), low_reach_cap=result_low_cap(result))
     _, info = env.rollout(np.asarray(result["parameters"]), terrain=result.get('controller') == 'terrain')
     print(json.dumps(info, indent=2))
     env.close()
@@ -410,7 +434,7 @@ def evaluate(args):
     tread = args.tread if args.tread is not None else result['tread_m']
     rise = args.rise if args.rise is not None else result['rise_m']
     steps = args.steps if args.steps is not None else result['steps']
-    env = StairEnv(tread, rise, steps, args.seconds, landing=result.get('landing_m', 0.), efforts=result_efforts(result), travel=result_travel(result))
+    env = StairEnv(tread, rise, steps, args.seconds, landing=result.get('landing_m', 0.), efforts=result_efforts(result), travel=result_travel(result), low_reach_cap=result_low_cap(result))
     try:
         trials = [env.rollout(np.asarray(result['parameters'], dtype=float), terrain=result.get('controller') == 'terrain')[1] for _ in range(args.trials)]
     finally:
@@ -422,6 +446,7 @@ def evaluate(args):
         'controller': result.get('controller', 'sine'), 'landing_m': result.get('landing_m', 0.),
         'efforts_Nm': dict(zip(('yaw', 'hip', 'knee'), result_efforts(result))),
         'joint_travel_rad': dict(zip(('hip', 'knee'), result_travel(result))),
+        'low_reach_cap_m': result_low_cap(result),
         'support_success_rate': sum(t['success'] for t in trials)/len(trials),
         'required_progress_m': round(required_progress, 3),
         'repeat_trials': trials,
@@ -438,7 +463,7 @@ def evaluate(args):
 def record(args):
     result = json.loads(Path(args.policy).read_text(encoding="utf-8"))
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
-    env = StairEnv(args.tread or result["tread_m"], args.rise or result["rise_m"], args.steps or result["steps"], args.seconds, record_path=args.output, landing=result.get('landing_m', 0.), efforts=result_efforts(result), travel=result_travel(result))
+    env = StairEnv(args.tread or result["tread_m"], args.rise or result["rise_m"], args.steps or result["steps"], args.seconds, record_path=args.output, landing=result.get('landing_m', 0.), efforts=result_efforts(result), travel=result_travel(result), low_reach_cap=result_low_cap(result))
     _, info = env.rollout(np.asarray(result["parameters"]), terrain=result.get('controller') == 'terrain')
     print(json.dumps({"video": str(Path(args.output).resolve()), **info}, indent=2))
     env.close()
@@ -458,6 +483,8 @@ def main():
     train_parser.add_argument('--effort-knee', type=float, default=15., help='knee servo effort limit in N.m')
     train_parser.add_argument('--travel-hip', type=float, default=.9, help='hip joint travel in radians')
     train_parser.add_argument('--travel-knee', type=float, default=.8, help='knee joint travel in radians')
+    train_parser.add_argument('--low-reach-cap', type=float, default=.40, help='body height cap above the lowest stance foot in metres')
+    train_parser.add_argument('--torque-weight', type=float, default=1., help='weight of the mean/peak joint force penalty in the terrain score')
     train_parser.add_argument("--seconds", type=float, default=5)
     train_parser.add_argument("--generations", type=int, default=8)
     train_parser.add_argument("--population", type=int, default=20)
