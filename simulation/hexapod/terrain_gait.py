@@ -137,9 +137,9 @@ class TerrainGait:
         slope = float(x @ (heights-np.mean(heights)) / max(1e-5, x @ x))
         desired_pitch = max(-.72, min(.15, -math.atan(slope)*p[5]))
         desired_z = float(np.mean(heights))+p[2]
-        # Keep the low stance legs within their ~0.48 m link reach until they
+        # Keep the low stance legs within their link reach until they
         # have followed onto the next tread. This changes only the IK target.
-        desired_z = min(desired_z, float(np.min(heights))+.40)
+        desired_z = min(desired_z, float(np.min(heights))+getattr(self.env, 'low_reach_cap', .40))
         blend = 1-math.exp(-dt/.3)
         self.reference_z += blend*(desired_z-self.reference_z)
         self.pitch += blend*(desired_pitch-self.pitch)
