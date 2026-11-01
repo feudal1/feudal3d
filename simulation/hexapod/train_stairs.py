@@ -9,6 +9,7 @@ import argparse
 import json
 import math
 from pathlib import Path
+import re
 import time
 import platform
 from datetime import datetime, timezone
@@ -32,7 +33,7 @@ BODY_Z = 0.245
 START_X = -0.45
 
 
-def xml_model(tread: float, rise: float, steps: int, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8)) -> str:
+def xml_model(tread: float, rise: float, steps: int, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), mass_scale: float = 1.) -> str:
     terrain = ['<geom name="ground" type="plane" size="20 5 .1" pos="0 0 -.02" rgba=".42 .45 .43 1"/>']
     for i in range(steps):
         x0 = i * tread
@@ -61,7 +62,7 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
     for i in range(6):
         for joint, effort, span in zip(("yaw", "hip", "knee"), efforts, (.9, travel[0], travel[1])):
             actuators.append(f'<position name="leg{i}_{joint}_servo" joint="leg{i}_{joint}_j" kp="30" kv="2.5" ctrlrange="{-span} {span}" forcerange="{-effort} {effort}"/>')
-    return f'''<mujoco model="hexapod_stairs">
+    xml = f'''<mujoco model="hexapod_stairs">
       <compiler angle="radian" autolimits="true"/><option timestep=".003" gravity="0 0 -9.81" integrator="implicitfast"/><size njmax="3000" nconmax="1000"/>
       <default><joint armature=".02"/><geom condim="3" friction=".9 .02 .002" solref=".006 1" solimp=".95 .99 .001"/></default>
       <visual><global offwidth="1280" offheight="800"/><quality shadowsize="2048"/><map znear=".01" zfar="30"/></visual>
@@ -70,14 +71,18 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
       <body name="torso" pos="-.25 0 {BODY_Z}"><camera name="tracking" pos="-1.1 -2.0 1.1" xyaxes=".86 -.51 0 .21 .35 .91"/><freejoint name="torso_free"/><geom name="chassis" type="box" size=".185 .10 .035" mass="4.2" rgba=".78 .81 .83 1"/><geom type="box" size=".045 .018 .025" pos=".04 0 .095" mass=".02" rgba=".19 .48 .62 1"/><geom type="box" size=".03 .03 .025" pos=".04 0 .13" mass=".01" rgba=".82 .36 .13 1"/>{''.join(legs)}</body>
       </worldbody><actuator>{''.join(actuators)}</actuator>
     </mujoco>'''
+    if mass_scale != 1.:
+        xml = re.sub(r'mass="([0-9.]+)"', lambda m: f'mass="{float(m.group(1))*mass_scale:.4g}"', xml)
+    return xml
 
 
 class StairEnv:
-    def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), low_reach_cap: float = .40, torque_weight: float = 1.):
-        self.model = mujoco.MjModel.from_xml_string(xml_model(tread, rise, steps, landing, efforts, travel))
+    def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), low_reach_cap: float = .40, torque_weight: float = 1., mass_scale: float = 1.):
+        self.model = mujoco.MjModel.from_xml_string(xml_model(tread, rise, steps, landing, efforts, travel, mass_scale))
         self.travel = tuple(travel)
         self.low_reach_cap = float(low_reach_cap)
         self.torque_weight = float(torque_weight)
+        self.mass_scale = float(mass_scale)
         self.data = mujoco.MjData(self.model)
         self.seconds, self.render = seconds, render
         self.tread, self.rise, self.steps = tread, rise, steps
@@ -278,9 +283,9 @@ class StairEnv:
 _WORKER_ENV = None
 
 
-def _init_search_worker(tread, rise, steps, seconds, landing=0., efforts=(6, 15, 15), travel=(.9, .8), low_reach_cap=.40, torque_weight=1.):
+def _init_search_worker(tread, rise, steps, seconds, landing=0., efforts=(6, 15, 15), travel=(.9, .8), low_reach_cap=.40, torque_weight=1., mass_scale=1.):
     global _WORKER_ENV
-    _WORKER_ENV = StairEnv(tread, rise, steps, seconds, landing=landing, efforts=efforts, travel=travel, low_reach_cap=low_reach_cap, torque_weight=torque_weight)
+    _WORKER_ENV = StairEnv(tread, rise, steps, seconds, landing=landing, efforts=efforts, travel=travel, low_reach_cap=low_reach_cap, torque_weight=torque_weight, mass_scale=mass_scale)
 
 
 def _search_rollout(parameters):
@@ -301,7 +306,7 @@ def train(args):
     terrain = args.method == 'terrain'
     efforts = (args.effort_yaw, args.effort_hip, args.effort_knee)
     travel = (args.travel_hip, args.travel_knee)
-    env = StairEnv(args.tread, args.rise, args.steps, args.seconds, landing=args.landing, efforts=efforts, travel=travel, low_reach_cap=args.low_reach_cap, torque_weight=args.torque_weight)
+    env = StairEnv(args.tread, args.rise, args.steps, args.seconds, landing=args.landing, efforts=efforts, travel=travel, low_reach_cap=args.low_reach_cap, torque_weight=args.torque_weight, mass_scale=args.mass_scale)
     rng = np.random.default_rng(args.seed)
     mean = np.array([0, math.pi, 0, math.pi, math.pi, 0, .45, .5, .35, .7, .22], dtype=float)
     # Compact search over 11 gait values: 6 leg phases, three amplitudes, frequency, stance lift.
@@ -320,7 +325,7 @@ def train(args):
         score, info = env.rollout(mean, terrain=terrain)
         best = (score, mean.copy(), info)
     pool = ProcessPoolExecutor(max_workers=args.workers, initializer=_init_search_worker,
-                               initargs=(args.tread, args.rise, args.steps, args.seconds, args.landing, efforts, travel, args.low_reach_cap, args.torque_weight)) if args.workers > 1 else None
+                               initargs=(args.tread, args.rise, args.steps, args.seconds, args.landing, efforts, travel, args.low_reach_cap, args.torque_weight, args.mass_scale)) if args.workers > 1 else None
     started = time.monotonic()
     for generation in range(args.generations):
         candidates = mean + rng.normal(size=(args.population, len(mean))) * scale
@@ -381,6 +386,7 @@ def train(args):
         'joint_travel_rad_assumed': {'hip': travel[0], 'knee': travel[1]},
         'low_reach_cap_m': args.low_reach_cap,
         'torque_weight': args.torque_weight,
+        'mass_scale': args.mass_scale,
         'tread_depth_user_confirmed': False,
         'metric_note': 'Repeated deterministic rollouts; horizontal progress and fall checks only, not full-foot support or hardware acceptance.',
     }
@@ -434,7 +440,7 @@ def evaluate(args):
     tread = args.tread if args.tread is not None else result['tread_m']
     rise = args.rise if args.rise is not None else result['rise_m']
     steps = args.steps if args.steps is not None else result['steps']
-    env = StairEnv(tread, rise, steps, args.seconds, landing=result.get('landing_m', 0.), efforts=result_efforts(result), travel=result_travel(result), low_reach_cap=result_low_cap(result))
+    env = StairEnv(tread, rise, steps, args.seconds, landing=result.get('landing_m', 0.), efforts=result_efforts(result), travel=result_travel(result), low_reach_cap=result_low_cap(result), mass_scale=args.mass_scale)
     try:
         trials = [env.rollout(np.asarray(result['parameters'], dtype=float), terrain=result.get('controller') == 'terrain')[1] for _ in range(args.trials)]
     finally:
@@ -444,6 +450,8 @@ def evaluate(args):
         'policy': Path(args.policy).as_posix(), 'rise_m': rise,
         'tread_m': tread, 'steps': steps, 'seconds': args.seconds,
         'controller': result.get('controller', 'sine'), 'landing_m': result.get('landing_m', 0.),
+        'mass_scale': args.mass_scale,
+        'mass_kg': round(float(env.model.body_mass.sum()), 3),
         'efforts_Nm': dict(zip(('yaw', 'hip', 'knee'), result_efforts(result))),
         'joint_travel_rad': dict(zip(('hip', 'knee'), result_travel(result))),
         'low_reach_cap_m': result_low_cap(result),
@@ -485,6 +493,7 @@ def main():
     train_parser.add_argument('--travel-knee', type=float, default=.8, help='knee joint travel in radians')
     train_parser.add_argument('--low-reach-cap', type=float, default=.40, help='body height cap above the lowest stance foot in metres')
     train_parser.add_argument('--torque-weight', type=float, default=1., help='weight of the mean/peak joint force penalty in the terrain score')
+    train_parser.add_argument('--mass-scale', type=float, default=1., help='uniform mass scaling of the model for light-build studies')
     train_parser.add_argument("--seconds", type=float, default=5)
     train_parser.add_argument("--generations", type=int, default=8)
     train_parser.add_argument("--population", type=int, default=20)
@@ -515,6 +524,7 @@ def main():
     evaluate_parser.add_argument('--steps', type=int)
     evaluate_parser.add_argument('--seconds', type=float, default=8)
     evaluate_parser.add_argument('--trials', type=int, default=5)
+    evaluate_parser.add_argument('--mass-scale', type=float, default=1., help='uniform mass scaling of the model for light-build studies')
     evaluate_parser.add_argument('--output')
     evaluate_parser.set_defaults(func=evaluate)
     args = parser.parse_args()

@@ -18,6 +18,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--policy", required=True)
     parser.add_argument("--seconds", type=float, default=80.)
+    parser.add_argument("--mass-scale", type=float, default=1., help='uniform mass scaling of the model for light-build studies')
     parser.add_argument("--output")
     args = parser.parse_args()
 
@@ -25,7 +26,8 @@ def main():
     params = np.asarray(result["parameters"], dtype=float)
     env = StairEnv(result["tread_m"], result["rise_m"], result["steps"], args.seconds,
                    landing=result.get("landing_m", 0.), efforts=result_efforts(result),
-                   travel=result_travel(result), low_reach_cap=result_low_cap(result))
+                   travel=result_travel(result), low_reach_cap=result_low_cap(result),
+                   mass_scale=args.mass_scale)
     efforts = result_efforts(result)
     names = [f"leg{i}_{joint}" for i in range(6) for joint in ("yaw", "hip", "knee")]
     peak = np.zeros(18)
@@ -83,6 +85,8 @@ def main():
     report = {
         "policy": Path(args.policy).as_posix(),
         "seconds_horizon": args.seconds,
+        "mass_scale": args.mass_scale,
+        "mass_kg": round(float(env.model.body_mass.sum()), 3),
         "sim_wall_reached_s": round(k * timestep, 2),
         "efforts_Nm": {"yaw": efforts[0], "hip": efforts[1], "knee": efforts[2]},
         "yaw": group("yaw"), "hip": group("hip"), "knee": group("knee"),
