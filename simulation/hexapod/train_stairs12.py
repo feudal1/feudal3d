@@ -31,7 +31,12 @@ ROOT = Path(__file__).resolve().parent
 CAD_LEGS = ((-.130, -.118, -2.55, -1), (-.132, 0, math.pi, -1), (-.130, .118, 2.55, -1),
             (.130, -.118, -.59, 1), (.132, 0, 0, 1), (.130, .118, .59, 1))
 # Rotate the CAD's forward (-Y) axis to world +X so the stair run stays easy to inspect.
-LEGS = tuple((-y, x, yaw + math.pi / 2, side) for x, y, yaw, side in CAD_LEGS)
+_LEGS18 = tuple((-y, x, yaw + math.pi / 2, side) for x, y, yaw, side in CAD_LEGS)
+# Fixed-mount variant: without a yaw joint, a pure-lateral leg plane has no
+# fore-aft component and cannot propel along +x. The middle pair therefore
+# mounts at +-71.6 deg instead of +-90, spider-style, like every other pair.
+LEGS = (_LEGS18[0], (0.000, -0.132, -1.25, -1), _LEGS18[2],
+        _LEGS18[3], (0.000, 0.132, 1.25, 1), _LEGS18[5])
 UPPER = 0.175
 LOWER_HORIZONTAL, LOWER_VERTICAL = 0.147, -0.263
 LOWER = math.hypot(LOWER_HORIZONTAL, LOWER_VERTICAL)
