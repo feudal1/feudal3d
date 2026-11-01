@@ -21,7 +21,7 @@ def smooth(x):
     return x*x*(3.-2.*x)
 
 
-def inverse_kinematics(points, legs):
+def inverse_kinematics(points, legs, hip_travel=.9, knee_travel=.8):
     """Feet in torso coordinates -> the CAD's yaw/hip/knee coordinates."""
     result = np.zeros(18)
     l1, l2 = math.hypot(.175, .041), math.hypot(.147, -.263)
@@ -34,8 +34,8 @@ def inverse_kinematics(points, legs):
         elbow = -math.acos(max(-1., min(1., cosine)))
         alpha = math.atan2(z, r)-math.atan2(l2*math.sin(elbow), l1+l2*math.cos(elbow))
         result[3*i:3*i+3] = (max(-.9, min(.9, yaw)),
-                              max(-.9, min(.9, phi1-alpha)),
-                              max(-.8, min(.8, phi2-phi1-elbow)))
+                              max(-hip_travel, min(hip_travel, phi1-alpha)),
+                              max(-knee_travel, min(knee_travel, phi2-phi1-elbow)))
     return result
 
 
@@ -146,7 +146,7 @@ class TerrainGait:
         c, s = math.cos(self.pitch), math.sin(self.pitch)
         rotation = np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
         relative = (self.feet-np.array([self.reference_x, 0., self.reference_z])) @ rotation
-        control = inverse_kinematics(relative, self.legs)
+        control = inverse_kinematics(relative, self.legs, *getattr(self.env, 'travel', (.9, .8)))
         control[1::3] = np.clip(control[1::3]+p[9], -.9, .9)
         control[2::3] = np.clip(control[2::3]+p[10], -.8, .8)
         # Compensate the load through the existing position servo's setpoint.
