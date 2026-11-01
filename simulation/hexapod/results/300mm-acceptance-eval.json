@@ -1,0 +1,90 @@
+{
+  "policy": "simulation/hexapod/runs/cla-r30-cap45-seed223.json",
+  "rise_m": 0.3,
+  "tread_m": 0.3,
+  "steps": 3,
+  "seconds": 80.0,
+  "controller": "terrain",
+  "landing_m": 0.6,
+  "efforts_Nm": {
+    "yaw": 6.0,
+    "hip": 15.0,
+    "knee": 15.0
+  },
+  "joint_travel_rad": {
+    "hip": 0.9,
+    "knee": 0.8
+  },
+  "low_reach_cap_m": 0.45,
+  "support_success_rate": 1.0,
+  "required_progress_m": 1.5,
+  "repeat_trials": [
+    {
+      "progress_m": 1.53,
+      "base_height_m": 1.161,
+      "pitch_rad": 0.091,
+      "roll_rad": 0.015,
+      "max_supported_step": 3,
+      "max_feet_on_steps": 6,
+      "success": true,
+      "top_support_hold_s": 1.02,
+      "lateral_m": -0.115,
+      "sim_seconds": 69.99,
+      "fallen": false
+    },
+    {
+      "progress_m": 1.53,
+      "base_height_m": 1.161,
+      "pitch_rad": 0.091,
+      "roll_rad": 0.015,
+      "max_supported_step": 3,
+      "max_feet_on_steps": 6,
+      "success": true,
+      "top_support_hold_s": 1.02,
+      "lateral_m": -0.115,
+      "sim_seconds": 69.99,
+      "fallen": false
+    },
+    {
+      "progress_m": 1.53,
+      "base_height_m": 1.161,
+      "pitch_rad": 0.091,
+      "roll_rad": 0.015,
+      "max_supported_step": 3,
+      "max_feet_on_steps": 6,
+      "success": true,
+      "top_support_hold_s": 1.02,
+      "lateral_m": -0.115,
+      "sim_seconds": 69.99,
+      "fallen": false
+    },
+    {
+      "progress_m": 1.53,
+      "base_height_m": 1.161,
+      "pitch_rad": 0.091,
+      "roll_rad": 0.015,
+      "max_supported_step": 3,
+      "max_feet_on_steps": 6,
+      "success": true,
+      "top_support_hold_s": 1.02,
+      "lateral_m": -0.115,
+      "sim_seconds": 69.99,
+      "fallen": false
+    },
+    {
+      "progress_m": 1.53,
+      "base_height_m": 1.161,
+      "pitch_rad": 0.091,
+      "roll_rad": 0.015,
+      "max_supported_step": 3,
+      "max_feet_on_steps": 6,
+      "success": true,
+      "top_support_hold_s": 1.02,
+      "lateral_m": -0.115,
+      "sim_seconds": 69.99,
+      "fallen": false
+    }
+  ],
+  "full_traverse_rate": 1.0,
+  "caveat": "Deterministic simulation screening only. Horizontal progress does not certify full-foot support, robustness, hardware torque or stair-climbing acceptance."
+}
