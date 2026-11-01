@@ -73,6 +73,10 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
     </mujoco>'''
     if mass_scale != 1.:
         xml = re.sub(r'mass="([0-9.]+)"', lambda m: f'mass="{float(m.group(1))*mass_scale:.4g}"', xml)
+        # A proportionally lighter build also carries smaller actuators, so the
+        # transmission's viscous damping and reflected inertia scale with it.
+        xml = re.sub(r'damping="([0-9.]+)"', lambda m: f'damping="{float(m.group(1))*mass_scale:.4g}"', xml)
+        xml = re.sub(r'armature="([0-9.]+)"', lambda m: f'armature="{float(m.group(1))*mass_scale:.4g}"', xml)
     return xml
 
 
