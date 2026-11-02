@@ -90,9 +90,12 @@ class TerrainGait:
             # 0.30 m tread (half-tread lookahead, 65 mm edge margin, one-tread step).
             tread = self.env.tread
             margin = .065*tread/.30
+            # Lookahead for level assignment must not shrink below the rear
+            # leg's home offset (~0.13 m) or it keeps the hind feet on the ground.
+            lookahead = max(tread/2, .15)
             target_x = min(target_x, self.start[0]+tread)
-            if target_x >= -tread/2:
-                level = min(self.env.steps-1, max(0, int((target_x+tread/2)/tread)))
+            if target_x >= -lookahead:
+                level = min(self.env.steps-1, max(0, int((target_x+lookahead)/tread)))
                 edge = level*tread
                 if target_x < edge+margin:
                     target_x = edge+margin
