@@ -161,15 +161,15 @@
     },
     {
       "id": "logic-buck",
-      "name": "12V→5V 3A降压模块",
-      "spec": "给ESP32/雷达/相机",
+      "name": "XT60转USB降压线（5V≥2A，双USB口或配分线器）",
+      "spec": "输入XT60接电池分线；输出USB-A直插ESP32/雷达/相机；零剥线免焊",
       "qty": 1,
       "unit": "块",
       "vendor": "淘宝",
-      "unitPrice": 8,
+      "unitPrice": 20,
       "priceCurrency": "CNY",
-      "priceStatus": "估算",
-      "note": "舵机直供不经此模块",
+      "priceStatus": "估算¥15~25",
+      "note": "替代裸降压模块（螺丝端子两头需剥线/剪USB线）。需≥2A（雷达启动1A+ESP32 0.5A）。调试期可用支持小电流模式的充电宝替代",
       "sources": []
     },
     {
