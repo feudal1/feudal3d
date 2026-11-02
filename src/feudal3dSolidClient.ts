@@ -1,10 +1,11 @@
 import type { NativeBody, EvaluatedBody } from "./feudal3dNative";
+import type { InterferenceCheckResult, InterferenceMesh } from "./feudal3dSolidKernel";
 
 export class Feudal3dSolidClient {
   private worker:Worker|null=null;
   private sequence=0;
-  private pending=new Map<number,{resolve:(result:EvaluatedBody)=>void;reject:(error:Error)=>void;timer:ReturnType<typeof setTimeout>}>();
-  evaluate(body:NativeBody):Promise<EvaluatedBody>{
+  private pending=new Map<number,{resolve:(result:any)=>void;reject:(error:Error)=>void;timer:ReturnType<typeof setTimeout>}>();
+  private request<T>(payload:{body?:NativeBody;interference?:InterferenceMesh[]}):Promise<T>{
     if(!this.worker){
       this.worker=new Worker(new URL("./feudal3dSolid.worker.ts",import.meta.url),{type:"module"});
       this.worker.onmessage=({data})=>{const entry=this.pending.get(data.id);if(!entry)return;clearTimeout(entry.timer);this.pending.delete(data.id);if(data.error)entry.reject(new Error(data.error));else entry.resolve(data.result);};
@@ -14,11 +15,12 @@ export class Feudal3dSolidClient {
     return new Promise((resolve,reject)=>{
       const timer=setTimeout(()=>this.dispose("实体运算超时，修改未保存"),120000);
       this.pending.set(id,{resolve,reject,timer});
-      // The cached result is not an input to history replay.
-      try{this.worker!.postMessage({id,body:{...body,evaluated:undefined}});}
+      try{this.worker!.postMessage({id,...payload});}
       catch(error){clearTimeout(timer);this.pending.delete(id);reject(error instanceof Error?error:new Error(String(error)));}
     });
   }
+  evaluate(body:NativeBody):Promise<EvaluatedBody>{return this.request({body:{...body,evaluated:undefined}});}
+  checkInterferences(meshes:InterferenceMesh[]):Promise<InterferenceCheckResult>{return this.request({interference:meshes});}
   dispose(message="已取消实体运算"){
     this.worker?.terminate();this.worker=null;
     for(const entry of this.pending.values()){clearTimeout(entry.timer);entry.reject(new Error(message));}

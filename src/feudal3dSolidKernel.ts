@@ -76,6 +76,53 @@ function toolSolid(kernel:ManifoldToplevel,op:NativeOperation):Manifold{
 }
 
 /** Run in a worker: exact triangle-mesh booleans, with no SolidWorks/FreeCAD calls. */
+export type InterferenceMesh = { componentId: string; componentName: string; bodyIndex: number; positions: number[]; indices: number[]; matrix: number[] };
+export type InterferencePairResult = { componentA: string; componentB: string; volumeMm3: number };
+export type InterferenceCheckResult = { pairs: InterferencePairResult[]; uncheckable: { componentId: string; bodyIndex: number; reason: string }[] };
+
+export function checkInterferences(kernel:ManifoldToplevel, meshes:InterferenceMesh[]):InterferenceCheckResult{
+  const solids = meshes.map(item => {
+    let manifold:Manifold|undefined;
+    try {
+      const mesh = new kernel.Mesh({numProp:3,vertProperties:new Float32Array(item.positions),triVerts:new Uint32Array(item.indices),tolerance:.00001});
+      mesh.merge();
+      manifold = new kernel.Manifold(mesh);
+      if(manifold.status()!=="NoError"||manifold.volume()<=0)throw new Error("网格不是有效闭合实体");
+      const transformed = manifold.transform(item.matrix as Mat4);
+      manifold.delete();
+      manifold = transformed;
+      return {item,manifold,bounds:manifold.boundingBox() as {min:[number,number,number];max:[number,number,number]}};
+    } catch(error) {
+      manifold?.delete();
+      return {item,error:error instanceof Error?error.message:String(error)};
+    }
+  });
+  const pairs:InterferencePairResult[]=[];
+  const uncheckable=solids.filter((x):x is typeof x & {error:string}=>"error" in x).map(x=>({componentId:x.item.componentId,bodyIndex:x.item.bodyIndex,reason:x.error}));
+  try {
+    for(let i=0;i<solids.length;i++){
+      const a=solids[i]!;
+      if(!("manifold" in a)||!a.manifold||!a.bounds)continue;
+      for(let j=i+1;j<solids.length;j++){
+        const b=solids[j]!;
+        if(!("manifold" in b)||!b.manifold||!b.bounds||a.item.componentId===b.item.componentId)continue;
+        const ab=a.bounds,bb=b.bounds;
+        if(ab.min[0]>=bb.max[0]||ab.max[0]<=bb.min[0]||ab.min[1]>=bb.max[1]||ab.max[1]<=bb.min[1]||ab.min[2]>=bb.max[2]||ab.max[2]<=bb.min[2])continue;
+        let overlap:Manifold|undefined;
+        try {
+          overlap=a.manifold.intersect(b.manifold);
+          if(overlap.status()!=="NoError")throw new Error("布尔交集计算失败");
+          const volumeMm3=overlap.volume();
+          if(volumeMm3>1e-5)pairs.push({componentA:a.item.componentId,componentB:b.item.componentId,volumeMm3});
+        } catch(error) {
+          uncheckable.push({componentId:a.item.componentId,bodyIndex:a.item.bodyIndex,reason:`与 ${b.item.componentName} 求交失败：${error instanceof Error?error.message:String(error)}`});
+        } finally {overlap?.delete();}
+      }
+    }
+  } finally {for(const row of solids)if("manifold" in row&&row.manifold)row.manifold.delete();}
+  return {pairs,uncheckable};
+}
+
 export function evaluateNativeBody(kernel:ManifoldToplevel,body:NativeBody):EvaluatedBody{
   if((body.operations?.length??0)>100)throw new Error("单个实体最多保留 100 个追加特征");
   const geometry=bodyGeometry(body,true);

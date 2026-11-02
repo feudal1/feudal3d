@@ -18,7 +18,9 @@ import { matchesSheetFeature, type SheetHistoryFeature } from "./feudal3dSheetFe
 import { loopHighlightGeometry, operationHighlightGeometry, partialFeatureGeometry } from "./feudal3dFeatureHighlight";
 import { copyFeudal3dText, feudal3dPartNameOf } from "./feudal3dLog";
 import { getElectronApi } from "./electronApi";
+import { getChatProxyDefaultOrigin } from "./chatProxyUrl";
 import { getFeudal3dProjectFilePath, noteFeudal3dFileStat, notePublishedProject, projectPathKey, publishOpenFeudal3dProject, readFeudal3dProjectText, resolveOpenedFeudal3dProjectPath, savePastedFeudal3dProject, setFeudal3dProjectFilePath, writeOpenFeudal3dProject } from "./feudal3dProjectFile";
+import type { InterferenceCheckResult, InterferenceMesh } from "./feudal3dSolidKernel";
 import Feudal3dPurchasedPanel, { normalizePurchased, type PurchasedItem } from "./Feudal3dPurchasedPanel";
 import { feudal3dWindowMenuLabel, partsFromAssembly, saveFeudal3dOpenSession, type Feudal3dLiveWindow, type Feudal3dOpenSession } from "./feudal3dOpenSession";
 import { onDocChanged } from "./docBus";
@@ -3231,6 +3233,8 @@ let closeAsmLevelOnLoad = true;
 export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=false, incomingSnapshot, onIncomingConsumed, initialRecentOpen=false, initialPurchasedOpen=false, onLiveSnapshot, onCopyModel, onPasteModel, focusPartId="", onOpenRecorded, otherWindows=[], selfInstance="" }: { onClose: () => void; onOpenPart?: (part: Feudal3dPartHandoff) => void; captureOnOpen?:boolean; incomingSnapshot?: unknown; onIncomingConsumed?: () => void; initialRecentOpen?: boolean; initialPurchasedOpen?: boolean; onLiveSnapshot?: (snapshot: AssemblySnapshot | null) => void; onCopyModel?: () => void; onPasteModel?: () => void; focusPartId?: string; onOpenRecorded?: (session: Feudal3dOpenSession) => void; otherWindows?: Feudal3dLiveWindow[]; selfInstance?: string }) {
   const [snapshot, setSnapshot] = useState<AssemblySnapshot | null>(null);
   const [root, setRoot] = useState<THREE.Group | null>(null);
+  const [interferenceReport, setInterferenceReport] = useState<(InterferenceCheckResult & { status: "checking" | "complete" | "error"; generatedAt: string; projectName: string }) | null>(null);
+  const interferenceRequest = useRef(0);
   const [busy, setBusy] = useState(false); const [message, setMessage] = useState("正在读取已保存的装配…");
   const [rebuildVersion, setRebuildVersion] = useState(0);
   const [selected, setSelected] = useState(""); const [mateId, setMateId] = useState(""); const [hidden, setHidden] = useState(new Set<string>()); const [ghost, setGhost] = useState<Set<string>>(() => new Set());
@@ -3409,6 +3413,10 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   onLiveSnapshotRef.current = onLiveSnapshot;
   useEffect(() => { snapshotRef.current = snapshot; onLiveSnapshotRef.current?.(snapshot); }, [snapshot]);
   useEffect(() => {
+    window.__feudal3dAssembly = { getInterferenceReport: () => interferenceReport };
+    return () => { if (window.__feudal3dAssembly?.getInterferenceReport) delete window.__feudal3dAssembly; };
+  }, [interferenceReport]);
+  useEffect(() => {
     if (!focusPartId || !snapshot?.components.some((row) => row.id === focusPartId)) return;
     setSelected((current) => (current === focusPartId ? current : focusPartId));
   }, [focusPartId, snapshot]);
@@ -3564,6 +3572,58 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   // edits re-enter here because applySnapshot clears skipRebuildFor when they change
   // components or part rows. The manual 重建模型 button stays as an escape hatch.
   }, [snapshot?.components, snapshot?.parts, rebuildVersion]);
+
+  useEffect(() => {
+    if (!root || !snapshot) { setInterferenceReport(null); return; }
+    const requestId = ++interferenceRequest.current;
+    setInterferenceReport({ status: "checking", generatedAt: new Date().toISOString(), projectName: snapshot.name, pairs: [], uncheckable: [] });
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        root.updateWorldMatrix(true, true);
+        const meshes: InterferenceMesh[] = [];
+        const names = new Map(snapshot.components.filter(c => !c.assembly && !c.suppressed).map(c => [c.id, c.name]));
+        root.traverse(node => {
+          const mesh = node as THREE.Mesh;
+          if (!mesh.isMesh || mesh.userData.isCut || !mesh.userData.componentId || !names.has(mesh.userData.componentId)) return;
+          const position = mesh.geometry.getAttribute("position");
+          if (!position || position.count < 3) return;
+          const index = mesh.geometry.index;
+          meshes.push({
+            componentId: mesh.userData.componentId,
+            componentName: names.get(mesh.userData.componentId)!,
+            bodyIndex: Number(mesh.userData.bodyIndex ?? mesh.userData.featureIndex ?? 0),
+            positions: Array.from(position.array),
+            indices: index ? Array.from(index.array) : Array.from({ length: position.count }, (_, i) => i),
+            matrix: mesh.matrixWorld.elements.slice(),
+          });
+        });
+        try {
+          const result = await solidClient.current.checkInterferences(meshes);
+          if (requestId !== interferenceRequest.current) return;
+          const pairMap = new Map<string, { componentA: string; componentB: string; volumeMm3: number }>();
+          for (const pair of result.pairs) {
+            const key = [pair.componentA, pair.componentB].sort().join("\u0000");
+            const existing = pairMap.get(key);
+            if (existing) existing.volumeMm3 += pair.volumeMm3;
+            else pairMap.set(key, { ...pair });
+          }
+          const pairs = [...pairMap.values()].map(pair => ({ ...pair, componentAName: names.get(pair.componentA) ?? pair.componentA, componentBName: names.get(pair.componentB) ?? pair.componentB }));
+          const report = { status: "complete" as const, generatedAt: new Date().toISOString(), projectName: snapshot.name, projectPath: getFeudal3dProjectFilePath(), checkedBodies: meshes.length, pairs, uncheckable: result.uncheckable };
+          setInterferenceReport(report);
+          setMessage(report.pairs.length || report.uncheckable.length
+            ? `干涉检查完成：${report.pairs.length} 对实体相交，${report.uncheckable.length} 个实体无法检查`
+            : `干涉检查完成：${meshes.length} 个实体未发现体积相交`);
+          void fetch(`${getChatProxyDefaultOrigin()}/api/feudal3d-interference`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ report, projectPath: report.projectPath }) }).catch(() => undefined);
+        } catch (error) {
+          if (requestId !== interferenceRequest.current) return;
+          const report = { status: "error" as const, generatedAt: new Date().toISOString(), projectName: snapshot.name, pairs: [], uncheckable: [{ componentId: "", bodyIndex: -1, reason: error instanceof Error ? error.message : String(error) }] };
+          setInterferenceReport(report);
+          void fetch(`${getChatProxyDefaultOrigin()}/api/feudal3d-interference`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ report }) }).catch(() => undefined);
+        }
+      })();
+    }, 40);
+    return () => { window.clearTimeout(timer); interferenceRequest.current++; };
+  }, [root, snapshot?.components, snapshot?.parts, rebuildVersion]);
 
   function syncExistingSceneTransforms(s: AssemblySnapshot, exceptId = "") {
     if (!root) return;
@@ -5089,6 +5149,13 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
               { id: "array", section: "模型", label: "零件阵列", title: "多选零件并按方向、间距和数量创建阵列子装配体", disabled: busy || !hasParts, run: () => { setArrayPartIds(selected && snapshot?.components.some(c => c.id === selected && !c.assembly) ? new Set([selected]) : new Set()); setArrayOpen(true); } },
               { id: "multi", section: "模型", label: multiSelectMode ? "完成多选" : "多选模型", title: multiSelectMode ? "结束多选；当前选择保留用于测量" : "开启后可在模型或装配树中逐个选择模型，再点一次取消选择", disabled: busy || !hasParts || !!mateDraft || moveMode, primary: multiSelectMode, run: () => { if (multiSelectMode) setMultiSelectMode(false); else { setMultiSelectedIds(new Set()); setSelected(""); setMateId(""); setMultiSelectMode(true); setMessage("多选模式已开启，请在模型或装配树中选择两件模型"); } } },
               { id: "rebuild", section: "模型", label: "重建模型", title: "重新生成所有零件的三维显示；增删零件或修改零件数据后会自动重建，删除或修改配合不需要重建", disabled: !snapshot || busy, run: () => { skipRebuildFor.current = null; setRebuildVersion(v => v + 1); } },
+              { id: "interference", section: "模型", label: interferenceReport?.status === "checking" ? "干涉检查中…" : `干涉检查（${interferenceReport?.pairs.length ?? 0}）`, title: "自动检查两件不同零件的实体体积相交；接触不报干涉，无法验证的网格单独列出", disabled: interferenceReport?.status === "checking" || !interferenceReport, run: () => {
+                const report = interferenceReport;
+                if (!report) return;
+                const collisions = report.pairs.map(pair => `${(pair as typeof pair & { componentAName?: string }).componentAName ?? pair.componentA} ↔ ${(pair as typeof pair & { componentBName?: string }).componentBName ?? pair.componentB}：${pair.volumeMm3.toFixed(2)} mm³`).join("\n");
+                const unsupported = report.uncheckable.map(item => `${item.componentId || "检查"}${item.bodyIndex >= 0 ? ` / 实体 ${item.bodyIndex + 1}` : ""}：${item.reason}`).join("\n");
+                window.alert([`项目：${report.projectName}`, `检查时间：${report.generatedAt}`, `状态：${report.status}`, collisions ? `实体干涉：\n${collisions}` : "未发现已确认的实体体积干涉", unsupported ? `无法检查：\n${unsupported}` : ""].filter(Boolean).join("\n\n"));
+              } },
               { id: "3mf", section: "模型", label: "导出3MF", title: "把当前装配导出为 .3mf（毫米，Z 朝上），隐藏的零件不导出", disabled: !root || busy, run: () => exportAssembly3mf() },
               { id: "stl", section: "模型", label: "导出STL", title: "导出 STL（毫米，Z 朝上）。多个实体打成一个 zip，每个实体一个 .stl，切片软件里能分开看到", disabled: !root || busy, run: () => exportAssemblyStl() },
               { id: "undo", section: "模型", label: "还原上一步", title: "撤销最近一次项目更改（读取 SW / 打开 / 新建 / 插入 / 删除），可连续还原，Ctrl+Z", disabled: busy || !history.length, run: () => { void undoStep(); } },

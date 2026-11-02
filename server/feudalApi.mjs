@@ -764,6 +764,8 @@ function sendFeudal3dViewImage(res, buf, mime, extraHeaders = {}) {
 }
 
 
+const feudal3dInterferenceReports = new Map();
+
 export async function handleFeudal3dApi(req, res) {
   if (req.method === "OPTIONS" && String(req.url || "").split("?")[0].startsWith("/api/feudal")) {
     res.writeHead(204, {
@@ -920,6 +922,27 @@ export async function handleFeudal3dApi(req, res) {
       } catch (err) {
         json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
       }
+      return true;
+    }
+    if (feudal3dPath === "/api/feudal3d-interference" && req.method === "POST") {
+      try {
+        const body = await readJsonBody(req);
+        const report = body?.report;
+        if (!report || typeof report !== "object" || !Array.isArray(report.pairs) || !Array.isArray(report.uncheckable)) {
+          json(res, 400, { success: false, message: "缺少有效的干涉检查报告" });
+          return true;
+        }
+        const key = String(body?.projectPath || report.projectName || "current").slice(0, 500);
+        feudal3dInterferenceReports.set(key, report);
+        json(res, 200, { success: true });
+      } catch (err) {
+        json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
+      }
+      return true;
+    }
+    if (feudal3dPath === "/api/feudal3d-interference" && req.method === "GET") {
+      const key = String(feudal3dUrl.searchParams.get("project") || "current").slice(0, 500);
+      json(res, 200, { success: feudal3dInterferenceReports.has(key), report: feudal3dInterferenceReports.get(key) ?? null });
       return true;
     }
     if (feudal3dPath === "/api/feudal3d-document" && req.method === "GET") {

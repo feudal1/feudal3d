@@ -10,6 +10,9 @@ declare global {
       fitFeature?: (id?: number) => void;
       applyDocument?: (doc: unknown, note?: string) => void;
     };
+    __feudal3dAssembly?: {
+      getInterferenceReport?: () => unknown;
+    };
     __feudal3dR3f?: { renderOnce: () => void };
   }
 }
