@@ -78,16 +78,17 @@
     },
     {
       "id": "bus-cables",
-      "name": "总线舵机线缆",
+      "name": "总线舵机补充线缆（待CAD布局后确定）",
       "spec": "5264-3P菊花链，10/20/30cm搭配，六腿各一链",
       "qty": 1,
       "unit": "套",
       "vendor": "幻尔旗舰店",
-      "unitPrice": 25,
+      "unitPrice": null,
       "priceCurrency": "CNY",
-      "priceStatus": "估算，未询价",
-      "note": "",
-      "sources": []
+      "priceStatus": "限额；舵机自带18根20cm，大腿段(175mm)与控制板→远角腿可能需6~8根30cm，布局定稿后按实际补",
+      "note": "不急购。幻尔5264-3P标准件¥1~2/根随时可补",
+      "sources": [],
+      "allowanceCny": 15
     },
     {
       "id": "lidar",
