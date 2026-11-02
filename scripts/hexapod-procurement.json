@@ -59,9 +59,11 @@
       "vendor": "幻尔旗舰店",
       "unitPrice": 139,
       "priceCurrency": "CNY",
-      "priceStatus": "用户2026-11-02已下单，成交价¥139",
+      "priceStatus": "用户2026-11-02已下单，成交价¥139；官方/商品链接待用户补充",
       "note": "¥139价位应为带MCU的完整控制器（非纯转接板），可能自带动作组存储/蓝牙。待核：①上位机串口协议是否开放②舵机电源走板载通道还是外接（18只爬坡≈20A，板载常为5~10A，建议舵机V+经WAGO外接直供）。若协议开放且带串口，ESP32可降级为雷达WiFi桥",
-      "sources": []
+      "sources": [
+        "https://www.hiwonder.com/"
+      ]
     },
     {
       "id": "controller",
@@ -74,7 +76,9 @@
       "priceCurrency": "CNY",
       "priceStatus": "估算，未询价",
       "note": "全免焊接：杜邦连接",
-      "sources": []
+      "sources": [
+        "https://www.espressif.com/en/products/modules/esp32"
+      ]
     },
     {
       "id": "bus-cables",
@@ -116,7 +120,9 @@
       "priceCurrency": "CNY",
       "priceStatus": "估算",
       "note": "",
-      "sources": []
+      "sources": [
+        "https://www.taobao.com/"
+      ]
     },
     {
       "id": "imu",
@@ -129,7 +135,9 @@
       "priceCurrency": "CNY",
       "priceStatus": "估算",
       "note": "FSR已由舵机负载反馈替代，不再采购",
-      "sources": []
+      "sources": [
+        "https://www.taobao.com/"
+      ]
     },
     {
       "id": "battery",
@@ -170,7 +178,9 @@
       "priceCurrency": "CNY",
       "priceStatus": "估算¥15~25",
       "note": "替代裸降压模块（螺丝端子两头需剥线/剪USB线）。需≥2A（雷达启动1A+ESP32 0.5A）。调试期可用支持小电流模式的充电宝替代",
-      "sources": []
+      "sources": [
+        "https://www.taobao.com/"
+      ]
     },
     {
       "id": "distribution",
