@@ -81,8 +81,9 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
 
 
 class StairEnv:
-    def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), low_reach_cap: float = .40, torque_weight: float = 1., mass_scale: float = 1.):
+    def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), low_reach_cap: float = .40, torque_weight: float = 1., mass_scale: float = 1., pitch_limit: float = .72):
         self.model = mujoco.MjModel.from_xml_string(xml_model(tread, rise, steps, landing, efforts, travel, mass_scale))
+        self.pitch_limit = float(pitch_limit)
         self.travel = tuple(travel)
         self.low_reach_cap = float(low_reach_cap)
         self.torque_weight = float(torque_weight)
@@ -287,9 +288,9 @@ class StairEnv:
 _WORKER_ENV = None
 
 
-def _init_search_worker(tread, rise, steps, seconds, landing=0., efforts=(6, 15, 15), travel=(.9, .8), low_reach_cap=.40, torque_weight=1., mass_scale=1.):
+def _init_search_worker(tread, rise, steps, seconds, landing=0., efforts=(6, 15, 15), travel=(.9, .8), low_reach_cap=.40, torque_weight=1., mass_scale=1., pitch_limit=.72):
     global _WORKER_ENV
-    _WORKER_ENV = StairEnv(tread, rise, steps, seconds, landing=landing, efforts=efforts, travel=travel, low_reach_cap=low_reach_cap, torque_weight=torque_weight, mass_scale=mass_scale)
+    _WORKER_ENV = StairEnv(tread, rise, steps, seconds, landing=landing, efforts=efforts, travel=travel, low_reach_cap=low_reach_cap, torque_weight=torque_weight, mass_scale=mass_scale, pitch_limit=pitch_limit)
 
 
 def _search_rollout(parameters):
@@ -310,7 +311,7 @@ def train(args):
     terrain = args.method == 'terrain'
     efforts = (args.effort_yaw, args.effort_hip, args.effort_knee)
     travel = (args.travel_hip, args.travel_knee)
-    env = StairEnv(args.tread, args.rise, args.steps, args.seconds, landing=args.landing, efforts=efforts, travel=travel, low_reach_cap=args.low_reach_cap, torque_weight=args.torque_weight, mass_scale=args.mass_scale)
+    env = StairEnv(args.tread, args.rise, args.steps, args.seconds, landing=args.landing, efforts=efforts, travel=travel, low_reach_cap=args.low_reach_cap, torque_weight=args.torque_weight, mass_scale=args.mass_scale, pitch_limit=args.pitch_limit)
     rng = np.random.default_rng(args.seed)
     mean = np.array([0, math.pi, 0, math.pi, math.pi, 0, .45, .5, .35, .7, .22], dtype=float)
     # Compact search over 11 gait values: 6 leg phases, three amplitudes, frequency, stance lift.
@@ -329,7 +330,7 @@ def train(args):
         score, info = env.rollout(mean, terrain=terrain)
         best = (score, mean.copy(), info)
     pool = ProcessPoolExecutor(max_workers=args.workers, initializer=_init_search_worker,
-                               initargs=(args.tread, args.rise, args.steps, args.seconds, args.landing, efforts, travel, args.low_reach_cap, args.torque_weight, args.mass_scale)) if args.workers > 1 else None
+                               initargs=(args.tread, args.rise, args.steps, args.seconds, args.landing, efforts, travel, args.low_reach_cap, args.torque_weight, args.mass_scale, args.pitch_limit)) if args.workers > 1 else None
     started = time.monotonic()
     for generation in range(args.generations):
         candidates = mean + rng.normal(size=(args.population, len(mean))) * scale
@@ -431,9 +432,14 @@ def result_low_cap(result) -> float:
     return float(result.get('low_reach_cap_m', .40))
 
 
+def result_pitch_limit(result) -> float:
+    """Body pitch limit a policy was trained under; legacy policies used the default."""
+    return float(result.get('pitch_limit_rad', .72))
+
+
 def view(args):
     result = json.loads(Path(args.policy).read_text(encoding="utf-8"))
-    env = StairEnv(args.tread or result["tread_m"], args.rise or result["rise_m"], args.steps or result["steps"], args.seconds, True, landing=result.get('landing_m', 0.), efforts=result_efforts(result), travel=result_travel(result), low_reach_cap=result_low_cap(result))
+    env = StairEnv(args.tread or result["tread_m"], args.rise or result["rise_m"], args.steps or result["steps"], args.seconds, True, landing=result.get('landing_m', 0.), efforts=result_efforts(result), travel=result_travel(result), low_reach_cap=result_low_cap(result), pitch_limit=result_pitch_limit(result))
     _, info = env.rollout(np.asarray(result["parameters"]), terrain=result.get('controller') == 'terrain')
     print(json.dumps(info, indent=2))
     env.close()
@@ -475,7 +481,7 @@ def evaluate(args):
 def record(args):
     result = json.loads(Path(args.policy).read_text(encoding="utf-8"))
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
-    env = StairEnv(args.tread or result["tread_m"], args.rise or result["rise_m"], args.steps or result["steps"], args.seconds, record_path=args.output, landing=result.get('landing_m', 0.), efforts=result_efforts(result), travel=result_travel(result), low_reach_cap=result_low_cap(result))
+    env = StairEnv(args.tread or result["tread_m"], args.rise or result["rise_m"], args.steps or result["steps"], args.seconds, record_path=args.output, landing=result.get('landing_m', 0.), efforts=result_efforts(result), travel=result_travel(result), low_reach_cap=result_low_cap(result), pitch_limit=result_pitch_limit(result))
     _, info = env.rollout(np.asarray(result["parameters"]), terrain=result.get('controller') == 'terrain')
     print(json.dumps({"video": str(Path(args.output).resolve()), **info}, indent=2))
     env.close()
@@ -498,6 +504,7 @@ def main():
     train_parser.add_argument('--low-reach-cap', type=float, default=.40, help='body height cap above the lowest stance foot in metres')
     train_parser.add_argument('--torque-weight', type=float, default=1., help='weight of the mean/peak joint force penalty in the terrain score')
     train_parser.add_argument('--mass-scale', type=float, default=1., help='uniform mass scaling of the model for light-build studies')
+    train_parser.add_argument('--pitch-limit', type=float, default=.72, help='max nose-down body pitch in radians the controller may request')
     train_parser.add_argument("--seconds", type=float, default=5)
     train_parser.add_argument("--generations", type=int, default=8)
     train_parser.add_argument("--population", type=int, default=20)

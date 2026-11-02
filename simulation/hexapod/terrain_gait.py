@@ -139,7 +139,7 @@ class TerrainGait:
         heights = supports[:, 2]-.032
         x = supports[:, 0]-np.mean(supports[:, 0])
         slope = float(x @ (heights-np.mean(heights)) / max(1e-5, x @ x))
-        desired_pitch = max(-.72, min(.15, -math.atan(slope)*p[5]))
+        desired_pitch = max(-getattr(self.env, 'pitch_limit', .72), min(.15, -math.atan(slope)*p[5]))
         desired_z = float(np.mean(heights))+p[2]
         # Keep the low stance legs within their link reach until they
         # have followed onto the next tread. This changes only the IK target.
