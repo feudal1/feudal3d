@@ -1204,6 +1204,13 @@ export async function save(s: AssemblySnapshot) {
   } finally { db.close(); }
 }
 
+async function clearCurrentSnapshot() {
+  const db = await database();
+  try {
+    await writeModels(db, [], [`current:${getInstanceId()}`]);
+  } finally { db.close(); }
+}
+
 export async function restore(): Promise<AssemblySnapshot | null> {
   const db = await database();
   const id = getInstanceId();
@@ -3780,6 +3787,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
         run: item.run,
       })),
       { id: "save", label: "保存项目", group: "项目", disabled: !snapshot || busy, run: () => { void saveProjectToDisk(); } },
+      { id: "close-project", label: "关闭项目", group: "项目", disabled: busy || (!snapshot && !projectFilePath), run: () => { void closeProject(); } },
       { id: "purchased", label: purchasedOpen ? "关闭外购清单" : `外购清单（${snapshot?.purchased?.length ?? 0}）`, group: "项目", disabled: busy, run: () => setPurchasedOpen(open => !open) },
       { id: "copy", label: "复制模型", group: "项目", disabled: !snapshot || busy, run: () => onCopyModel?.() },
       { id: "paste", label: "粘贴模型", group: "项目", disabled: busy, run: () => onPasteModel?.() },
@@ -3949,6 +3957,67 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     if (busy) return; setBusy(true); setMessage("正在从 SolidWorks 读取层级、配合和零件特征素材，请稍候…");
     try { const r = await swBridgeRequest({ action: "capture_feudal3d_assembly" }, { userInitiated: true }) as unknown as { success: boolean; message: string; data: unknown }; if (!r.success) throw new Error(r.message); const incoming = validate(r.data); const kept = snapshotRef.current?.purchased ?? []; if (!incoming.purchased?.length && kept.length) incoming.purchased = kept.map(row => ({ ...row })); await accept(incoming); } catch (e) { setMessage(String(e)); } finally { setBusy(false); }
   }
+  async function closeProject() {
+    if (busy) return;
+    const current = snapshotRef.current;
+    const savedPath = getFeudal3dProjectFilePath();
+    if (!current && !savedPath) { setMessage("当前没有打开的项目"); return; }
+    if (!window.confirm("关闭当前项目？尚未保存的修改不会保留。项目文件和最近项目记录不会删除。")) return;
+    setBusy(true);
+    cancelShare();
+    window.clearTimeout(purchasedSaveTimer.current);
+    purchasedDirty.current = false;
+    snapshotRef.current = null;
+    setSnapshot(null);
+    setRoot(null);
+    setFeudal3dProjectFilePath("");
+    setProjectFilePath("");
+    setHistory([]);
+    setFuture([]);
+    setSelected("");
+    setMateId("");
+    setHidden(new Set());
+    setGhost(new Set());
+    setMultiSelectMode(false);
+    setMultiSelectedIds(new Set());
+    setSelectedMateIds(new Set());
+    setMateDraft(null);
+    setMeasurePlanes(false);
+    setMeasurePickLines(false);
+    setMeasureItems([]);
+    setIsolated(null);
+    setTreeOpen(false);
+    setModelsOpen(false);
+    setRecentOpen(false);
+    setPurchasedOpen(false);
+    setArrayOpen(false);
+    setArrayPartIds(new Set());
+    setMateListComponentId("");
+    setComponentMateQuery("");
+    setMoveMode(false);
+    setFeatureFocus(null);
+    setEntityMenu(null);
+    setInterferenceReport(null);
+    skipRebuildFor.current = null;
+    try {
+      await clearCurrentSnapshot();
+      const session = await saveFeudal3dOpenSession({
+        instance: getInstanceId(),
+        kind: "empty",
+        name: "",
+        path: "",
+        activePartId: "",
+        parts: [],
+      });
+      onOpenRecordedRef.current?.(session);
+      setMessage("已关闭项目；项目文件和最近项目记录已保留");
+    } catch (error) {
+      setMessage(`项目已关闭，但清理恢复记录失败：${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function createProject() {
     if (busy) return;
     const current = snapshotRef.current;
@@ -5138,6 +5207,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
               { id: "new-window", section: "窗口", label: "新窗口", title: "再开一个 Feudal3D，这个窗口的项目留在这里", hrefOnClick: anotherFeudal3dWindowUrl, run: () => undefined },
               ...windowItems("窗口"),
               { id: "save", section: "项目", label: "保存项目", disabled: !snapshot || busy, run: () => { void saveProjectToDisk(); } },
+              { id: "close-project", section: "项目", label: "关闭项目", title: "关闭当前项目但保留项目文件和最近项目记录", disabled: busy || (!snapshot && !projectFilePath), run: () => { void closeProject(); } },
               { id: "purchased", section: "项目", label: purchasedOpen ? "关闭外购清单" : `外购清单（${snapshot?.purchased?.length ?? 0}）`, title: "写下螺丝、轴承、电机等外购件，记在当前项目里", primary: purchasedOpen, disabled: busy, run: () => setPurchasedOpen(open => !open) },
               { id: "copy", section: "项目", label: "复制模型", title: "复制当前项目到剪贴板，另一台 Feudal3D 可粘贴", disabled: !snapshot || busy, run: () => onCopyModel?.() },
               { id: "paste", section: "项目", label: "粘贴模型", title: "从剪贴板粘贴另一台复制的 Feudal3D 模型", disabled: busy, run: () => onPasteModel?.() },
