@@ -86,23 +86,27 @@ class TerrainGait:
             self.slot = slot
             self.start = self.feet[active].copy()
             target_x = self.reference_x+self.home[active, 0]+p[0]*p[1]*3+p[7]
-            target_x = min(target_x, self.start[0]+.30)
-            if target_x >= -.15:
-                level = min(self.env.steps-1, max(0, int((target_x+.15)/self.env.tread)))
-                edge = level*self.env.tread
-                if target_x < edge+.065:
-                    target_x = edge+.065
+            # Placement margins scale with tread: they were hand-tuned on a
+            # 0.30 m tread (half-tread lookahead, 65 mm edge margin, one-tread step).
+            tread = self.env.tread
+            margin = .065*tread/.30
+            target_x = min(target_x, self.start[0]+tread)
+            if target_x >= -tread/2:
+                level = min(self.env.steps-1, max(0, int((target_x+tread/2)/tread)))
+                edge = level*tread
+                if target_x < edge+margin:
+                    target_x = edge+margin
             # Do not request a leap over two vertical risers.
             old_level = max(0, round((self.start[2]-.032)/self.env.rise))
             if self.height(target_x) > (old_level+1)*self.env.rise+1e-6:
-                target_x = (old_level+1)*self.env.tread-.065
+                target_x = (old_level+1)*tread-margin
             # Front feet wait for the middle pair; the middle pair waits for
             # the rear pair. This prevents front legs climbing out of reach
             # while the hind legs are still on the ground.
             followers = (1, 4) if active in (0, 3) else (2, 5) if active in (1, 4) else (0, 3)
             allowed_level = 1+int(np.min(self.placed_levels[list(followers)]))
             if self.height(target_x) > allowed_level*self.env.rise+1e-6:
-                target_x = allowed_level*self.env.tread-.065
+                target_x = allowed_level*tread-margin
             self.target = np.array([target_x, self.home[active, 1],
                                     self.height(target_x, self.home[active, 1])+.032])
         u = (t/p[1]) % 1.
