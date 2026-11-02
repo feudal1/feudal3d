@@ -76,50 +76,69 @@ function toolSolid(kernel:ManifoldToplevel,op:NativeOperation):Manifold{
 }
 
 /** Run in a worker: exact triangle-mesh booleans, with no SolidWorks/FreeCAD calls. */
-export type InterferenceMesh = { componentId: string; componentName: string; bodyIndex: number; positions: number[]; indices: number[]; matrix: number[] };
+export type InterferenceMesh = { componentId: string; componentName: string; bodyIndex: number; positions: number[]; indices: number[]; matrix: number[]; source: "native" | "mesh" | "sheet" | "legacy"; note?: string };
 export type InterferencePairResult = { componentA: string; componentB: string; volumeMm3: number };
 export type InterferenceCheckResult = { pairs: InterferencePairResult[]; uncheckable: { componentId: string; bodyIndex: number; reason: string }[] };
 
+function manifoldFromGeometry(kernel:ManifoldToplevel,positions:number[],indices:number[],matrix:number[]):Manifold{
+  const mesh=new kernel.Mesh({numProp:3,vertProperties:new Float32Array(positions),triVerts:new Uint32Array(indices),tolerance:.00001});
+  mesh.merge();
+  const source=new kernel.Manifold(mesh);
+  if(source.status()!=="NoError"||source.volume()<=0){source.delete();throw new Error("网格不是有效闭合实体");}
+  try{return source.transform(matrix as Mat4);}finally{source.delete();}
+}
+
+
+
 export function checkInterferences(kernel:ManifoldToplevel, meshes:InterferenceMesh[]):InterferenceCheckResult{
-  const solids = meshes.map(item => {
-    let manifold:Manifold|undefined;
-    try {
-      const mesh = new kernel.Mesh({numProp:3,vertProperties:new Float32Array(item.positions),triVerts:new Uint32Array(item.indices),tolerance:.00001});
-      mesh.merge();
-      manifold = new kernel.Manifold(mesh);
-      if(manifold.status()!=="NoError"||manifold.volume()<=0)throw new Error("网格不是有效闭合实体");
-      const transformed = manifold.transform(item.matrix as Mat4);
-      manifold.delete();
-      manifold = transformed;
-      return {item,manifold,bounds:manifold.boundingBox() as {min:[number,number,number];max:[number,number,number]}};
-    } catch(error) {
-      manifold?.delete();
-      return {item,error:error instanceof Error?error.message:String(error)};
-    }
-  });
-  const pairs:InterferencePairResult[]=[];
-  const uncheckable=solids.filter((x):x is typeof x & {error:string}=>"error" in x).map(x=>({componentId:x.item.componentId,bodyIndex:x.item.bodyIndex,reason:x.error}));
-  try {
-    for(let i=0;i<solids.length;i++){
-      const a=solids[i]!;
-      if(!("manifold" in a)||!a.manifold||!a.bounds)continue;
-      for(let j=i+1;j<solids.length;j++){
-        const b=solids[j]!;
-        if(!("manifold" in b)||!b.manifold||!b.bounds||a.item.componentId===b.item.componentId)continue;
-        const ab=a.bounds,bb=b.bounds;
-        if(ab.min[0]>=bb.max[0]||ab.max[0]<=bb.min[0]||ab.min[1]>=bb.max[1]||ab.max[1]<=bb.min[1]||ab.min[2]>=bb.max[2]||ab.max[2]<=bb.min[2])continue;
-        let overlap:Manifold|undefined;
-        try {
-          overlap=a.manifold.intersect(b.manifold);
-          if(overlap.status()!=="NoError")throw new Error("布尔交集计算失败");
-          const volumeMm3=overlap.volume();
-          if(volumeMm3>1e-5)pairs.push({componentA:a.item.componentId,componentB:b.item.componentId,volumeMm3});
-        } catch(error) {
-          uncheckable.push({componentId:a.item.componentId,bodyIndex:a.item.bodyIndex,reason:`与 ${b.item.componentName} 求交失败：${error instanceof Error?error.message:String(error)}`});
-        } finally {overlap?.delete();}
+  const uncheckable:InterferenceCheckResult["uncheckable"]=[];
+  const byComponent=new Map<string,{name:string;solids:Manifold[]}>();
+  for(const item of meshes){
+    let entries=byComponent.get(item.componentId);
+    if(!entries){entries={name:item.componentName,solids:[]};byComponent.set(item.componentId,entries);}
+    try{
+      if(item.source==="legacy"||item.source==="sheet")throw new Error(item.note??`${item.source==="legacy"?"旧式特征代理几何":"钣金显示网格"}不是可靠的最终闭合实体`);
+      if(item.positions.length<9||item.indices.length<3)throw new Error(item.note??"没有可检查的最终闭合网格");
+      const solid=manifoldFromGeometry(kernel,item.positions,item.indices,item.matrix);
+      entries.solids.push(solid);
+    }catch(error){uncheckable.push({componentId:item.componentId,bodyIndex:item.bodyIndex,reason:error instanceof Error?error.message:String(error)});}
+  }
+  const components:{id:string;name:string;solid:Manifold;bounds:{min:[number,number,number];max:[number,number,number]}}[]=[];
+  for(const [id,entry] of byComponent){
+    if(!entry.solids.length)continue;
+    const pending=entry.solids.splice(0);
+    let solid=pending.shift()!;
+    try{
+      while(pending.length){
+        const next=pending.shift()!;
+        let union:Manifold|undefined;
+        try{
+          union=solid.add(next);
+          if(union.status()!=="NoError"||union.isEmpty())throw new Error("同一组件的多个实体无法合并");
+          solid.delete();next.delete();solid=union;union=undefined;
+        }finally{union?.delete();}
       }
+      components.push({id,name:entry.name,solid,bounds:solid.boundingBox() as {min:[number,number,number];max:[number,number,number]}});
+    }catch(error){
+      solid.delete();for(const rest of pending)rest.delete();
+      uncheckable.push({componentId:id,bodyIndex:-1,reason:error instanceof Error?error.message:String(error)});
     }
-  } finally {for(const row of solids)if("manifold" in row&&row.manifold)row.manifold.delete();}
+  }
+  const pairs:InterferencePairResult[]=[];
+  try{
+    for(let i=0;i<components.length;i++)for(let j=i+1;j<components.length;j++){
+      const a=components[i]!,b=components[j]!,ab=a.bounds,bb=b.bounds;
+      if(ab.min[0]>=bb.max[0]||ab.max[0]<=bb.min[0]||ab.min[1]>=bb.max[1]||ab.max[1]<=bb.min[1]||ab.min[2]>=bb.max[2]||ab.max[2]<=bb.min[2])continue;
+      let overlap:Manifold|undefined;
+      try{
+        overlap=a.solid.intersect(b.solid);
+        if(overlap.status()!=="NoError")throw new Error("布尔交集计算失败");
+        const volumeMm3=overlap.volume();
+        if(volumeMm3>1e-5)pairs.push({componentA:a.id,componentB:b.id,volumeMm3});
+      }catch(error){uncheckable.push({componentId:a.id,bodyIndex:-1,reason:`与 ${b.name} 求交失败：${error instanceof Error?error.message:String(error)}`});}
+      finally{overlap?.delete();}
+    }
+  }finally{for(const component of components)component.solid.delete();for(const entry of byComponent.values())for(const solid of entry.solids)solid.delete();}
   return {pairs,uncheckable};
 }
 

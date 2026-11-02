@@ -932,7 +932,7 @@ export async function handleFeudal3dApi(req, res) {
           json(res, 400, { success: false, message: "缺少有效的干涉检查报告" });
           return true;
         }
-        const key = String(body?.projectPath || report.projectName || "current").slice(0, 500);
+        const key = String(body?.projectKey || body?.projectPath || report.projectPath || report.projectName || "current").trim().replace(/\\/g, "/").toLowerCase().slice(0, 500);
         feudal3dInterferenceReports.set(key, report);
         json(res, 200, { success: true });
       } catch (err) {
@@ -941,7 +941,7 @@ export async function handleFeudal3dApi(req, res) {
       return true;
     }
     if (feudal3dPath === "/api/feudal3d-interference" && req.method === "GET") {
-      const key = String(feudal3dUrl.searchParams.get("project") || "current").slice(0, 500);
+      const key = String(feudal3dUrl.searchParams.get("project") || "current").trim().replace(/\\/g, "/").toLowerCase().slice(0, 500);
       json(res, 200, { success: feudal3dInterferenceReports.has(key), report: feudal3dInterferenceReports.get(key) ?? null });
       return true;
     }

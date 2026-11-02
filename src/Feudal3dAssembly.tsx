@@ -9,7 +9,7 @@ import * as THREE from "three";
 import { swBridgeRequest } from "./swMcpClient";
 import type { ReverseCut, ReverseFeature, ReverseReport } from "./feudal3dReverse";
 import type { Feudal3dLoadSpec } from "./feudal3dEngine";
-import { bodyGeometry, copyNativeBody, inside, kindName, matrixToTransformSI, reconstructBody, worldMatrix, type NativeBody, type NativeOperation, type SourceMesh } from "./feudal3dNative";
+import { bodyGeometry, copyNativeBody, decodeMesh, inside, kindName, matrixToTransformSI, reconstructBody, worldMatrix, type NativeBody, type NativeOperation, type SourceMesh } from "./feudal3dNative";
 import { Feudal3dSolidClient } from "./feudal3dSolidClient";
 import { groupCoplanarFaces, mateFacesOf, prepareCadDisplay, type CadSurface } from "./feudal3dFaces";
 import { refFacesOf, worldRefSurface } from "./feudal3dReferenceMeasure";
@@ -49,6 +49,8 @@ export type AssemblySnapshot = {
   motors?: AssemblyMotor[];
   /** 外购件清单：不进三维模型，随项目文件保存 */
   purchased?: PurchasedItem[];
+  /** 可审计的装配接口重叠规则；未声明的体积相交仍视为干涉 */
+  interferenceRules?: { componentA: string; componentB: string; reason: string; source?: string }[];
   parts: Record<string, PartRow>;
 };
 export type Feudal3dPartHandoff = { name: string; features: Feudal3dLoadSpec[]; nativeBodies?:NativeBody[]; sheet?:Feudal3dSheetSpec; partKey?:string; sourcePath?:string; capturedAt?:string };
@@ -3240,7 +3242,7 @@ let closeAsmLevelOnLoad = true;
 export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=false, incomingSnapshot, onIncomingConsumed, initialRecentOpen=false, initialPurchasedOpen=false, onLiveSnapshot, onCopyModel, onPasteModel, focusPartId="", onOpenRecorded, otherWindows=[], selfInstance="" }: { onClose: () => void; onOpenPart?: (part: Feudal3dPartHandoff) => void; captureOnOpen?:boolean; incomingSnapshot?: unknown; onIncomingConsumed?: () => void; initialRecentOpen?: boolean; initialPurchasedOpen?: boolean; onLiveSnapshot?: (snapshot: AssemblySnapshot | null) => void; onCopyModel?: () => void; onPasteModel?: () => void; focusPartId?: string; onOpenRecorded?: (session: Feudal3dOpenSession) => void; otherWindows?: Feudal3dLiveWindow[]; selfInstance?: string }) {
   const [snapshot, setSnapshot] = useState<AssemblySnapshot | null>(null);
   const [root, setRoot] = useState<THREE.Group | null>(null);
-  const [interferenceReport, setInterferenceReport] = useState<(InterferenceCheckResult & { status: "checking" | "complete" | "error"; generatedAt: string; projectName: string }) | null>(null);
+  const [interferenceReport, setInterferenceReport] = useState<(InterferenceCheckResult & { status: "checking" | "complete" | "error"; generatedAt: string; projectName: string; projectPath?: string; checkedComponents?: number; confirmed?: (InterferenceCheckResult["pairs"][number] & { componentAName?: string; componentBName?: string })[]; allowed?: (InterferenceCheckResult["pairs"][number] & { componentAName?: string; componentBName?: string; reason: string; source: string })[] }) | null>(null);
   const interferenceRequest = useRef(0);
   const [busy, setBusy] = useState(false); const [message, setMessage] = useState("正在读取已保存的装配…");
   const [rebuildVersion, setRebuildVersion] = useState(0);
@@ -3587,50 +3589,87 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     const timer = window.setTimeout(() => {
       void (async () => {
         root.updateWorldMatrix(true, true);
+        const componentById = new Map(snapshot.components.map(c => [c.id, c]));
+        const active = (component: Component) => {
+          let current: Component | undefined = component;
+          const seen = new Set<string>();
+          while (current) {
+            if (current.suppressed || seen.has(current.id)) return false;
+            seen.add(current.id);
+            current = current.parentId ? componentById.get(current.parentId) : undefined;
+          }
+          return true;
+        };
+        const activeComponents = snapshot.components.filter(c => !c.assembly && active(c));
+        const activeNames = new Map(activeComponents.map(c => [c.id, c.name]));
         const meshes: InterferenceMesh[] = [];
-        const names = new Map(snapshot.components.filter(c => !c.assembly && !c.suppressed).map(c => [c.id, c.name]));
-        root.traverse(node => {
-          const mesh = node as THREE.Mesh;
-          if (!mesh.isMesh || mesh.userData.isCut || !mesh.userData.componentId || !names.has(mesh.userData.componentId)) return;
-          const position = mesh.geometry.getAttribute("position");
-          if (!position || position.count < 3) return;
-          const index = mesh.geometry.index;
-          meshes.push({
-            componentId: mesh.userData.componentId,
-            componentName: names.get(mesh.userData.componentId)!,
-            bodyIndex: Number(mesh.userData.bodyIndex ?? mesh.userData.featureIndex ?? 0),
-            positions: Array.from(position.array),
-            indices: index ? Array.from(index.array) : Array.from({ length: position.count }, (_, i) => i),
-            matrix: mesh.matrixWorld.elements.slice(),
-          });
-        });
+        for (const component of activeComponents) {
+          const fitted = fittedCache.current.get(docKeyOf(component));
+          if (fitted?.nativeBodies) {
+            fitted.nativeBodies.forEach((body, bodyIndex) => {
+              try {
+                if ((body.operations?.length ?? 0) > 0 && !body.evaluated) throw new Error("实体有追加特征但没有最终求值网格");
+                const geometry = body.evaluated
+                  ? (() => { const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(body.evaluated!.positions, 3)); g.setIndex(body.evaluated!.indices); return g; })()
+                  : bodyGeometry(body, true);
+                const position = geometry.getAttribute("position"), index = geometry.index;
+                if (position && position.count >= 3) meshes.push({ componentId: component.id, componentName: component.name, bodyIndex, positions: Array.from(position.array), indices: index ? Array.from(index.array) : Array.from({ length: position.count }, (_, i) => i), matrix: (nodeOfIn(root, component.id)?.matrixWorld ?? new THREE.Matrix4()).elements.slice(), source: "native" });
+                else meshes.push({ componentId: component.id, componentName: component.name, bodyIndex, positions: [], indices: [], matrix: (nodeOfIn(root, component.id)?.matrixWorld ?? new THREE.Matrix4()).elements.slice(), source: "native", note: "实体网格顶点不足，无法检查" });
+                geometry.dispose();
+              } catch (error) {
+                meshes.push({ componentId: component.id, componentName: component.name, bodyIndex, positions: [], indices: [], matrix: (nodeOfIn(root, component.id)?.matrixWorld ?? new THREE.Matrix4()).elements.slice(), source: "native", note: `实体网格构建失败：${error instanceof Error ? error.message : String(error)}` });
+              }
+            });
+            continue;
+          }
+          if (fitted?.sheet) {
+            meshes.push({ componentId: component.id, componentName: component.name, bodyIndex: 0, positions: [], indices: [], matrix: new THREE.Matrix4().elements.slice(), source: "sheet" });
+            continue;
+          }
+          if (fitted?.features.length || fitted?.cuts.length) {
+            meshes.push({ componentId: component.id, componentName: component.name, bodyIndex: 0, positions: [], indices: [], matrix: new THREE.Matrix4().elements.slice(), source: "legacy" });
+            continue;
+          }
+          const row = snapshot.parts[docKeyOf(component)];
+          if (row?.mesh || row?.bodyMeshes?.length) {
+            const sources = row.bodyMeshes?.length ? row.bodyMeshes : row.mesh ? [row.mesh] : [];
+            sources.forEach((source, bodyIndex) => {
+              try {
+                const decoded = decodeMesh(source);
+                meshes.push({ componentId: component.id, componentName: component.name, bodyIndex, positions: decoded.positions, indices: decoded.indices, matrix: (nodeOfIn(root, component.id)?.matrixWorld ?? new THREE.Matrix4()).elements.slice(), source: "mesh" });
+              } catch (error) {
+                meshes.push({ componentId: component.id, componentName: component.name, bodyIndex, positions: [], indices: [], matrix: (nodeOfIn(root, component.id)?.matrixWorld ?? new THREE.Matrix4()).elements.slice(), source: "mesh", note: `导入网格解码失败：${error instanceof Error ? error.message : String(error)}` });
+              }
+            });
+            continue;
+          }
+          meshes.push({ componentId: component.id, componentName: component.name, bodyIndex: -1, positions: [], indices: [], matrix: new THREE.Matrix4().elements.slice(), source: "legacy", note: `没有可检查的实体网格${fitted?.error ? `：${fitted.error}` : "（零件没有求值结果、钣金、旧式特征或导入网格）"}` });
+        }
         try {
           const result = await solidClient.current.checkInterferences(meshes);
           if (requestId !== interferenceRequest.current) return;
-          const pairMap = new Map<string, { componentA: string; componentB: string; volumeMm3: number }>();
-          for (const pair of result.pairs) {
-            const key = [pair.componentA, pair.componentB].sort().join("\u0000");
-            const existing = pairMap.get(key);
-            if (existing) existing.volumeMm3 += pair.volumeMm3;
-            else pairMap.set(key, { ...pair });
-          }
-          const pairs = [...pairMap.values()].map(pair => ({ ...pair, componentAName: names.get(pair.componentA) ?? pair.componentA, componentBName: names.get(pair.componentB) ?? pair.componentB }));
-          const report = { status: "complete" as const, generatedAt: new Date().toISOString(), projectName: snapshot.name, projectPath: getFeudal3dProjectFilePath(), checkedBodies: meshes.length, pairs, uncheckable: result.uncheckable };
+          const rules = snapshot.interferenceRules ?? [];
+          const ruleFor = (a: string, b: string) => rules.find(rule => (rule.componentA === a && rule.componentB === b) || (rule.componentA === b && rule.componentB === a));
+          const names = activeNames;
+          const confirmed = result.pairs.filter(pair => !ruleFor(pair.componentA, pair.componentB)).map(pair => ({ ...pair, componentAName: names.get(pair.componentA) ?? pair.componentA, componentBName: names.get(pair.componentB) ?? pair.componentB }));
+          const allowed = result.pairs.flatMap(pair => {
+            const rule = ruleFor(pair.componentA, pair.componentB);
+            return rule ? [{ ...pair, componentAName: names.get(pair.componentA) ?? pair.componentA, componentBName: names.get(pair.componentB) ?? pair.componentB, reason: rule.reason, source: rule.source ?? "project" }] : [];
+          });
+          const report = { status: "complete" as const, generatedAt: new Date().toISOString(), projectName: snapshot.name, projectPath: getFeudal3dProjectFilePath(), checkedComponents: [...new Set(meshes.filter(mesh => mesh.positions.length >= 9).map(mesh => mesh.componentId))].length, confirmed, allowed, pairs: confirmed, uncheckable: result.uncheckable };
           setInterferenceReport(report);
-          setMessage(report.pairs.length || report.uncheckable.length
-            ? `干涉检查完成：${report.pairs.length} 对实体相交，${report.uncheckable.length} 个实体无法检查`
-            : `干涉检查完成：${meshes.length} 个实体未发现体积相交`);
+          setMessage(`干涉检查完成：${confirmed.length} 对未声明干涉，${allowed.length} 个已声明接口，${result.uncheckable.length} 项无法检查`);
           void fetch(`${getChatProxyDefaultOrigin()}/api/feudal3d-interference`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ report, projectPath: report.projectPath }) }).catch(() => undefined);
         } catch (error) {
           if (requestId !== interferenceRequest.current) return;
-          const report = { status: "error" as const, generatedAt: new Date().toISOString(), projectName: snapshot.name, pairs: [], uncheckable: [{ componentId: "", bodyIndex: -1, reason: error instanceof Error ? error.message : String(error) }] };
+          const report = { status: "error" as const, generatedAt: new Date().toISOString(), projectName: snapshot.name, projectPath: getFeudal3dProjectFilePath(), checkedComponents: 0, confirmed: [], allowed: [], pairs: [], uncheckable: [{ componentId: "", bodyIndex: -1, reason: error instanceof Error ? error.message : String(error) }] };
           setInterferenceReport(report);
-          void fetch(`${getChatProxyDefaultOrigin()}/api/feudal3d-interference`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ report }) }).catch(() => undefined);
+          void fetch(`${getChatProxyDefaultOrigin()}/api/feudal3d-interference`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ report, projectPath: report.projectPath }) }).catch(() => undefined);
         }
       })();
     }, 40);
     return () => { window.clearTimeout(timer); interferenceRequest.current++; };
-  }, [root, snapshot?.components, snapshot?.parts, rebuildVersion]);
+  }, [root, snapshot?.components, snapshot?.parts, snapshot?.interferenceRules, rebuildVersion]);
 
   function syncExistingSceneTransforms(s: AssemblySnapshot, exceptId = "") {
     if (!root) return;
@@ -5219,12 +5258,14 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
               { id: "array", section: "模型", label: "零件阵列", title: "多选零件并按方向、间距和数量创建阵列子装配体", disabled: busy || !hasParts, run: () => { setArrayPartIds(selected && snapshot?.components.some(c => c.id === selected && !c.assembly) ? new Set([selected]) : new Set()); setArrayOpen(true); } },
               { id: "multi", section: "模型", label: multiSelectMode ? "完成多选" : "多选模型", title: multiSelectMode ? "结束多选；当前选择保留用于测量" : "开启后可在模型或装配树中逐个选择模型，再点一次取消选择", disabled: busy || !hasParts || !!mateDraft || moveMode, primary: multiSelectMode, run: () => { if (multiSelectMode) setMultiSelectMode(false); else { setMultiSelectedIds(new Set()); setSelected(""); setMateId(""); setMultiSelectMode(true); setMessage("多选模式已开启，请在模型或装配树中选择两件模型"); } } },
               { id: "rebuild", section: "模型", label: "重建模型", title: "重新生成所有零件的三维显示；增删零件或修改零件数据后会自动重建，删除或修改配合不需要重建", disabled: !snapshot || busy, run: () => { skipRebuildFor.current = null; setRebuildVersion(v => v + 1); } },
-              { id: "interference", section: "模型", label: interferenceReport?.status === "checking" ? "干涉检查中…" : `干涉检查（${interferenceReport?.pairs.length ?? 0}）`, title: "自动检查两件不同零件的实体体积相交；接触不报干涉，无法验证的网格单独列出", disabled: interferenceReport?.status === "checking" || !interferenceReport, run: () => {
+              { id: "interference", section: "模型", label: interferenceReport?.status === "checking" ? "干涉检查中…" : `干涉 ${interferenceReport?.confirmed?.length ?? interferenceReport?.pairs.length ?? 0} / 接口 ${interferenceReport?.allowed?.length ?? 0} / 未检查 ${interferenceReport?.uncheckable.length ?? 0}`, title: "显示未声明的实体体积相交、已声明装配接口及无法检查的实体", disabled: interferenceReport?.status === "checking" || !interferenceReport, run: () => {
                 const report = interferenceReport;
                 if (!report) return;
-                const collisions = report.pairs.map(pair => `${(pair as typeof pair & { componentAName?: string }).componentAName ?? pair.componentA} ↔ ${(pair as typeof pair & { componentBName?: string }).componentBName ?? pair.componentB}：${pair.volumeMm3.toFixed(2)} mm³`).join("\n");
+                const line = (pair: InterferenceCheckResult["pairs"][number] & { componentAName?: string; componentBName?: string }) => `${pair.componentAName ?? pair.componentA} ↔ ${pair.componentBName ?? pair.componentB}：${pair.volumeMm3.toFixed(2)} mm³`;
+                const confirmed = (report.confirmed ?? report.pairs).map(line).join("\n");
+                const allowed = (report.allowed ?? []).map(pair => `${line(pair)}（${pair.reason}）`).join("\n");
                 const unsupported = report.uncheckable.map(item => `${item.componentId || "检查"}${item.bodyIndex >= 0 ? ` / 实体 ${item.bodyIndex + 1}` : ""}：${item.reason}`).join("\n");
-                window.alert([`项目：${report.projectName}`, `检查时间：${report.generatedAt}`, `状态：${report.status}`, collisions ? `实体干涉：\n${collisions}` : "未发现已确认的实体体积干涉", unsupported ? `无法检查：\n${unsupported}` : ""].filter(Boolean).join("\n\n"));
+                window.alert([`项目：${report.projectName}`, `检查时间：${report.generatedAt}`, `状态：${report.status}`, confirmed ? `未声明干涉：\n${confirmed}` : "没有未声明的实体体积干涉", allowed ? `已声明接口重叠：\n${allowed}` : "", unsupported ? `无法检查：\n${unsupported}` : ""].filter(Boolean).join("\n\n"));
               } },
               { id: "3mf", section: "模型", label: "导出3MF", title: "把当前装配导出为 .3mf（毫米，Z 朝上），隐藏的零件不导出", disabled: !root || busy, run: () => exportAssembly3mf() },
               { id: "stl", section: "模型", label: "导出STL", title: "导出 STL（毫米，Z 朝上）。多个实体打成一个 zip，每个实体一个 .stl，切片软件里能分开看到", disabled: !root || busy, run: () => exportAssemblyStl() },
