@@ -10,8 +10,8 @@
     "budgetCapCny": 1500,
     "stairRiseMm": 300,
     "stairRiseConfirmed": true,
-    "treadDepthMm": null,
-    "treadDepthStatus": "待用户确认，原仿真300mm仅为旧假设",
+    "treadDepthMm": 250,
+    "treadDepthStatus": "2026-11-02用户确认踏面约250mm（此前仿真300mm为旧假设）；爬梯需求确认为必须",
     "excludePrintedParts": true,
     "patrolMission": "2026-11-01用户确认：配AI自主巡逻菜园"
   },
