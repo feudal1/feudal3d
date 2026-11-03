@@ -109,6 +109,8 @@ const FEUDAL3D_LAST_JSON = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_last.json");
 /** 浏览器没有本机读盘能力时，经 chat-proxy 列出这几处的 .f3d.json。models 与 ts-assistant 仓库放在一起。 */
 const FEUDAL3D_PROJECT_DIRS = ["C:\\my_data\\feudal3d_projects", "E:\\my_data\\feudal3d_projects"];
 const FEUDAL3D_MODELS_DIR = path.resolve(__dirname, "../../ts-assistant/models");
+/** 源码仓库 examples/ 下的模型快照（如六足 hexapod-300mm），同样扫进「最近项目」，前端标「源码」 */
+const FEUDAL3D_REPO_EXAMPLES_DIR = path.resolve(__dirname, "../examples");
 /** 最近打开的项目路径。跟 feudal3d_last.json 一样落在 my_data，不进 git，所以别的保存位置也能记下来 */
 const FEUDAL3D_RECENT_JSON = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_recent.json");
 /** 各窗口当前打开的项目。落在 my_data，按窗口 id 分开，关掉超过 12 秒没报活的窗口 */
@@ -118,39 +120,38 @@ const FEUDAL3D_RECENT_MAX = 40;
 
 function feudal3dProjectDirs() {
   const local = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_projects");
-  const dirs = [...FEUDAL3D_PROJECT_DIRS, FEUDAL3D_MODELS_DIR];
+  const dirs = [...FEUDAL3D_PROJECT_DIRS, FEUDAL3D_MODELS_DIR, FEUDAL3D_REPO_EXAMPLES_DIR];
   if (!dirs.some((dir) => path.resolve(dir).toLowerCase() === path.resolve(local).toLowerCase())) dirs.push(local);
   return dirs;
 }
 
-/** 目录本身和下一层子目录里的 .f3d.json。模型按项目分子目录时也能被列出来。 */
-async function collectFeudal3dProjectFiles(dir, visit) {
+/** 源码仓库 examples/ 多扫一层子目录（examples/<名>/<子目录>/x.f3d.json），其余目录维持原深度 */
+function feudal3dScanDepth(dir) {
+  return path.resolve(dir).toLowerCase() === FEUDAL3D_REPO_EXAMPLES_DIR.toLowerCase() ? 3 : 2;
+}
+
+/** 路径是否落在源码仓库 examples/ 下，前端据此标「源码」 */
+function feudal3dIsRepoModel(filePath) {
+  const root = FEUDAL3D_REPO_EXAMPLES_DIR.toLowerCase();
+  const t = String(filePath ?? "").trim().toLowerCase();
+  return t.startsWith(`${root}${path.sep}`) || t.startsWith(`${root}/`);
+}
+
+/** 目录本身和往下 maxDepth-1 层子目录里的 .f3d.json。模型按项目分子目录时也能被列出来。 */
+async function collectFeudal3dProjectFiles(dir, visit, maxDepth = 2) {
   let entries;
   try {
     entries = await fs.readdir(dir, { withFileTypes: true });
   } catch {
     return;
   }
-  const nested = [];
   for (const ent of entries) {
     const filePath = path.join(dir, ent.name);
     if (ent.isDirectory()) {
-      nested.push(filePath);
+      if (maxDepth > 1) await collectFeudal3dProjectFiles(filePath, visit, maxDepth - 1);
       continue;
     }
     if (ent.isFile() && /\.f3d\.json$/i.test(ent.name)) await visit(filePath);
-  }
-  for (const sub of nested) {
-    let names;
-    try {
-      names = await fs.readdir(sub, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const ent of names) {
-      if (!ent.isFile() || !/\.f3d\.json$/i.test(ent.name)) continue;
-      await visit(path.join(sub, ent.name));
-    }
   }
 }
 
@@ -202,7 +203,7 @@ async function ensureFeudal3dRecentDoc() {
   for (const dir of feudal3dProjectDirs()) {
     await collectFeudal3dProjectFiles(dir, async (filePath) => {
       seeded.push({ path: filePath, openedAt: 0 });
-    });
+    }, feudal3dScanDepth(dir));
   }
   await writeFeudal3dRecentDoc(seeded);
 }
@@ -215,6 +216,7 @@ async function listFeudal3dProjects() {
     if (!/\.f3d\.json$/i.test(resolved)) return;
     const key = resolved.toLowerCase();
     const prev = byKey.get(key);
+    const repo = feudal3dIsRepoModel(resolved) || prev?.repo === true;
     byKey.set(key, {
       path: prev?.path || resolved,
       name: path.basename(resolved).replace(/\.f3d\.json$/i, ""),
@@ -222,6 +224,7 @@ async function listFeudal3dProjects() {
       mtimeMs: Math.max(prev?.mtimeMs ?? 0, patch.mtimeMs ?? 0),
       size: patch.size ?? prev?.size ?? 0,
       exists: patch.exists ?? prev?.exists ?? true,
+      repo,
     });
   };
   for (const row of await readFeudal3dRecentDoc()) put(row.path, { openedAt: row.openedAt });
@@ -234,7 +237,7 @@ async function listFeudal3dProjects() {
       } catch {
         /* 跳过读不到的文件 */
       }
-    });
+    }, feudal3dScanDepth(dir));
   }
   for (const row of [...byKey.values()]) {
     if (row.mtimeMs) continue;

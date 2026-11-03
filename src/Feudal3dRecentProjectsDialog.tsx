@@ -88,7 +88,10 @@ export default function Feudal3dRecentProjectsDialog({
               >
                 <img src={thumb} alt="" width={48} height={36} style={{ width: 48, height: 36, objectFit: "contain", flexShrink: 0, borderRadius: 4, background: "#f1f5f9" }} onError={(e) => { e.currentTarget.style.visibility = "hidden"; }} />
                 <span style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 2, minWidth: 0, flex: 1 }}>
-                  <span style={{ fontSize: 13, fontWeight: 600, color: row.exists ? "#111827" : "#94a3b8" }}>{row.name}</span>
+                  <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                    <span style={{ fontSize: 13, fontWeight: 600, color: row.exists ? "#111827" : "#94a3b8" }}>{row.name}</span>
+                    {row.repo ? <span style={{ flexShrink: 0, fontSize: 10, lineHeight: "14px", padding: "0 6px", borderRadius: 999, background: "#dbeafe", color: "#1d4ed8" }}>源码</span> : null}
+                  </span>
                   <span style={{ fontSize: 11, color: "#64748b", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.path}</span>
                   <span style={{ fontSize: 11, color: "#94a3b8" }}>{row.exists ? when : "文件不存在"}</span>
                 </span>

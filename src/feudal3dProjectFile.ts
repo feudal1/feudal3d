@@ -98,6 +98,8 @@ export type Feudal3dProjectPick = {
   openedAt: number;
   mtimeMs: number;
   exists: boolean;
+  /** 源码仓库 examples/ 下的模型快照，界面标「源码」 */
+  repo?: boolean;
   /** 本机记下的缩略图 data URL；没有时界面再去找同名 .thumb.png */
   thumbDataUrl?: string;
 };
@@ -175,6 +177,7 @@ export async function loadFeudal3dProjectPicks(): Promise<Feudal3dProjectPick[]>
       openedAt: Math.max(prev?.openedAt ?? 0, patch.openedAt ?? 0),
       mtimeMs: Math.max(prev?.mtimeMs ?? 0, patch.mtimeMs ?? 0),
       exists: patch.exists ?? prev?.exists ?? true,
+      repo: patch.repo ?? prev?.repo ?? false,
       thumbDataUrl: patch.thumbDataUrl || prev?.thumbDataUrl || readFeudal3dProjectThumb(norm),
     });
   };
@@ -187,7 +190,7 @@ export async function loadFeudal3dProjectPicks(): Promise<Feudal3dProjectPick[]>
     const res = await fetch(`${getChatProxyDefaultOrigin()}/api/feudal3d-projects`);
     const data = (await res.json()) as {
       success?: boolean;
-      projects?: Array<{ path?: string; openedAt?: number; mtimeMs?: number; exists?: boolean }>;
+      projects?: Array<{ path?: string; openedAt?: number; mtimeMs?: number; exists?: boolean; repo?: boolean }>;
     };
     if (res.ok && data.success && Array.isArray(data.projects)) {
       listedFromRecord = true;
@@ -200,6 +203,7 @@ export async function loadFeudal3dProjectPicks(): Promise<Feudal3dProjectPick[]>
           openedAt: Number.isFinite(openedAt) ? openedAt : 0,
           mtimeMs: Number.isFinite(mtimeMs) ? mtimeMs : 0,
           exists: row.exists !== false,
+          repo: row.repo === true,
         });
       }
     }
