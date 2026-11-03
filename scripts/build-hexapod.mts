@@ -3,6 +3,7 @@ import path from "node:path";
 import * as THREE from "three";
 import Module from "manifold-3d";
 import { bodyGeometry, matrixToTransformSI, worldMatrix, type NativeBody } from "../src/feudal3dNative.ts";
+import { checkInterferences, type InterferenceMesh } from "../src/feudal3dSolidKernel.ts";
 import { evaluateNativeBody } from "../src/feudal3dSolidKernel.ts";
 import type { AssemblySnapshot } from "../src/Feudal3dAssembly.tsx";
 
@@ -80,14 +81,8 @@ function orientedInstance(key: string, id: string, a: V, b: V, tangent: V, paren
   instance(key,id,a,0,parentId);
   project.components.at(-1)!.transformSI = matrixToTransformSI(new THREE.Matrix4().makeBasis(x,y,z).setPosition(...a));
 }
-function allowInterface(componentA: string, componentB: string, reason: string) {
-  project.interferenceRules!.push({ componentA, componentB, reason, source: "六足设计连接说明" });
-}
-function allowMatching(a: RegExp, b: RegExp, reason: string) {
-  pendingMatches.push([a, b, reason]);
-}
-// allowMatching 在脚本末尾统一解析：调用点不必关心组件是否已 instance。
-const pendingMatches: [RegExp, RegExp, string][] = [];
+// 零干涉装配：不再有任何 allowInterface/allowMatching 规则，
+// 所有连接都用贴合面（零体积）或穿孔间隙表达，规则表保持为空。
 const chassisHoles = [-77,77].flatMap(x=>[-68,0,68].map(y=>circle(1.7,x,y)));
 define("半底盘",[plate("170×200镂空底板",[chamfer(200,170,25),chamfer(124,93,17),...chassisHoles],7,[0,0,-3.5],C.frame)]);
 define("半舱壁",[plate("带线束窗口的舱壁",[chamfer(200,170,25),chamfer(190,160,22)],35,[0,0,0],C.shell)]);
@@ -107,21 +102,22 @@ for (const y of [-85,85]) {
   for (const x of [-77,77]) for(const dy of [-68,68]) instance("支柱",`${prefix}舱支柱${x}-${dy}`,[x,y+dy,244],0,"机身总成");
 }
 instance("前侧装甲","前端护杠",[0,-172,244],0,"机身总成");
-for(const x of [-56,56])instance("纵向拼接板",`底盘拼接板${x}`,[x,0,216],0,"机身总成");
-allowMatching(/底盘$/, /底盘拼接板/, "前后底盘通过该拼接板连接");
+for(const x of [-56,56])instance("纵向拼接板",`底盘拼接板${x}`,[x,0,211.5],0,"机身总成");
 
 // Servo casing envelopes are procurement placeholders until the physical HTD
 // units arrive. HTD-85H is used at hip/knee; HTD-45H at yaw.
 define("HTD-85H总线舵机包络",[
   block("HTD-85H铝合金壳体（待实物复测）",[65,30,62],[0,0,0],C.dark,4),
   plate("HTD-85H安装耳占位（孔距待实测）",[chamfer(82,34,3),...[-30,30].flatMap(x=>[-10,10].map(y=>circle(1.7,x,y)))],4,[0,0,18],C.dark),
-  tube("HTD-85H输出轴/背轴占位",14,7,[0,0,34],C.metal,[0,0,1],4),
+  // 输出轴占位加长到 36：舵机外置安装时穿过连杆侧板轴孔（r7.5）伸入关节区。
+  tube("HTD-85H输出轴占位",7,36,[0,0,46],C.metal,[0,0,1],0),
   block("HTD-85H总线插头",[13,7,8],[0,18,-14],C.accent,1),
 ],false);
 define("HTD-45H总线舵机包络",[
   block("HTD-45H铝合金壳体（尺寸待实物复测）",[55,28,48],[0,0,0],C.dark,4),
   plate("HTD-45H安装耳占位（孔距待实测）",[chamfer(70,32,3),...[-25,25].flatMap(x=>[-9,9].map(y=>circle(1.7,x,y)))],4,[0,0,15],C.dark),
-  tube("HTD-45H输出轴/背轴占位",12,7,[0,0,28],C.metal,[0,0,1],3.5),
+  // 输出轴 r7：穿过舵盘中心孔（r7.5）与髋桥中心孔（r8）。
+  tube("HTD-45H输出轴占位",7,12,[0,0,28],C.metal,[0,0,1],0),
   block("HTD-45H总线插头",[13,7,8],[0,17,-12],C.accent,1),
 ],false);
 // Legacy generic key is retained only for compatibility with old references.
@@ -132,48 +128,65 @@ define("总线舵机",[
   block("总线插头",[13,7,8],[0,19,-10],C.accent,1),
 ],false);
 define("水平舵盘",[
-  plate("带四孔的铝舵盘",[circle(20),circle(4),...[-12,12].map(x=>circle(1.7,x,0)),...[-12,12].map(y=>circle(1.7,0,y))],5,[0,0,0],C.accent),
-  tube("舵盘中心压盖",7,3,[0,0,6],C.metal,[0,0,1],1.7),
+  plate("带四孔的铝舵盘",[circle(20),circle(7.5),...[-12,12].map(x=>circle(1.7,x,0)),...[-12,12].map(y=>circle(1.7,0,y))],5,[0,0,0],C.accent),
+  tube("舵盘中心压盖",7,3,[0,0,6],C.metal,[0,0,1],7.5),
 ]);
 define("舱底舵机固定支架",[
-  block("舱底连接翼",[54,34,4],[-20,0,5],C.metal,1.5),
-  block("偏航舵机耳托板",[54,34,4],[-20,0,-3],C.metal,1.5),
-  block("舱体到舵耳连接腹板",[42,5,8],[-20,0,1],C.frame,1),
-  ...[-40,0].flatMap(x=>[-10,10].map(y=>bolt([x,y,5]))),
+  // 双板各分两根边轨（y ±16±1.25），中段让位给偏航舵机壳体（y ±14）；
+  // 耳托板轨顶 z=208 与舵机安装耳底面贴合，腹板外移避开壳体（x ±27.5）与安装耳（x ±35）。
+  ...[-16,16].map(y=>block("舱底连接翼边轨",[54,2.5,4],[-20,y,5],C.metal,1)),
+  ...[-16,16].map(y=>block("偏航舵机耳托板边轨",[54,2.5,4],[-20,y,-6],C.metal,1)),
+  block("舱体到舵耳连接腹板",[13,5,8],[-42,0,1],C.frame,1),
+  // 螺栓避开偏航舵机壳体（x ±27.5）：分布在 x -40 / +35。
+  ...[-40,35].flatMap(x=>[-10,10].map(y=>bolt([x,y,5]))),
 ]);
 // All link geometry is in joint-local coordinates; X points from one joint to the next.
 define("髋桥",[
-  plate("髋桥底板",[chamfer(82,54,10,30,0),circle(5,0,0),circle(5,60,0)],6,[0,0,-3],C.accent),
-  ...[-25,25].map(y=>plate("髋关节双侧耳板",[chamfer(55,52,9,53,15),circle(6,60,25)],5,[0,y,0],C.frame,[1,0,0],[0,0,1],[0,-1,0])),
+  // 底板收窄到切向 ±16：大腿板随 13.8° 俯仰角向内漂移，最内到 ±16.9。
+  // 耳板短桩 u 46..70（腿坐标 -14..10，撑块从 12 起）、切向 ±(13.5..18.5)：
+  // axis [0,-1,0] 从原点向负侧挤出，对称板原点必须 +18.5/-13.5。
+  plate("髋桥底板",[chamfer(82,32,10,30,0),circle(8,0,0),circle(5,60,0)],6,[0,0,-3],C.accent),
+  ...[18.5,-13.5].map(y=>plate("髋关节双侧耳板",[chamfer(24,22,6,58,16.5),circle(7.5,60,16.5)],5,[0,y,0],C.frame,[1,0,0],[0,0,1],[0,-1,0])),
 ]);
 const upperLen = 175;
 const upperOutline: Loop = [[-20,-10],[-12,-24],[18,-24],[55,-17],[140,-14],[175,-22],[192,-11],[196,9],[180,23],[150,19],[45,23],[5,25],[-17,12]];
-const upperHoles = [circle(5),circle(5,upperLen),[[28,-13],[77,-7],[51,11],[25,14]],[[90,-7],[148,-7],[148,8],[65,13]]];
+// 关节孔 r7.5：外置俯仰舵机的输出轴（r7）穿板而过；轴承盖改通孔同径。
+const upperHoles = [circle(7.5),circle(7.5,upperLen),[[28,-13],[77,-7],[51,11],[25,14]],[[90,-7],[148,-7],[148,8],[65,13]]];
 define("大腿双侧连杆",[
   ...[-23,29].map(y=>plate("镂空大腿侧板",[upperOutline,...upperHoles],6,[0,y,0],C.shell,[1,0,0],[0,0,1],[0,-1,0])),
-  ...[18,155].map(x=>block("大腿横向撑块",[12,40,20],[x,0,0],C.frame,2)),
-  ...[0,175].flatMap(x=>[-30,30].map(y=>tube("关节轴承盖",12,3,[x,y,0],C.accent,[0,1,0],5))),
+  // 膝端撑块 155→145：上胫节肋板头部（u 213.5 起）随倾角伸入，撑块需在其前收尾。
+  ...[18,145].map(x=>block("大腿横向撑块",[12,40,20],[x,0,0],C.frame,2)),
+  ...[0,175].flatMap(x=>[-30,30].map(y=>tube("关节轴承盖",12,3,[x,y,0],C.accent,[0,1,0],7.5))),
   ...[18,155].flatMap(x=>[-31,31].map(y=>bolt([x,y,0],[0,1,0]))),
 ]);
 const lowerA = 151, lowerB = 151;
+// 上/下胫节拼接面各留 2mm：上段截止 length-2，下段从 +2 起，拼接处零实体相交。
 function lowerTemplate(name: string, length: number, distal = false) {
-  const outline: Loop = [[-16,-9],[-10,-21],[11,-23],[35,-15],[length-10,-11],[length+7,-8],[length+10,7],[length-12,13],[31,19],[0,22],[-15,11]];
+  const outline: Loop = distal
+    ? [[2,-12],[11,-23],[35,-15],[length-10,-11],[length+7,-8],[length+10,7],[length-12,13],[31,19],[0,22],[2,12]]
+    : [[-16,-9],[-10,-21],[11,-23],[35,-15],[length-2,-10],[length-2,11],[31,19],[0,22],[-15,11]];
   define(name,[
-    ...[-16,21].map(y=>plate("胫节镂空肋板",[outline,circle(4),circle(3,length),[[28,-7],[length-20,-5],[length-20,5],[30,10]]],5,[0,y,0],C.frame,[1,0,0],[0,0,1],[0,-1,0])),
+    // 拼接端裁剪后原关节孔随端面移除：上段只留膝孔 r7.5（俯仰轴穿过），下段只留足孔。
+    ...[-16,21].map(y=>plate("胫节镂空肋板",[outline,...(distal?[circle(3,length)]:[circle(7.5)]),[[28,-7],[length-20,-5],[length-20,5],[30,10]]],5,[0,y,0],C.frame,[1,0,0],[0,0,1],[0,-1,0])),
     ...[15,length-12].map(x=>block("胫节桥撑",[14,28,15],[x,0,0],C.accent,2)),
-    ...[0,length].flatMap(x=>[-22,22].map(y=>tube("胫节轴肩",9,3,[x,y,0],C.metal,[0,1,0],3))),
-    ...(distal ? [block("足端连接座",[24,31,25],[length-5,0,0],C.accent,4)] : []),
+    // 轴肩只在下段足端保留一颗：膝部由大腿轴承盖担当，中点若上下都留会两组件同位重叠。
+    ...(distal ? [length].flatMap(x=>[-22,22].map(y=>tube("胫节轴肩",9,3,[x,y,0],C.metal,[0,1,0],3))) : []),
+    // 足端连接座改双叉板（t ±(12.5..16.5)），踝座（t ±12）插中，零实体相交。
+    ...(distal ? [-14.5,14.5].map(y=>block("足端连接叉板",[20,4,16],[length-8,y,4],C.accent,2)) : []),
   ]);
 }
 lowerTemplate("上胫节",lowerA);
 lowerTemplate("下胫节",lowerB,true);
 define("胫节接头",[
-  ...[-24,29].map(y=>plate("M4夹板接头",[chamfer(46,34,6),...[-13,13].map(x=>circle(2.2,x,0))],5,[0,y,0],C.accent,[1,0,0],[0,0,1],[0,-1,0])),
-  ...[-13,13].flatMap(x=>[-31,31].map(y=>bolt([x,y,0],[0,1,0]))),
+  // 两侧夹板（胫节坐标系：x 沿胫节、y 切向、z 竖直）从外侧面贴肋板（t 21 面接触零体积），
+  // M4 螺栓头占位在板外侧，不进肋板。axis [0,-1,0] 从原点向负侧挤出：原点 +26/-21。
+  ...[26,-21].map(y=>plate("M4夹板侧板",[chamfer(26,34,4),circle(2.2,10,0),circle(2.2,-10,0)],5,[0,y,0],C.accent,[1,0,0],[0,0,1],[0,-1,0])),
+  ...[-10,10].flatMap(u=>[-13,13].flatMap(z=>[-27,27].map(y=>bolt([u,y,z],[0,1,0])))),
 ]);
 define("脚掌",[
   plate("可换TPU脚掌",[chamfer(54,42,12),circle(2.2,-12),circle(2.2,12)],12,[0,0,4],C.rubber),
-  block("脚踝座",[28,24,16],[0,0,22],C.accent,4),
+  // 踝座顶 24：胫节末端下缘伸到 z≈27.7，留 3.7 间隙（叉板从两侧夹持踝座）。
+  block("脚踝座",[28,24,12],[0,0,18],C.accent,4),
   ...[-15,-5,5,15].map(y=>block("防滑横向齿",[42,3,3],[0,y,3],C.dark,.7)),
   ...[-12,12].map(x=>bolt([x,0,17])),
 ]);
@@ -193,52 +206,38 @@ for (const leg of legs) {
   // Fixed dog-leg bracket ties the yaw servo mounting ears into the chassis underside.
   instance("舱底舵机固定支架",`${leg.id}舱底固定式偏航支架`,p(0,212),leg.yaw,"机身总成");
   instance("水平舵盘",`${leg.id}偏航舵盘`,p(0,221),leg.yaw,`${leg.id}腿总成`);
-  // Seat the bridge on the yaw servo horn; its upright ears overlap the pitch servos.
-  // 221/225.5 让舵盘与髋桥底板完全越过固定支架顶板（顶面 z=219），回转件不得削进固定件。
-  instance("髋桥",`${leg.id}髋桥`,p(0,225.5),leg.yaw,`${leg.id}腿总成`);
-  const allowInterface = (a: string, b: string, reason: string) => project.interferenceRules!.push({ componentA: a, componentB: b, reason, source: "六足设计连接说明" });
-  allowInterface(`${leg.id}偏航舵机（HTD-45H）`,`${leg.id}舱底固定式偏航支架`,"舵机安装耳由机身侧支架夹持固定");
-  allowInterface(`${leg.id}偏航舵盘`,`${leg.id}髋桥`,"髋桥底板安装在偏航舵盘上");
-  // Rotate a standard Z-output servo so its shaft coincides with the leg's tangential pitch axis.
+  // 髋桥底板（z−6..z）落在偏航舵盘顶（226）之上：z=232.5 → 底板 226.5..232.5，零实体相交。
+  instance("髋桥",`${leg.id}髋桥`,p(0,232.5),leg.yaw,`${leg.id}腿总成`);
+  // 俯仰舵机外置：输出面距大腿侧板外缘（切向 −29）留 2.5mm，壳体完全在板外；
+  // 输出轴（r7×36）穿过侧板关节孔（r7.5）伸入关节区。
   for (const [label,at] of [["髋俯仰",hip],["膝俯仰",knee]] as const) {
-    const servoAt = new THREE.Vector3(...at).addScaledVector(new THREE.Vector3(...t),-30).toArray() as V;
+    const servoAt = new THREE.Vector3(...at).addScaledVector(new THREE.Vector3(...t),-67).toArray() as V;
     instance("HTD-85H总线舵机包络",`${leg.id}${label}舵机（HTD-85H）`,servoAt,0,`${leg.id}腿总成`);
     const basis = new THREE.Matrix4().makeBasis(new THREE.Vector3(...u),new THREE.Vector3(0,0,-1),new THREE.Vector3(...t)).setPosition(...servoAt);
     project.components.at(-1)!.transformSI = matrixToTransformSI(basis);
   }
-  for (const [label] of [["髋俯仰"], ["膝俯仰"]] as const) {
-    allowInterface(`${leg.id}${label}舵机（HTD-85H）`,`${leg.id}镂空大腿`,`${label}舵机法兰与连杆铰接端的设计包络重叠`);
-  }
-  allowInterface(`${leg.id}髋桥`,`${leg.id}髋俯仰舵机（HTD-85H）`,"髋桥耳板跨装于髋俯仰舵机输出端两侧（设计包络重叠）");
-  allowInterface(`${leg.id}膝俯仰舵机（HTD-85H）`,`${leg.id}上胫节`,"膝部舵机安装于上胫节关节端");
-  allowInterface(`${leg.id}髋桥`,`${leg.id}镂空大腿`,"髋桥输出端与大腿连杆铰接");
-  allowInterface(`${leg.id}偏航舵机（HTD-45H）`,`${leg.id}偏航舵盘`,"偏航舵盘安装于偏航舵机输出轴");
-  allowInterface(`${leg.id}偏航舵机（HTD-45H）`,`${leg.id}髋桥`,"髋桥与偏航舵机壳体安装包络相交");
-  allowInterface(`${leg.id}镂空大腿`,`${leg.id}上胫节`,"髋膝连接端的铰接安装包络重叠");
   orientedInstance("大腿双侧连杆",`${leg.id}镂空大腿`,hip,knee,t,`${leg.id}腿总成`);
   orientedInstance("上胫节",`${leg.id}上胫节`,knee,mid,t,`${leg.id}腿总成`);
   orientedInstance("下胫节",`${leg.id}下胫节`,mid,foot,t,`${leg.id}腿总成`);
-  orientedInstance("胫节接头",`${leg.id}中段刚性夹板`,mid,new THREE.Vector3(...mid).addScaledVector(new THREE.Vector3(...t),46).toArray() as V,[0,0,1],`${leg.id}腿总成`);
+  // 夹板用胫节坐标系（x 沿 mid→foot），与上下胫节肋板同约定，侧板才能面贴肋板。
+  orientedInstance("胫节接头",`${leg.id}中段刚性夹板`,mid,foot,t,`${leg.id}腿总成`);
   instance("脚掌",`${leg.id}TPU脚掌`,[foot[0],foot[1],0],leg.yaw,`${leg.id}腿总成`);
-  allowInterface(`${leg.id}上胫节`,`${leg.id}下胫节`,"胫节中点拼接界面");
-  allowInterface(`${leg.id}上胫节`,`${leg.id}中段刚性夹板`,"中段夹板夹持上胫节");
-  allowInterface(`${leg.id}下胫节`,`${leg.id}中段刚性夹板`,"中段夹板夹持下胫节");
-  allowInterface(`${leg.id}下胫节`,`${leg.id}TPU脚掌`,"脚踝座插入TPU脚掌安装区域");
   const rise=knee[2]-hip[2], run=Math.hypot(knee[0]-hip[0],knee[1]-hip[1]);
   const wireKey=`${leg.id}线束`;
-  // y=-64：舵机壳体沿切向占 -61..+1、连杆侧最内 -32，线束贴壳体外侧走避免穿入任何实体。
-  define(wireKey,[cable("关节总线保护线束",[[40,-64,-42],[45,-64,-10],[65,-64,8],[100,-64,18+rise*.2],[60+run*.65,-64,rise*.65+23],[60+run-10,-64,rise+18],[60+run+8,-64,rise],[60+run+8,-64,rise-10]],2.2,C.dark),
-    cable("总线识别线",[[67,-64,29],[100,-64,32+rise*.2],[60+run*.65,-64,rise*.65+23],[60+run-12,-64,rise+18]],.8,C.accent)],false);
+  // y=-102：舵机外置后壳体切向占 -98..-36，线束贴壳体外侧走避免穿入任何实体。
+  define(wireKey,[cable("关节总线保护线束",[[40,-102,-42],[45,-102,-10],[65,-102,8],[100,-102,18+rise*.2],[60+run*.65,-102,rise*.65+23],[60+run-10,-102,rise+18],[60+run+8,-102,rise],[60+run+8,-102,rise-10]],2.2,C.dark),
+    cable("总线识别线",[[67,-102,29],[100,-102,32+rise*.2],[60+run*.65,-102,rise*.65+23],[60+run-12,-102,rise+18]],.8,C.accent)],false);
   instance(wireKey,`${leg.id}关节总线线束`,p(0,249),leg.yaw,`${leg.id}腿总成`);
 }
 
-define("电池托盘",[plate("3S电池绑带托盘（尺寸待实测）",[chamfer(152,83,9)],5,[0,0,0],C.frame)]);
+define("电池托盘",[plate("3S电池绑带托盘（尺寸待实测）",[chamfer(146,83,9),rect(17,74.5,-40,0),rect(17,73.5,40,0)],5,[0,0,0],C.frame)]);
 define("3S电池包",[block("3S 11.1V 5000mAh电池包络（尺寸待实测）",[140,45,30],[0,0,15],C.dark,5),block("3S电池标签",[75,35,1],[0,0,30.8],C.accent,3)],false);
 define("电池绑带",[plate("尼龙绑带",[rect(70,45),rect(66,41)],16,[0,0,0],C.frame,[0,1,0],[0,0,1],[1,0,0])],false);
+// 托盘 x 收到 ±73（后检修顶盖螺栓头部最内 74.1）；绑带位开 17mm 长条槽（槽长盖过绑带 70 全宽）。
+// 绑带 z=290.5：底带 268..272 落在盖顶（267）与电池底（272）之间，穿孔过槽。
 instance("电池托盘","3S动力电池托盘（尺寸待实测）",[0,100,267]);
 instance("3S电池包","3S 11.1V 5000mAh动力电池包",[0,100,272]);
-for(const x of [-40,40])instance("电池绑带",`电池绑带${x}`,[x-8,100,292]);
-allowMatching(/电池托盘/, /电池绑带/, "电池托盘上的绑带固定电池");
+for(const x of [-40,40])instance("电池绑带",`电池绑带${x}`,[x-8,100,290.5]);
 
 define("树莓派4B",[
   block("树莓派4B PCB占位",[85,56,1.6],[0,0,1],C.pcb,2),
@@ -280,14 +279,6 @@ define("IMU",[block("IMU板",[25,25,2],[0,0,0],C.pcb),block("IMU芯片",[8,8,2],
 instance("IMU","机身中心IMU",[0,20,258.5]);
 define("急停",[tube("急停底座",12,7,[0,0,0],C.metal),tube("红色急停帽",14,12,[0,0,8],"#b74438")],false);
 instance("急停","尾部急停开关",[0,157,271]);
-allowInterface("后检修顶盖","3S动力电池托盘（尺寸待实测）","电池托盘和盖板边缘安装区重合");
-
-// 全部组件已就位，统一解析 allowMatching 的正则组件对。
-for (const [a, b, reason] of pendingMatches) {
-  const left = project.components.filter(component => !component.assembly && a.test(component.name));
-  const right = project.components.filter(component => !component.assembly && b.test(component.name));
-  for (const first of left) for (const second of right) if (first.id !== second.id) allowInterface(first.id, second.id, reason);
-}
 
 // Share the selected, dated purchasing list with the existing-project patcher.
 const { loadHexapodProcurement, toPurchasedItems } = await import("./apply-hexapod-procurement.mjs");
@@ -328,4 +319,19 @@ try {
   try {await fs.writeFile(backup,previous,{flag:"wx"});} catch(e) {if((e as NodeJS.ErrnoException).code!=="EEXIST")throw e;}
 } catch(e) {if((e as NodeJS.ErrnoException).code!=="ENOENT")throw e;}
 await fs.writeFile(output,JSON.stringify(project));
+// 零干涉断言：任何组件对存在正体积交集、或存在无法检查的实体，都视为生成失败。
+// 全装配只允许贴合面（零体积）与穿孔间隙，不允许任何规则放行的包络互穿。
+// 断言在写盘之后执行：失败即非零退出，但快照已落盘供 check-hexapod-interference 输出 bbox 定位。
+{
+  const meshes: InterferenceMesh[] = [];
+  for (const c of project.components.filter(c=>!c.assembly)) {
+    const bodies=project.parts[`${c.path}|${c.configuration}`].nativeBodies!;
+    bodies.forEach((body,i)=>{ if(body.evaluated) meshes.push({componentId:c.id,componentName:c.name,bodyIndex:i,positions:body.evaluated.positions,indices:body.evaluated.indices,matrix:worldMatrix(c.transformSI).elements.slice(),source:"native"}); });
+  }
+  const sweep=checkInterferences(kernel,meshes);
+  if (sweep.pairs.length||sweep.uncheckable.length) {
+    const lines=[...sweep.pairs.map(p=>`  ${p.componentA} × ${p.componentB}  ${p.volumeMm3.toFixed(2)} mm³`),...sweep.uncheckable.map(u=>`  无法检查 ${u.componentId} body${u.bodyIndex}：${u.reason}`)];
+    throw new Error(`零干涉断言失败：${sweep.pairs.length} 对实体相交 / ${sweep.uncheckable.length} 项无法检查\n${lines.join("\n")}`);
+  }
+}
 console.log(JSON.stringify({output,components:project.components.length,uniqueParts:templates.size,uniqueBodies:bodyCount,maxPrintedMm:maxPrinted,assemblyMm:bounds.getSize(new THREE.Vector3()).toArray(),servoCount:18,servoBreakdown:{HTD85H:12,HTD45H:6},requiredHardware:['3S battery','Raspberry Pi 4B','YDLIDAR X3 Pro','Hiwonder bus controller'],purchased:project.purchased.length},null,2));

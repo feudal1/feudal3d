@@ -136,6 +136,6 @@ if (unmatched.length) {
   console.log(`—— 未命中的规则 ${unmatched.length} 条（无实际干涉）——`);
   for (const rule of unmatched) console.log(`  ${nameOf(rule.componentA)} × ${nameOf(rule.componentB)}  （${rule.reason}）`);
 }
-const ok = !confirmed.length && !result.uncheckable.length && !skipped.length;
-console.log(ok ? `抽查通过：未声明 0、无法检查 0、已声明 ${allowed.length}` : `结论：未声明 ${confirmed.length} 对、无法检查 ${result.uncheckable.length + skipped.length} 项`);
+const ok = !confirmed.length && !allowed.length && !result.uncheckable.length && !skipped.length;
+console.log(ok ? `抽查通过：未声明 0、已声明 0、无法检查 0（全装配零实体干涉）` : `结论：未声明 ${confirmed.length} 对、已声明 ${allowed.length} 对（规则放行也算干涉）、无法检查 ${result.uncheckable.length + skipped.length} 项`);
 process.exit(ok ? 0 : 1);
