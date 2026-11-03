@@ -19,6 +19,7 @@ const project: AssemblySnapshot = {
   format: "feudal3d-assembly-2", name: "六足蜘蛛机器人 · 300mm楼梯版", sourcePath: output,
   configuration: "默认", capturedAt: new Date().toISOString(), components: [], parts: {}, mates: [], motors: [], purchased: [], interferenceRules: [],
   warnings: [
+    "髋/膝12只舵机已内置：大腿内宽72mm、上胫节内宽92mm；当前姿态通过零实体干涉检查，完整关节扫掠及实物孔位尚未验收。",
     "采购架构已更新：六足、18个幻尔总线舵机，其中HTD-45H偏航6只、HTD-85H髋/膝12只；舵机外形、安装孔距、输出轴高度和背轴尺寸仍是待实物复测的包络占位。",
     "用户确认每级垂直台阶约300毫米、踏面约250毫米且必须爬梯；300/250仿真仍在攻关，当前快照不是爬梯验收模型。",
     "用户已下单HTD-85H×12、HTD-45H×6和幻尔控制板；舵机动力从3S电池外接进入控制板端子，控制板总线口只按采购架构占位，板载电流上限待实测。",
@@ -109,7 +110,7 @@ for(const x of [-56,56])instance("纵向拼接板",`底盘拼接板${x}`,[x,0,21
 define("HTD-85H总线舵机包络",[
   block("HTD-85H铝合金壳体（待实物复测）",[65,30,62],[0,0,0],C.dark,4),
   plate("HTD-85H安装耳占位（孔距待实测）",[chamfer(82,34,3),...[-30,30].flatMap(x=>[-10,10].map(y=>circle(1.7,x,y)))],4,[0,0,18],C.dark),
-  // 输出轴占位加长到 36：舵机外置安装时穿过连杆侧板轴孔（r7.5）伸入关节区。
+  // 内置舵机输出轴穿过外侧板通孔；保留轴包络以检查轴孔间隙。
   tube("HTD-85H输出轴占位",7,36,[0,0,46],C.metal,[0,0,1],0),
   block("HTD-85H总线插头",[13,7,8],[0,18,-14],C.accent,1),
 ],false);
@@ -142,33 +143,33 @@ define("舱底舵机固定支架",[
 ]);
 // All link geometry is in joint-local coordinates; X points from one joint to the next.
 define("髋桥",[
-  // 底板收窄到切向 ±16：大腿板随 13.8° 俯仰角向内漂移，最内到 ±16.9。
-  // 耳板短桩 u 46..70（腿坐标 -14..10，撑块从 12 起）、切向 ±(13.5..18.5)：
-  // axis [0,-1,0] 从原点向负侧挤出，对称板原点必须 +18.5/-13.5。
-  plate("髋桥底板",[chamfer(82,32,10,30,0),circle(8,0,0),circle(5,60,0)],6,[0,0,-3],C.accent),
-  ...[18.5,-13.5].map(y=>plate("髋关节双侧耳板",[chamfer(24,22,6,58,16.5),circle(7.5,60,16.5)],5,[0,y,0],C.frame,[1,0,0],[0,0,1],[0,-1,0])),
+  // 横梁放在舵机安装耳后方；两侧托轨绕开内置壳体，耳板位于大腿轴承盖外侧。
+  plate("髋桥底板",[chamfer(36,32,4,7,0),circle(8,0,0)],6,[0,0,-3],C.accent),
+  block("髋桥横梁",[10,112,6],[10,0,0],C.accent,1),
+  ...[-53,53].map(y=>block("髋桥外侧托轨",[56,6,6],[43,y,0],C.accent,1)),
+  ...[56,-51].map(y=>plate("髋关节双侧耳板",[chamfer(24,22,6,58,16.5),circle(7.5,60,16.5)],5,[0,y,0],C.frame,[1,0,0],[0,0,1],[0,-1,0])),
 ]);
 const upperLen = 175;
 const upperOutline: Loop = [[-20,-10],[-12,-24],[18,-24],[55,-17],[140,-14],[175,-22],[192,-11],[196,9],[180,23],[150,19],[45,23],[5,25],[-17,12]];
-// 关节孔 r7.5：外置俯仰舵机的输出轴（r7）穿板而过；轴承盖改通孔同径。
+// 关节孔 r7.5：内置舵机输出轴 r7 穿板，保留径向间隙。
 const upperHoles = [circle(7.5),circle(7.5,upperLen),[[28,-13],[77,-7],[51,11],[25,14]],[[90,-7],[148,-7],[148,8],[65,13]]];
 define("大腿双侧连杆",[
-  ...[-23,29].map(y=>plate("镂空大腿侧板",[upperOutline,...upperHoles],6,[0,y,0],C.shell,[1,0,0],[0,0,1],[0,-1,0])),
-  // 膝端撑块 155→145：上胫节肋板头部（u 213.5 起）随倾角伸入，撑块需在其前收尾。
-  ...[18,145].map(x=>block("大腿横向撑块",[12,40,20],[x,0,0],C.frame,2)),
-  ...[0,175].flatMap(x=>[-30,30].map(y=>tube("关节轴承盖",12,3,[x,y,0],C.accent,[0,1,0],7.5))),
-  ...[18,155].flatMap(x=>[-31,31].map(y=>bolt([x,y,0],[0,1,0]))),
+  ...[-36,42].map(y=>plate("镂空大腿侧板",[upperOutline,...upperHoles],6,[0,y,0],C.shell,[1,0,0],[0,0,1],[0,-1,0])),
+  // 撑块向两关节之间集中，避开内置舵机壳体与安装耳。
+  ...[55,120].map(x=>block("大腿横向撑块",[12,72,20],[x,0,0],C.frame,2)),
+  ...[0,175].flatMap(x=>[-43.5,43.5].map(y=>tube("关节轴承盖",12,3,[x,y,0],C.accent,[0,1,0],7.5))),
+  ...[55,120].flatMap(x=>[-45,45].map(y=>bolt([x,y,0],[0,1,0]))),
 ]);
 const lowerA = 151, lowerB = 151;
 // 上/下胫节拼接面各留 2mm：上段截止 length-2，下段从 +2 起，拼接处零实体相交。
 function lowerTemplate(name: string, length: number, distal = false) {
   const outline: Loop = distal
-    ? [[2,-12],[11,-23],[35,-15],[length-10,-11],[length+7,-8],[length+10,7],[length-12,13],[31,19],[0,22],[2,12]]
+    ? [[2,-12],[11,-23],[35,-15],[length-10,-11],[length+7,-8],[length+10,7],[length-12,13],[31,19],[2,22],[2,12]]
     : [[-16,-9],[-10,-21],[11,-23],[35,-15],[length-2,-10],[length-2,11],[31,19],[0,22],[-15,11]];
   define(name,[
     // 拼接端裁剪后原关节孔随端面移除：上段只留膝孔 r7.5（俯仰轴穿过），下段只留足孔。
-    ...[-16,21].map(y=>plate("胫节镂空肋板",[outline,...(distal?[circle(3,length)]:[circle(7.5)]),[[28,-7],[length-20,-5],[length-20,5],[30,10]]],5,[0,y,0],C.frame,[1,0,0],[0,0,1],[0,-1,0])),
-    ...[15,length-12].map(x=>block("胫节桥撑",[14,28,15],[x,0,0],C.accent,2)),
+    ...(distal ? [-16,21] : [-46,51]).map(y=>plate("胫节镂空肋板",[outline,...(distal?[circle(3,length)]:[circle(7.5)]),[[28,-7],[length-20,-5],[length-20,5],[30,10]]],5,[0,y,0],C.frame,[1,0,0],[0,0,1],[0,-1,0])),
+    ...(distal ? [15,length-12] : [55,length-12]).map(x=>block("胫节桥撑",[14,distal ? 28 : 92,15],[x,0,0],C.accent,2)),
     // 轴肩只在下段足端保留一颗：膝部由大腿轴承盖担当，中点若上下都留会两组件同位重叠。
     ...(distal ? [length].flatMap(x=>[-22,22].map(y=>tube("胫节轴肩",9,3,[x,y,0],C.metal,[0,1,0],3))) : []),
     // 足端连接座改双叉板（t ±(12.5..16.5)），踝座（t ±12）插中，零实体相交。
@@ -178,10 +179,11 @@ function lowerTemplate(name: string, length: number, distal = false) {
 lowerTemplate("上胫节",lowerA);
 lowerTemplate("下胫节",lowerB,true);
 define("胫节接头",[
-  // 两侧夹板（胫节坐标系：x 沿胫节、y 切向、z 竖直）从外侧面贴肋板（t 21 面接触零体积），
-  // M4 螺栓头占位在板外侧，不进肋板。axis [0,-1,0] 从原点向负侧挤出：原点 +26/-21。
-  ...[26,-21].map(y=>plate("M4夹板侧板",[chamfer(26,34,4),circle(2.2,10,0),circle(2.2,-10,0)],5,[0,y,0],C.accent,[1,0,0],[0,0,1],[0,-1,0])),
-  ...[-10,10].flatMap(u=>[-13,13].flatMap(z=>[-27,27].map(y=>bolt([u,y,z],[0,1,0])))),
+  // 上胫节外侧 ±51、下胫节外侧 ±21；阶梯夹板通过拼接端的4mm间隙连接。
+  ...[56,-51].map(y=>plate("M4上段夹板",[rect(11,34,-7.5),circle(2.2,-10)],5,[0,y,0],C.accent,[1,0,0],[0,0,1],[0,-1,0])),
+  ...[26,-21].map(y=>plate("M4下段夹板",[rect(11,34,7.5),circle(2.2,10)],5,[0,y,0],C.accent,[1,0,0],[0,0,1],[0,-1,0])),
+  block("宽窄胫节过渡横梁",[4,112,34],[0,0,0],C.accent,0),
+  ...[-10,10].flatMap(u=>[-13,13].flatMap(z=>(u<0 ? [-57,57] : [-27,27]).map(y=>bolt([u,y,z],[0,1,0])))),
 ]);
 define("脚掌",[
   plate("可换TPU脚掌",[chamfer(54,42,12),circle(2.2,-12),circle(2.2,12)],12,[0,0,4],C.rubber),
@@ -208,10 +210,9 @@ for (const leg of legs) {
   instance("水平舵盘",`${leg.id}偏航舵盘`,p(0,221),leg.yaw,`${leg.id}腿总成`);
   // 髋桥底板（z−6..z）落在偏航舵盘顶（226）之上：z=232.5 → 底板 226.5..232.5，零实体相交。
   instance("髋桥",`${leg.id}髋桥`,p(0,232.5),leg.yaw,`${leg.id}腿总成`);
-  // 俯仰舵机外置：输出面距大腿侧板外缘（切向 −29）留 2.5mm，壳体完全在板外；
-  // 输出轴（r7×36）穿过侧板关节孔（r7.5）伸入关节区。
+  // 12只俯仰舵机收进双侧板之间，轴线保持原关节位置；侧板内侧 ±36。
   for (const [label,at] of [["髋俯仰",hip],["膝俯仰",knee]] as const) {
-    const servoAt = new THREE.Vector3(...at).addScaledVector(new THREE.Vector3(...t),-67).toArray() as V;
+    const servoAt: V = [...at];
     instance("HTD-85H总线舵机包络",`${leg.id}${label}舵机（HTD-85H）`,servoAt,0,`${leg.id}腿总成`);
     const basis = new THREE.Matrix4().makeBasis(new THREE.Vector3(...u),new THREE.Vector3(0,0,-1),new THREE.Vector3(...t)).setPosition(...servoAt);
     project.components.at(-1)!.transformSI = matrixToTransformSI(basis);
@@ -224,9 +225,9 @@ for (const leg of legs) {
   instance("脚掌",`${leg.id}TPU脚掌`,[foot[0],foot[1],0],leg.yaw,`${leg.id}腿总成`);
   const rise=knee[2]-hip[2], run=Math.hypot(knee[0]-hip[0],knee[1]-hip[1]);
   const wireKey=`${leg.id}线束`;
-  // y=-102：舵机外置后壳体切向占 -98..-36，线束贴壳体外侧走避免穿入任何实体。
-  define(wireKey,[cable("关节总线保护线束",[[40,-102,-42],[45,-102,-10],[65,-102,8],[100,-102,18+rise*.2],[60+run*.65,-102,rise*.65+23],[60+run-10,-102,rise+18],[60+run+8,-102,rise],[60+run+8,-102,rise-10]],2.2,C.dark),
-    cable("总线识别线",[[67,-102,29],[100,-102,32+rise*.2],[60+run*.65,-102,rise*.65+23],[60+run-12,-102,rise+18]],.8,C.accent)],false);
+  // 线束沿髋桥外缘 y=-62 走线，避开内置舵机、托轨与侧板。
+  define(wireKey,[cable("关节总线保护线束",[[40,-62,-42],[45,-62,-10],[65,-62,8],[100,-62,18+rise*.2],[60+run*.65,-62,rise*.65+23],[60+run-10,-62,rise+18],[60+run+8,-62,rise],[60+run+8,-62,rise-10]],2.2,C.dark),
+    cable("总线识别线",[[67,-62,29],[100,-62,32+rise*.2],[60+run*.65,-62,rise*.65+23],[60+run-12,-62,rise+18]],.8,C.accent)],false);
   instance(wireKey,`${leg.id}关节总线线束`,p(0,249),leg.yaw,`${leg.id}腿总成`);
 }
 
