@@ -1100,7 +1100,7 @@ let closeModelTreeOnLoad = true;
 
 export default function Feudal3dPage() {
   const [captureAssembly, setCaptureAssembly] = useState(false);
-  const [assemblyOpen, setAssemblyOpen] = useState(false);
+  const [assemblyOpen, setAssemblyOpen] = useState(true); // 默认落在装配页，不是模型页
   const [standaloneMesh, setStandaloneMesh] = useState(() => peekFeudal3dMesh());
   const [recentOnAssembly, setRecentOnAssembly] = useState(false);
   const [purchasedOnAssembly, setPurchasedOnAssembly] = useState(false);
