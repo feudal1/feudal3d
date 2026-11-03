@@ -1,6 +1,6 @@
 // 螺丝盒（两格 + M4 螺钉锁紧盖）→ Feudal3D 装配 + 分件 STL
 // 每格内腔 30(x) × 40(y) × 60(z)（四角立柱占用角部），壁厚 2、底厚 2，中间隔板 2。外形 66 × 44 × 62。
-// 盖：72×50×3 盖板 + 5 裙边（外壁间隙 0.5），4×M4 沉头锁到四角 Ø9 立柱上（自攻底孔 Ø3.4×11）。
+// 盖：71×49×2 盖板 + 3 裙边（壁2、外壁间隙0.5），孔位局部厚3，4×M4 90°沉头锁紧。
 // 用法：npx tsx scripts/build-screw-box.mts <输出.f3d.json>
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -25,11 +25,15 @@ const D = CELL_Y + WALL * 2; // 44
 const H = CELL_Z + FLOOR;    // 62
 
 // 盖
-const PLATE = 3;                    // 盖板厚
+const PLATE = 2;                    // 盖板厚
 const SKIRT_GAP = 0.5;              // 裙边单边间隙
-const SKIRT_H = 5;                  // 裙边深
-const LID_W = W + SKIRT_GAP * 2 + 5;      // 72
-const LID_D = D + SKIRT_GAP * 2 + 5;      // 50
+const SKIRT_H = 3;                  // 裙边深
+const SKIRT_WALL = 2;               // 裙边壁厚
+const PAD_D = 9;                    // 螺丝位背面局部加厚直径
+const PAD_H = 1;                    // 螺丝位总厚3，沉头下保留1.15
+const PAD_GAP = 0.2;                // 盒顶让位深度/单边间隙
+const LID_W = W + (SKIRT_GAP + SKIRT_WALL) * 2; // 71
+const LID_D = D + (SKIRT_GAP + SKIRT_WALL) * 2; // 49
 const LID_CAV_W = W + SKIRT_GAP * 2;      // 67
 const LID_CAV_D = D + SKIRT_GAP * 2;      // 45
 const SCREW_D = 4;                        // M4
@@ -78,10 +82,11 @@ for (let i = 0; i < WALLS; i++) {
   const cx = WALL + CELL_X / 2 + i * (CELL_X + WALL); // 17 / 49
   boxOps.push(boxZ(`cell-${i + 1}`, `格${i + 1} 内腔`, cx, 0, FLOOR + (CELL_Z + 1) / 2, CELL_X, CELL_Y, CELL_Z + 1, "cutBox"));
 }
-// 四角全高立柱 + 柱顶自攻底孔
+// 四角全高立柱 + 自攻底孔 + 盖子局部加厚的让位槽
 POSTS.forEach(([px, py], i) => {
   boxOps.push(cylOp(`post-${i + 1}`, `角柱${i + 1}`, px, py, 0, Z, H, POST_D));
-  boxOps.push(cylOp(`tap-${i + 1}`, `自攻底孔${i + 1}`, px, py, H - TAP_DEPTH, Z, TAP_DEPTH + 0.5, TAP_D, "cutCylinder"));
+  boxOps.push(cylOp(`tap-${i + 1}`, `自攻底孔${i + 1}`, px, py, H - PAD_H - PAD_GAP - TAP_DEPTH, Z, TAP_DEPTH + PAD_H + PAD_GAP + 0.5, TAP_D, "cutCylinder"));
+  boxOps.push(cylOp(`pad-seat-${i + 1}`, `盖子加厚让位${i + 1}`, px, py, H - PAD_H - PAD_GAP, Z, PAD_H + PAD_GAP + 0.5, PAD_D + PAD_GAP * 2, "cutCylinder"));
 });
 
 const boxBody: NativeBody = {
@@ -91,16 +96,18 @@ const boxBody: NativeBody = {
   operations: boxOps,
 };
 
-// ========== 盖子（局部：盖板 z 0..3，裙边 -5..0；装配抬到盒顶 62）==========
+// ========== 盖子（盖板 z 0..2，裙边 -3..0，孔位加厚 -1..0）==========
 // 盖板底面 z=0 落在盒顶；裙边切除余量放在底端，避免削薄盖板。
 const lidOps: NativeOperation[] = [
   boxZ("skirt", "止口裙边", W / 2, 0, -SKIRT_H / 2, LID_W, LID_D, SKIRT_H),
   boxZ("skirt-cav", "裙边内腔", W / 2, 0, -(SKIRT_H + 0.5) / 2, LID_CAV_W, LID_CAV_D, SKIRT_H + 0.5, "cutBox"),
 ];
 for (const [px, py] of POSTS) {
+  lidOps.push(cylOp(`pad-${px}-${py}`, "螺丝位局部加厚", px, py, -PAD_H, Z, PAD_H + 0.1, PAD_D));
   lidOps.push(cylOp(`clr-${px}-${py}`, "M4 过孔", px, py, -SKIRT_H, Z, SKIRT_H + PLATE + 2, HOLE_D, "cutCylinder"));
-  lidOps.push(revCut(`csink-${px}-${py}`, "沉头", px, py, 0, Z, X, [
-    [HOLE_D / 2, PLATE - (CSINK_D - HOLE_D) / 2], [CSINK_D / 2, PLATE], [HOLE_D / 2, PLATE],
+  // 完整90°锥体穿过轴心和顶面，避免环形工具与过孔不同分段留下内圈棱片。
+  lidOps.push(revCut(`csink-${px}-${py}`, "M4 90°沉头 Ø8", px, py, 0, Z, X, [
+    [0, PLATE - CSINK_D / 2], [CSINK_D / 2 + 0.5, PLATE + 0.5], [0, PLATE + 0.5],
   ]));
 }
 
@@ -206,7 +213,9 @@ writeBinarySTL(join(printDir, "盖子.stl"), dropToBed(lidMesh.positions, lidMap
 
 const note = `螺丝盒（两格）打印与装配
 外形 66×44×62，每格内腔 30×40×60（壁 2、底 2、隔板 2；四角全高立柱占用角部）。
-盖 72×50，盖板厚 3 + 裙边深 5（与外壁单边间隙 0.5），4×M4 螺丝锁紧。
+盖 71×49，盖板厚 2、裙边深 3/壁厚 2（与外壁单边间隙 0.5）。
+四个螺丝位背面 Ø9 局部加厚 1，总厚 3；盒顶对应让位深 1.2，单边间隙 0.2。
+M4 过孔 Ø4.3，90°沉头口 Ø8、深 1.85，锥面下剩余厚度 1.15。
 省料：壁薄，建议 0.4 喷嘴打 3 圈外壁，填充 15% 足够。
 
 打印摆放（STL 已摆正，底面在 Z=0，均免支撑）：
@@ -214,8 +223,8 @@ const note = `螺丝盒（两格）打印与装配
 - 盖子：盖板顶面贴床（外观面朝下更光），裙边朝上。
 
 外购/自备：
-- M4×12 沉头（或半圆头）自攻螺丝 ×4。底孔 Ø3.4、深 11，拧到紧就停，别硬拧到底。
-- 沉头正好与盖面齐平；半圆头会凸出 3~4mm，不影响使用。
+- M4×12、90°沉头、头径不超过 Ø8 的自攻螺丝 ×4。底孔 Ø3.4、从让位槽底深 11，拧到紧就停。
+- 沉头按头径 Ø8 建模；购买时核对头径和角度，较大的螺丝头不能保证齐平。
 
 装配：盖子套上盒顶（裙边间隙 0.5，稍紧属正常，可以用砂纸略打磨裙边内口），四角拧入 M4。
 `;
