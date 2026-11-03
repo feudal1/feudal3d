@@ -1,5 +1,5 @@
 // 螺丝盒（两格 + M4 螺钉锁紧盖）→ Feudal3D 装配 + 分件 STL
-// 每格净空 30(x) × 40(y) × 60(z)，壁厚 2、底厚 2，中间隔板 2。外形 66 × 44 × 62。
+// 每格内腔 30(x) × 40(y) × 60(z)（四角立柱占用角部），壁厚 2、底厚 2，中间隔板 2。外形 66 × 44 × 62。
 // 盖：72×50×3 盖板 + 5 裙边（外壁间隙 0.5），4×M4 沉头锁到四角 Ø9 立柱上（自攻底孔 Ø3.4×11）。
 // 用法：npx tsx scripts/build-screw-box.mts <输出.f3d.json>
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -20,9 +20,9 @@ const WALL = 2;      // 壁厚
 const FLOOR = 2;     // 底厚
 const WALLS = 2;     // 格数
 
-const W = WALL * 2 + WALLS * CELL_X + (WALLS - 1) * WALL; // 72
-const D = CELL_Y + WALL * 2; // 48
-const H = CELL_Z + FLOOR;    // 64
+const W = WALL * 2 + WALLS * CELL_X + (WALLS - 1) * WALL; // 66
+const D = CELL_Y + WALL * 2; // 44
+const H = CELL_Z + FLOOR;    // 62
 
 // 盖
 const PLATE = 3;                    // 盖板厚
@@ -39,7 +39,7 @@ const TAP_D = 3.4;                        // 自攻底孔
 const TAP_DEPTH = 11;                     // 底孔深
 const POST_D = 9;                         // 立柱
 
-// 立柱/螺丝孔位置（世界坐标）：柱心往两壁各咬 1mm，柱身悬进格内上角，不占底部储物
+// 立柱/螺丝孔位置：柱身与两壁各咬合 1mm；全高立柱占用储物格角部，免支撑打印
 const POST_BIT = 1;
 const POSTS: [number, number][] = [
   [WALL + POST_D / 2 - POST_BIT, CELL_Y / 2 - POST_D / 2 + POST_BIT],
@@ -72,10 +72,10 @@ function revCut(id: string, name: string, ox: number, oy: number, oz: number, ax
 }
 
 // ========== 盒体 ==========
-// 每格内腔：从底面顶(4)切到顶面以上(65)，避免与顶面共面
+// 每格内腔：从底面顶(2)切到顶面以上(63)，避免与顶面共面
 const boxOps: NativeOperation[] = [];
 for (let i = 0; i < WALLS; i++) {
-  const cx = WALL + CELL_X / 2 + i * (CELL_X + WALL); // 19 / 53
+  const cx = WALL + CELL_X / 2 + i * (CELL_X + WALL); // 17 / 49
   boxOps.push(boxZ(`cell-${i + 1}`, `格${i + 1} 内腔`, cx, 0, FLOOR + (CELL_Z + 1) / 2, CELL_X, CELL_Y, CELL_Z + 1, "cutBox"));
 }
 // 四角全高立柱 + 柱顶自攻底孔
@@ -91,16 +91,16 @@ const boxBody: NativeBody = {
   operations: boxOps,
 };
 
-// ========== 盖子（局部：盖板 z 0..5，裙边 -6.5..0；世界位姿 = 抬到盒顶 64）==========
-// 盖子局部坐标 = 合盖时的世界坐标（中心在盒心 W/2,0，盖板底面 z=0 落在盒顶）
+// ========== 盖子（局部：盖板 z 0..3，裙边 -5..0；装配抬到盒顶 62）==========
+// 盖板底面 z=0 落在盒顶；裙边切除余量放在底端，避免削薄盖板。
 const lidOps: NativeOperation[] = [
   boxZ("skirt", "止口裙边", W / 2, 0, -SKIRT_H / 2, LID_W, LID_D, SKIRT_H),
-  boxZ("skirt-cav", "裙边内腔", W / 2, 0, (-SKIRT_H + 0.5) / 2, LID_CAV_W, LID_CAV_D, SKIRT_H + 0.5, "cutBox"),
+  boxZ("skirt-cav", "裙边内腔", W / 2, 0, -(SKIRT_H + 0.5) / 2, LID_CAV_W, LID_CAV_D, SKIRT_H + 0.5, "cutBox"),
 ];
 for (const [px, py] of POSTS) {
   lidOps.push(cylOp(`clr-${px}-${py}`, "M4 过孔", px, py, -SKIRT_H, Z, SKIRT_H + PLATE + 2, HOLE_D, "cutCylinder"));
   lidOps.push(revCut(`csink-${px}-${py}`, "沉头", px, py, 0, Z, X, [
-    [HOLE_D / 2, PLATE], [CSINK_D / 2, PLATE], [CSINK_D / 2, PLATE - (CSINK_D - HOLE_D) / 2], [HOLE_D / 2, PLATE - (CSINK_D - HOLE_D) / 2],
+    [HOLE_D / 2, PLATE - (CSINK_D - HOLE_D) / 2], [CSINK_D / 2, PLATE], [HOLE_D / 2, PLATE],
   ]));
 }
 
@@ -123,7 +123,7 @@ function evalPart(body: NativeBody) {
 }
 const boxMesh = evalPart(boxBody);
 const lidMesh = evalPart(lidBody);
-console.log(`盒 ${W}×${D}×${H}，每格净空 ${CELL_X}×${CELL_Y}×${CELL_Z}；盖 ${LID_W}×${LID_D}（裙边内腔 ${LID_CAV_W}×${LID_CAV_D}），螺丝位 x=${POSTS.map((p) => p[0]).join("/")} y=±${POSTS[0][1]}`);
+console.log(`盒 ${W}×${D}×${H}，每格内腔 ${CELL_X}×${CELL_Y}×${CELL_Z}（角柱占用角部）；盖 ${LID_W}×${LID_D}（裙边内腔 ${LID_CAV_W}×${LID_CAV_D}），螺丝位 x=${POSTS.map((p) => p[0]).join("/")} y=±${POSTS[0][1]}`);
 
 const tId = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1];
 const tLid = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, H / 1000, 1]; // 盖子抬到盒顶
@@ -205,7 +205,7 @@ const lidMap = (x: number, y: number, z: number): [number, number, number] => [x
 writeBinarySTL(join(printDir, "盖子.stl"), dropToBed(lidMesh.positions, lidMap), lidMesh.indices);
 
 const note = `螺丝盒（两格）打印与装配
-外形 66×44×62，每格净空 30×40×60（壁 2、底 2、隔板 2）。
+外形 66×44×62，每格内腔 30×40×60（壁 2、底 2、隔板 2；四角全高立柱占用角部）。
 盖 72×50，盖板厚 3 + 裙边深 5（与外壁单边间隙 0.5），4×M4 螺丝锁紧。
 省料：壁薄，建议 0.4 喷嘴打 3 圈外壁，填充 15% 足够。
 
