@@ -5373,15 +5373,9 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
               if (part.nativeBodies) { onOpenPart?.({ name: comp.name, features: [], nativeBodies: part.nativeBodies.map(copyNativeBody), partKey: docKeyOf(comp), sourcePath: snapshot.sourcePath, capturedAt: snapshot.capturedAt }); return; }
               onOpenPart?.({ name: comp.name, features: part.features });
             }}>编辑模型</button>
-            <button type="button" role="menuitem" style={popupMenuItemStyle} title="复制该零件中每个实体的实体名称，可粘贴到建模工具或清单里" disabled={!part} onClick={() => {
+            <button type="button" role="menuitem" style={popupMenuItemStyle} title={`复制当前项名称：${comp.name}`} onClick={() => {
               close();
-              if (!part) return;
-              // 与特征树的实体行保持一致；追加操作不是独立实体，同名实体也各保留一行。
-              const names = part.sheet ? ["钣金"] : part.nativeBodies
-                ? part.nativeBodies.map((body, i) => body.name?.trim() || `实体 ${i + 1}`)
-                : part.features.map(feature => feature.name);
-              if (!names.length) { setMessage("该零件没有可复制的实体名称"); return; }
-              void copyFeudal3dText(names.join("\n")).then(ok => setMessage(ok ? `已复制 ${names.length} 个实体名称` : "复制实体名称失败"));
+              void copyFeudal3dText(comp.name).then(ok => setMessage(ok ? `已复制实体名称：${comp.name}` : "复制实体名称失败"));
             }}>复制实体名称</button>
             <button type="button" role="menuitem" style={popupMenuItemStyle} title="把这个零件画成半透明，方便看内部；再点一次恢复" disabled={comp.suppressed} onClick={() => { close(); toggleGhostIds([comp.id]); }}>{componentIsGhost(comp.id) ? "取消透明" : "透明"}</button>
             <button type="button" role="menuitem" style={popupMenuItemStyle} title={hidden.has(comp.id) ? "重新显示这个零件" : "暂时隐藏这个零件（不删除）。指针放在零件上按 Tab 同样有效，Shift+Tab 在原处显示"} disabled={comp.suppressed} onClick={() => { close(); setHidden(old => { const next = new Set(old); if (next.has(comp.id)) next.delete(comp.id); else next.add(comp.id); return next; }); }}>{hidden.has(comp.id) ? "显示" : "隐藏"}</button>
