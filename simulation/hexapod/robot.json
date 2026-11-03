@@ -1,0 +1,307 @@
+{
+  "format": "hexapod-robot-v1",
+  "revision": "cad-2026-11-03",
+  "coordinateSystem": "CAD X right, Y rear, Z up; metres and radians; torso origin CAD Z=235mm",
+  "calibrated": false,
+  "assumptions": [
+    "Link mass, inertia, friction, servo effort/speed/delay are unmeasured estimates.",
+    "Effort limits are simulation assumptions, not continuous servo ratings.",
+    "No physical deployment approval; 300mm climbing remains unvalidated."
+  ],
+  "body": {
+    "heightM": 0.235,
+    "sizeM": [
+      0.2,
+      0.34,
+      0.07
+    ],
+    "massKg": 4.2
+  },
+  "links": {
+    "coxaM": 0.06,
+    "hipZ": 0.014,
+    "upperM": 0.175,
+    "upperPitchRad": 0.24,
+    "lowerM": 0.302,
+    "lowerPitchRad": -1.0609938683510913,
+    "footRadiusM": 0.0255,
+    "yawMassKg": 0.1,
+    "upperMassKg": 0.25,
+    "lowerMassKg": 0.275,
+    "footMassKg": 0.05
+  },
+  "actuators": {
+    "jointOrder": [
+      "yaw",
+      "hip",
+      "knee"
+    ],
+    "limitsRad": [
+      [
+        -0.9,
+        0.9
+      ],
+      [
+        -0.9,
+        0.9
+      ],
+      [
+        -0.8,
+        0.8
+      ]
+    ],
+    "effortNm": [
+      3.5,
+      6.5,
+      6.5
+    ],
+    "maxSpeedRadS": [
+      2.5,
+      2.0,
+      2.0
+    ],
+    "kp": [
+      90,
+      120,
+      120
+    ],
+    "kd": [
+      3,
+      4,
+      4
+    ],
+    "delayS": 0.02,
+    "controlHz": 50
+  },
+  "legs": [
+    {
+      "id": "LF",
+      "name": "左前",
+      "anchorM": [
+        -0.13,
+        -0.118,
+        0
+      ],
+      "yawRad": -2.55,
+      "servoModels": [
+        "HTD-45H",
+        "HTD-85H",
+        "HTD-85H"
+      ]
+    },
+    {
+      "id": "LM",
+      "name": "左中",
+      "anchorM": [
+        -0.132,
+        0,
+        0
+      ],
+      "yawRad": 3.141592653589793,
+      "servoModels": [
+        "HTD-45H",
+        "HTD-85H",
+        "HTD-85H"
+      ]
+    },
+    {
+      "id": "LR",
+      "name": "左后",
+      "anchorM": [
+        -0.13,
+        0.118,
+        0
+      ],
+      "yawRad": 2.55,
+      "servoModels": [
+        "HTD-45H",
+        "HTD-85H",
+        "HTD-85H"
+      ]
+    },
+    {
+      "id": "RF",
+      "name": "右前",
+      "anchorM": [
+        0.13,
+        -0.118,
+        0
+      ],
+      "yawRad": -0.59,
+      "servoModels": [
+        "HTD-45H",
+        "HTD-85H",
+        "HTD-85H"
+      ]
+    },
+    {
+      "id": "RM",
+      "name": "右中",
+      "anchorM": [
+        0.132,
+        0,
+        0
+      ],
+      "yawRad": 0,
+      "servoModels": [
+        "HTD-45H",
+        "HTD-85H",
+        "HTD-85H"
+      ]
+    },
+    {
+      "id": "RR",
+      "name": "右后",
+      "anchorM": [
+        0.13,
+        0.118,
+        0
+      ],
+      "yawRad": 0.59,
+      "servoModels": [
+        "HTD-45H",
+        "HTD-85H",
+        "HTD-85H"
+      ]
+    }
+  ],
+  "gait": {
+    "speedMps": 0.055,
+    "periodS": 2.4,
+    "duty": 0.84,
+    "liftM": 0.035,
+    "spread": 0.88,
+    "heightM": 0.235,
+    "order": [
+      0,
+      3,
+      1,
+      4,
+      2,
+      5
+    ]
+  },
+  "calibration": {
+    "jointIds": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18
+    ],
+    "zeroTicks": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ],
+    "direction": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ],
+    "ticksPerRad": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ],
+    "minTicks": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ],
+    "maxTicks": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ],
+    "verified": false
+  }
+}

@@ -1,5 +1,22 @@
 # 六足机器人台阶仿真与训练
 
+## 2026-11-03：与 FeudalWorld 共用的移动控制
+
+新增 `robot.json`（CAD 轴心、18 路配置及未校准标记）、`locomotion.py`（接触动力学、逆运动学、限速/限矩/延迟、慢爬训练/独立评估、JSONL 状态桥）、`deployment.py`（仅离线校准目标检查，无硬件写入）。游戏通过这些物理状态驱动详细 CAD，不再使用整体抬腿动画。`test_locomotion.py` 验证解析运动学与 MuJoCo 一致、无驱动不能平移、停步和转向以及校准拦截。
+
+硬件仍为 HTD-45H×6、HTD-85H×12、幻尔控制板，用户确认尚未实测。现质量/惯量、3.5/6.5/6.5 N·m 力矩上限、速度/增益/延迟是仿真假设；不是实测连续能力。`calibrated=false`，输出不标为实机可用。
+
+```powershell
+.venv-hexapod/Scripts/python.exe simulation/hexapod/locomotion.py train --seconds 8 --generations 4 --population 10 --trials 8 --seed 17 --output simulation/hexapod/runs/my-flat-policy.json
+.venv-hexapod/Scripts/python.exe simulation/hexapod/locomotion.py evaluate --policy simulation/hexapod/runs/my-flat-policy.json --seconds 20 --trials 12 --seed 731 --output simulation/hexapod/runs/my-flat-evaluation.json
+.venv-hexapod/Scripts/python.exe -m unittest discover -s simulation/hexapod -p test_locomotion.py -v
+```
+
+`results/flat-locomotion-2026-11-03.json` 保存本轮平地训练，`flat-locomotion-independent-2026-11-03.json` 保存独立评估，原有爬梯实验不覆盖。算法是 CEM 参数搜索，非 PPO；平地成功不能证明 300mm 爬梯。模型/控制器指纹改变后必须重训。游戏只自动选取指纹一致、短评估通过率≥80%的此份平地策略作为仿真预览；此门槛不是实机标准。
+
+部署前须实测连杆质量/重心、关节ID/零位/方向/限位、连续负载与温升、速度/延迟/回差/供电压降，再重训与单腿/整机验收。幻尔驱动协议、实机反馈和看门狗还没有实现。完整游戏接入说明在相邻 `ts-assistant/docs/hexapod-locomotion.md`。
+
+
 完整CAD模型与生成源码见[六足机器人入口](../../examples/hexapod/README.md)。本目录提供MuJoCo模型、步态搜索、无窗口评估、预览和视频录制。
 
 ## 安装与复现
