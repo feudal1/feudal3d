@@ -1,7 +1,7 @@
 """MuJoCo stair-climbing gait search for the 18-servo hexapod concept.
 
-Coordinates are metres. The 0.30 m default is stair tread depth; rise is a
-separate parameter because the original requirement did not specify it.
+Coordinates are metres. Current stairs: 0.25 m rise, 0.18 m tread,
+open risers. Two adjacent treads span 0.36 m, with no horizontal gap.
 """
 from __future__ import annotations
 
@@ -33,13 +33,15 @@ BODY_Z = 0.245
 START_X = -0.45
 
 
-def xml_model(tread: float, rise: float, steps: int, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), mass_scale: float = 1.) -> str:
+def xml_model(tread: float, rise: float, steps: int, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), mass_scale: float = 1., open_risers: bool = False) -> str:
     terrain = ['<geom name="ground" type="plane" size="20 5 .1" pos="0 0 -.02" rgba=".42 .45 .43 1"/>']
     for i in range(steps):
         x0 = i * tread
         z = (i + 1) * rise
         length = tread + (landing if i == steps-1 else 0.)
-        terrain.append(f'<geom name="step{i}" type="box" pos="{x0+length/2:.4f} 0 {z/2:.4f}" size="{length/2:.4f} 1.2 {z/2:.4f}" rgba=".62 .64 .61 1"/>')
+        # 20 mm board thickness is an unmeasured modelling assumption.
+        thickness = min(.02, rise) if open_risers else z
+        terrain.append(f'<geom name="step{i}" type="box" pos="{x0+length/2:.4f} 0 {z-thickness/2:.4f}" size="{length/2:.4f} 1.2 {thickness/2:.4f}" rgba=".62 .64 .61 1"/>')
     legs = []
     for i, (x, y, yaw_home, side) in enumerate(LEGS):
         legs.append(f'''
@@ -81,8 +83,8 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
 
 
 class StairEnv:
-    def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), low_reach_cap: float = .40, torque_weight: float = 1., mass_scale: float = 1., pitch_limit: float = .72):
-        self.model = mujoco.MjModel.from_xml_string(xml_model(tread, rise, steps, landing, efforts, travel, mass_scale))
+    def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), low_reach_cap: float = .40, torque_weight: float = 1., mass_scale: float = 1., pitch_limit: float = .72, open_risers: bool = False):
+        self.model = mujoco.MjModel.from_xml_string(xml_model(tread, rise, steps, landing, efforts, travel, mass_scale, open_risers))
         self.pitch_limit = float(pitch_limit)
         self.travel = tuple(travel)
         self.low_reach_cap = float(low_reach_cap)
@@ -288,9 +290,9 @@ class StairEnv:
 _WORKER_ENV = None
 
 
-def _init_search_worker(tread, rise, steps, seconds, landing=0., efforts=(6, 15, 15), travel=(.9, .8), low_reach_cap=.40, torque_weight=1., mass_scale=1., pitch_limit=.72):
+def _init_search_worker(tread, rise, steps, seconds, landing=0., efforts=(6, 15, 15), travel=(.9, .8), low_reach_cap=.40, torque_weight=1., mass_scale=1., pitch_limit=.72, open_risers=False):
     global _WORKER_ENV
-    _WORKER_ENV = StairEnv(tread, rise, steps, seconds, landing=landing, efforts=efforts, travel=travel, low_reach_cap=low_reach_cap, torque_weight=torque_weight, mass_scale=mass_scale, pitch_limit=pitch_limit)
+    _WORKER_ENV = StairEnv(tread, rise, steps, seconds, landing=landing, efforts=efforts, travel=travel, low_reach_cap=low_reach_cap, torque_weight=torque_weight, mass_scale=mass_scale, pitch_limit=pitch_limit, open_risers=open_risers)
 
 
 def _search_rollout(parameters):
@@ -311,7 +313,7 @@ def train(args):
     terrain = args.method == 'terrain'
     efforts = (args.effort_yaw, args.effort_hip, args.effort_knee)
     travel = (args.travel_hip, args.travel_knee)
-    env = StairEnv(args.tread, args.rise, args.steps, args.seconds, landing=args.landing, efforts=efforts, travel=travel, low_reach_cap=args.low_reach_cap, torque_weight=args.torque_weight, mass_scale=args.mass_scale, pitch_limit=args.pitch_limit)
+    env = StairEnv(args.tread, args.rise, args.steps, args.seconds, landing=args.landing, efforts=efforts, travel=travel, low_reach_cap=args.low_reach_cap, torque_weight=args.torque_weight, mass_scale=args.mass_scale, pitch_limit=args.pitch_limit, open_risers=not args.solid_stairs)
     rng = np.random.default_rng(args.seed)
     mean = np.array([0, math.pi, 0, math.pi, math.pi, 0, .45, .5, .35, .7, .22], dtype=float)
     # Compact search over 11 gait values: 6 leg phases, three amplitudes, frequency, stance lift.
@@ -330,7 +332,7 @@ def train(args):
         score, info = env.rollout(mean, terrain=terrain)
         best = (score, mean.copy(), info)
     pool = ProcessPoolExecutor(max_workers=args.workers, initializer=_init_search_worker,
-                               initargs=(args.tread, args.rise, args.steps, args.seconds, args.landing, efforts, travel, args.low_reach_cap, args.torque_weight, args.mass_scale, args.pitch_limit)) if args.workers > 1 else None
+                               initargs=(args.tread, args.rise, args.steps, args.seconds, args.landing, efforts, travel, args.low_reach_cap, args.torque_weight, args.mass_scale, args.pitch_limit, not args.solid_stairs)) if args.workers > 1 else None
     started = time.monotonic()
     for generation in range(args.generations):
         candidates = mean + rng.normal(size=(args.population, len(mean))) * scale
@@ -392,9 +394,11 @@ def train(args):
         'low_reach_cap_m': args.low_reach_cap,
         'torque_weight': args.torque_weight,
         'mass_scale': args.mass_scale,
-        'tread_depth_user_confirmed': False,
+        'tread_depth_user_confirmed': args.tread == .18,
         'metric_note': 'Repeated deterministic rollouts; horizontal progress and fall checks only, not full-foot support or hardware acceptance.',
     }
+    result['open_risers'] = not args.solid_stairs
+    result['tread_thickness_m_assumed'] = min(.02, args.rise) if result['open_risers'] else None
     result['history'] = history
     result['controller'] = args.method
     result['landing_m'] = args.landing
@@ -439,7 +443,7 @@ def result_pitch_limit(result) -> float:
 
 def view(args):
     result = json.loads(Path(args.policy).read_text(encoding="utf-8"))
-    env = StairEnv(args.tread or result["tread_m"], args.rise or result["rise_m"], args.steps or result["steps"], args.seconds, True, landing=result.get('landing_m', 0.), efforts=result_efforts(result), travel=result_travel(result), low_reach_cap=result_low_cap(result), pitch_limit=result_pitch_limit(result))
+    env = StairEnv(args.tread or result["tread_m"], args.rise or result["rise_m"], args.steps or result["steps"], args.seconds, True, landing=result.get('landing_m', 0.), efforts=result_efforts(result), travel=result_travel(result), low_reach_cap=result_low_cap(result), pitch_limit=result_pitch_limit(result), open_risers=result.get('open_risers', False))
     _, info = env.rollout(np.asarray(result["parameters"]), terrain=result.get('controller') == 'terrain')
     print(json.dumps(info, indent=2))
     env.close()
@@ -450,13 +454,14 @@ def evaluate(args):
     tread = args.tread if args.tread is not None else result['tread_m']
     rise = args.rise if args.rise is not None else result['rise_m']
     steps = args.steps if args.steps is not None else result['steps']
-    env = StairEnv(tread, rise, steps, args.seconds, landing=result.get('landing_m', 0.), efforts=result_efforts(result), travel=result_travel(result), low_reach_cap=result_low_cap(result), mass_scale=args.mass_scale)
+    env = StairEnv(tread, rise, steps, args.seconds, landing=result.get('landing_m', 0.), efforts=result_efforts(result), travel=result_travel(result), low_reach_cap=result_low_cap(result), mass_scale=args.mass_scale, open_risers=result.get('open_risers', False))
     try:
         trials = [env.rollout(np.asarray(result['parameters'], dtype=float), terrain=result.get('controller') == 'terrain')[1] for _ in range(args.trials)]
     finally:
         env.close()
     required_progress = -START_X + steps * tread + .15
     report = {
+        'open_risers': result.get('open_risers', False),
         'policy': Path(args.policy).as_posix(), 'rise_m': rise,
         'tread_m': tread, 'steps': steps, 'seconds': args.seconds,
         'controller': result.get('controller', 'sine'), 'landing_m': result.get('landing_m', 0.),
@@ -481,7 +486,7 @@ def evaluate(args):
 def record(args):
     result = json.loads(Path(args.policy).read_text(encoding="utf-8"))
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
-    env = StairEnv(args.tread or result["tread_m"], args.rise or result["rise_m"], args.steps or result["steps"], args.seconds, record_path=args.output, landing=result.get('landing_m', 0.), efforts=result_efforts(result), travel=result_travel(result), low_reach_cap=result_low_cap(result), pitch_limit=result_pitch_limit(result))
+    env = StairEnv(args.tread or result["tread_m"], args.rise or result["rise_m"], args.steps or result["steps"], args.seconds, record_path=args.output, landing=result.get('landing_m', 0.), efforts=result_efforts(result), travel=result_travel(result), low_reach_cap=result_low_cap(result), pitch_limit=result_pitch_limit(result), open_risers=result.get('open_risers', False))
     _, info = env.rollout(np.asarray(result["parameters"]), terrain=result.get('controller') == 'terrain')
     print(json.dumps({"video": str(Path(args.output).resolve()), **info}, indent=2))
     env.close()
@@ -491,8 +496,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     train_parser = sub.add_parser("train")
-    train_parser.add_argument("--tread", type=float, default=.30, help="stair tread depth in metres")
-    train_parser.add_argument("--rise", type=float, default=.12, help="stair height in metres; tune for intended staircase")
+    train_parser.add_argument("--tread", type=float, default=.18, help="stair tread depth in metres")
+    train_parser.add_argument("--rise", type=float, default=.25, help="stair height in metres")
+    train_parser.add_argument("--solid-stairs", action="store_true", help="use historical solid stair blocks instead of open risers")
     train_parser.add_argument("--steps", type=int, default=3)
     train_parser.add_argument('--method', choices=('sine', 'terrain'), default='sine')
     train_parser.add_argument('--landing', type=float, default=0., help='extra top landing length in metres; an explicit terrain assumption')
@@ -511,7 +517,7 @@ def main():
     train_parser.add_argument("--seed", type=int, default=7)
     train_parser.add_argument('--workers', type=int, default=1, help='parallel CPU rollout processes')
     train_parser.add_argument('--resume', help='start search from an existing policy; re-score in this terrain')
-    train_parser.add_argument("--output", default=str(ROOT / "trained_gait.json"))
+    train_parser.add_argument("--output", default=str(ROOT / "runs" / "250mm-open-180mm.json"))
     train_parser.set_defaults(func=train)
     view_parser = sub.add_parser("view")
     view_parser.add_argument("--policy", default=str(ROOT / "trained_gait.json"))

@@ -1,3 +1,7 @@
+> 当前工况（2026-11-04）：每级高 **250 mm**，每块踏板深 **180 mm**，两块踏板前后合计 **360 mm**，水平无空隙；无立板、踏板下方镂空。以下 300 mm / 250 mm 踏面等旧记录为历史工况，不再代表当前要求。踏板厚度尚未测量，仿真暂取 20 mm；宽度沿用原模型假设。旧策略和验收结果不代表新工况通过。
+>
+> 新训练：`python simulation/hexapod/train_stairs.py train --method terrain --rise .25 --tread .18`。默认生成镂空踏板并保存到 `runs/250mm-open-180mm.json`；旧策略缺少 `open_risers` 字段时仍按历史实体台阶复现。`--solid-stairs` 仅供历史实验。
+
 # 六足机器人台阶仿真与训练
 
 ## 2026-11-03：与 FeudalWorld 共用的移动控制

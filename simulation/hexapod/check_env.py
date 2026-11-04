@@ -12,6 +12,18 @@ from train_stairs import LEGS, StairEnv, _init_search_worker, _search_rollout
 
 
 class HexapodChecks(unittest.TestCase):
+    def test_open_stairs_geometry(self):
+        env = StairEnv(.18, .25, 3, .1, open_risers=True)
+        for i in range(3):
+            g = env.model.geom('step'+str(i))
+            self.assertAlmostEqual(g.pos[0] - g.size[0], i*.18)
+            self.assertAlmostEqual(g.pos[2] + g.size[2], (i+1)*.25)
+            self.assertAlmostEqual(g.size[2]*2, .02)
+        # The board has an underside above ground; no full-height riser.
+        self.assertAlmostEqual(env.model.geom('step0').pos[2] - .01, .23)
+        self.assertAlmostEqual(env.model.geom('step1').pos[0] + .09, .36)
+        env.close()
+
     def test_ik_matches_actual_model(self):
         env = StairEnv(.3, .3, 3, .1)
         rng = np.random.default_rng(81)
