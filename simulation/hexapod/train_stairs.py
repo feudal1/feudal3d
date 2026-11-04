@@ -407,6 +407,7 @@ def train(args):
     result['efforts_Nm'] = {'yaw': efforts[0], 'hip': efforts[1], 'knee': efforts[2]}
     result['joint_travel_rad'] = {'hip': travel[0], 'knee': travel[1]}
     result['low_reach_cap_m'] = args.low_reach_cap
+    result['pitch_limit_rad'] = args.pitch_limit
     result['support_success_rate'] = sum(x['success'] for x in final_rolls)/len(final_rolls)
     if terrain:
         result['parameter_names'] = TERRAIN_NAMES
