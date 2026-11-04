@@ -94,6 +94,7 @@ class StairEnv:
         self.seconds, self.render = seconds, render
         self.tread, self.rise, self.steps = tread, rise, steps
         self.landing = landing
+        self.open_risers = bool(open_risers)
         self.step_ids = {self.model.geom(f'step{i}').id: i+1 for i in range(steps)}
         # Three 300 mm risers reach 0.9 m: the legacy absolute 0.75 m
         # ceiling incorrectly treated a valid high position as a fall.
