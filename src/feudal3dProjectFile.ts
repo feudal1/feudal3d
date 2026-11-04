@@ -27,6 +27,44 @@ export function notedProjectMtime(filePath: string): number {
   return 0;
 }
 
+/** 已记录的项目文件字节数（打开/保存后都有）。没有则返回 0。 */
+export function getNotedProjectSize(filePath: string): number {
+  const direct = fileStamps.get(filePath)?.size ?? 0;
+  if (direct) return direct;
+  const key = projectPathKey(filePath);
+  for (const [saved, stamp] of fileStamps) {
+    if (projectPathKey(saved) === key && stamp.size) return stamp.size;
+  }
+  return 0;
+}
+
+/** 项目文件字节数：先取已记录的，没有就 stat 或经 chat-proxy 探测一次并记下。拿不到返回 0。 */
+export async function fetchFeudal3dProjectSize(filePath: string): Promise<number> {
+  if (!filePath) return 0;
+  const noted = getNotedProjectSize(filePath);
+  if (noted) return noted;
+  const api = getElectronApi();
+  if (api?.statFile) {
+    try {
+      const st = await api.statFile(filePath);
+      if (st.exists) {
+        const prev = fileStamps.get(filePath);
+        fileStamps.set(filePath, { mtimeMs: st.mtimeMs || prev?.mtimeMs || 0, size: st.size });
+        return st.size;
+      }
+      return 0;
+    } catch {
+      /* stat 失败落到代理探测 */
+    }
+  }
+  const probed = await probeFeudal3dFileViaProxy(filePath);
+  if (probed?.size) {
+    fileStamps.set(filePath, { mtimeMs: probed.mtimeMs, size: probed.size });
+    return probed.size;
+  }
+  return 0;
+}
+
 export function rememberSelfProjectWrite(filePath: string, mtimeMs: number): void {
   if (!filePath || !mtimeMs) return;
   selfWriteMtime.set(projectPathKey(filePath), mtimeMs);

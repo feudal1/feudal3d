@@ -19,7 +19,7 @@ import { loopHighlightGeometry, operationHighlightGeometry, partialFeatureGeomet
 import { copyFeudal3dText, feudal3dPartNameOf } from "./feudal3dLog";
 import { getElectronApi } from "./electronApi";
 import { getChatProxyDefaultOrigin } from "./chatProxyUrl";
-import { getFeudal3dProjectFilePath, noteFeudal3dFileStat, notePublishedProject, projectPathKey, publishOpenFeudal3dProject, readFeudal3dProjectText, resolveOpenedFeudal3dProjectPath, savePastedFeudal3dProject, setFeudal3dProjectFilePath, writeOpenFeudal3dProject } from "./feudal3dProjectFile";
+import { fetchFeudal3dProjectSize, getFeudal3dProjectFilePath, noteFeudal3dFileStat, notePublishedProject, projectPathKey, publishOpenFeudal3dProject, readFeudal3dProjectText, resolveOpenedFeudal3dProjectPath, savePastedFeudal3dProject, setFeudal3dProjectFilePath, writeOpenFeudal3dProject } from "./feudal3dProjectFile";
 import type { InterferenceCheckResult, InterferenceMesh } from "./feudal3dSolidKernel";
 import Feudal3dPurchasedPanel, { normalizePurchased, type PurchasedItem } from "./Feudal3dPurchasedPanel";
 import { feudal3dWindowMenuLabel, partsFromAssembly, saveFeudal3dOpenSession, type Feudal3dLiveWindow, type Feudal3dOpenSession } from "./feudal3dOpenSession";
@@ -3185,6 +3185,15 @@ const compactDangerBtn = { ...miniDangerBtnStyle, padding: "2px 7px", fontSize: 
 
 const docKeyOf = (c: Component) => `${c.path}|${c.configuration}`;
 
+/** 项目文件大小显示：1.26 MB / 856.3 KB 这样的可读字节数。拿不到返回空串。 */
+function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
 
 type AsmFoldId = string;
 function AsmFoldBar<T extends AsmFoldId>({ open, onToggle, groups, leading }: {
@@ -3311,6 +3320,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const [absoluteInputs, setAbsoluteInputs] = useState({ x: "0", y: "0", z: "0", rx: "0", ry: "0", rz: "0" });
   const [nameCopied, setNameCopied] = useState(false);
   const [projectFilePath, setProjectFilePath] = useState(() => getFeudal3dProjectFilePath());
+  const [projectFileSize, setProjectFileSize] = useState(0);
   const [history, setHistory] = useState<AssemblySnapshot[]>([]);
   const [future, setFuture] = useState<AssemblySnapshot[]>([]);
   const snapshotRef = useRef<AssemblySnapshot | null>(null);
@@ -3333,6 +3343,13 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const [modelsOpen, setModelsOpen] = useState(false);
   // 模型树和项目模型列表都收起时，实体菜单一并收起
   useEffect(() => { if (!treeOpen && !modelsOpen) setEntityMenu(null); }, [treeOpen, modelsOpen]);
+  // 项目文件字节数：打开/保存后刷新，「更多」菜单的提示里显示
+  useEffect(() => {
+    if (!projectFilePath || /^browser-feudal3d[\\/]/i.test(projectFilePath)) { setProjectFileSize(0); return; }
+    let alive = true;
+    void fetchFeudal3dProjectSize(projectFilePath).then((n) => { if (alive) setProjectFileSize(n); });
+    return () => { alive = false; };
+  }, [projectFilePath, snapshot]);
 
   function rememberProjectPath(p: string) {
     const t = p.trim();
@@ -5237,7 +5254,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
           <Feudal3dOverflowMenu
             label="更多"
             title="项目 / 模型 / 视图 / 配合"
-            hint={[snapshot?.name || "未打开", projectFilePath, message].filter(Boolean).join("\n")}
+            hint={[snapshot?.name || "未打开", [projectFilePath, formatFileSize(projectFileSize)].filter(Boolean).join(" · "), message].filter(Boolean).join("\n")}
             items={[
               { id: "new-project", section: "项目", label: "新建项目", title: "新建一个空项目，不覆盖当前已保存的文件", disabled: busy, primary: true, run: () => { void createProject(); } },
               { id: "capture", section: "项目", label: busy ? "读取中…" : "读取 SW 装配", disabled: busy, run: () => { void capture(); } },
