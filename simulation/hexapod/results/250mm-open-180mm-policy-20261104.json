@@ -1,0 +1,162 @@
+{
+  "score": 1.791,
+  "parameters": [
+    0.058212815049641736,
+    0.9221893977628842,
+    0.3120456718436445,
+    0.09286358442333541,
+    0.7753795058979801,
+    0.6066848168301576,
+    0.058748557053586156,
+    -0.033543413299654,
+    0.5669075860190019,
+    0.06738027600003753,
+    -0.05895824342942923,
+    0.18771547313492962
+  ],
+  "start_x_m": -0.45,
+  "tread_m": 0.18,
+  "rise_m": 0.25,
+  "steps": 3,
+  "required_progress_m": 1.14,
+  "repeat_trials": [
+    {
+      "progress_m": 0.303,
+      "base_height_m": 0.315,
+      "pitch_rad": 0.06,
+      "roll_rad": 0.0,
+      "max_supported_step": 1,
+      "max_feet_on_steps": 4,
+      "success": false,
+      "top_support_hold_s": 0.0,
+      "lateral_m": 0.002,
+      "sim_seconds": 35.0,
+      "fallen": false,
+      "force_mean_Nm": 2.28,
+      "force_peak_Nm": 9.75
+    },
+    {
+      "progress_m": 0.303,
+      "base_height_m": 0.315,
+      "pitch_rad": 0.06,
+      "roll_rad": 0.0,
+      "max_supported_step": 1,
+      "max_feet_on_steps": 4,
+      "success": false,
+      "top_support_hold_s": 0.0,
+      "lateral_m": 0.002,
+      "sim_seconds": 35.0,
+      "fallen": false,
+      "force_mean_Nm": 2.28,
+      "force_peak_Nm": 9.75
+    },
+    {
+      "progress_m": 0.303,
+      "base_height_m": 0.315,
+      "pitch_rad": 0.06,
+      "roll_rad": 0.0,
+      "max_supported_step": 1,
+      "max_feet_on_steps": 4,
+      "success": false,
+      "top_support_hold_s": 0.0,
+      "lateral_m": 0.002,
+      "sim_seconds": 35.0,
+      "fallen": false,
+      "force_mean_Nm": 2.28,
+      "force_peak_Nm": 9.75
+    },
+    {
+      "progress_m": 0.303,
+      "base_height_m": 0.315,
+      "pitch_rad": 0.06,
+      "roll_rad": 0.0,
+      "max_supported_step": 1,
+      "max_feet_on_steps": 4,
+      "success": false,
+      "top_support_hold_s": 0.0,
+      "lateral_m": 0.002,
+      "sim_seconds": 35.0,
+      "fallen": false,
+      "force_mean_Nm": 2.28,
+      "force_peak_Nm": 9.75
+    },
+    {
+      "progress_m": 0.303,
+      "base_height_m": 0.315,
+      "pitch_rad": 0.06,
+      "roll_rad": 0.0,
+      "max_supported_step": 1,
+      "max_feet_on_steps": 4,
+      "success": false,
+      "top_support_hold_s": 0.0,
+      "lateral_m": 0.002,
+      "sim_seconds": 35.0,
+      "fallen": false,
+      "force_mean_Nm": 2.28,
+      "force_peak_Nm": 9.75
+    }
+  ],
+  "full_traverse_rate": 0.0,
+  "caveat": "Simulation only. Not a hardware stair-climbing or torque validation.",
+  "training": {
+    "method": "cross-entropy gait parameter search",
+    "seed": 1104,
+    "generations": 24,
+    "population": 48,
+    "seconds": 35.0,
+    "workers": 4,
+    "resume_policy": null,
+    "wall_seconds": 270.16,
+    "created_at": "2026-11-04T11:43:53.234541+00:00",
+    "python": "3.10.11",
+    "packages": {
+      "mujoco": "3.17.0",
+      "numpy": "2.2.6"
+    },
+    "mass_kg_assumed": 8.25,
+    "actuator_limits_Nm_assumed": {
+      "yaw": 6.0,
+      "hip": 15.0,
+      "knee": 15.0
+    },
+    "joint_travel_rad_assumed": {
+      "hip": 0.9,
+      "knee": 0.8
+    },
+    "low_reach_cap_m": 0.4,
+    "torque_weight": 1.0,
+    "mass_scale": 1.0,
+    "tread_depth_user_confirmed": true,
+    "metric_note": "Success requires all six feet beyond the final riser and at top height, at least three loaded top contacts and one second of sustained support. Known simulated terrain, not SLAM or hardware acceptance."
+  },
+  "open_risers": true,
+  "tread_thickness_m_assumed": 0.02,
+  "controller": "terrain",
+  "landing_m": 0.0,
+  "efforts_Nm": {
+    "yaw": 6.0,
+    "hip": 15.0,
+    "knee": 15.0
+  },
+  "joint_travel_rad": {
+    "hip": 0.9,
+    "knee": 0.8
+  },
+  "low_reach_cap_m": 0.4,
+  "support_success_rate": 0.0,
+  "parameter_names": [
+    "speed_m_s",
+    "swing_seconds",
+    "body_height_m",
+    "clearance_m",
+    "foot_spread",
+    "pitch_gain",
+    "body_lead_m",
+    "foreaft_bias_m",
+    "rise_anticipation",
+    "hip_offset_rad",
+    "knee_offset_rad",
+    "swing_outward_m"
+  ],
+  "status": "complete"
+}

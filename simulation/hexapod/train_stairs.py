@@ -366,6 +366,8 @@ def train(args):
         _save_json(args.output, {'status': 'training', 'parameters': best[1].tolist(),
                    'score': float(best[0]), 'tread_m': args.tread, 'rise_m': args.rise,
                    'steps': args.steps, 'landing_m': args.landing, 'controller': args.method,
+                   'open_risers': not args.solid_stairs,
+                   'tread_thickness_m_assumed': min(.02, args.rise) if not args.solid_stairs else None,
                    'efforts_Nm': {'yaw': efforts[0], 'hip': efforts[1], 'knee': efforts[2]},
                    'joint_travel_rad': {'hip': travel[0], 'knee': travel[1]},
                    'low_reach_cap_m': args.low_reach_cap,

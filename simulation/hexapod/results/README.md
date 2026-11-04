@@ -105,3 +105,18 @@
 - 尝试修法"身体过立板后强制后脚目标≥第 1 级前沿"：**使 300 回归从 1.53 掉到 0.446，250 亦摔倒——已回滚**。硬规则干扰了正常步态。
 
 结论：250 踏面问题是**步态几何（站姿宽度/步幅）与落脚判定的耦合**，非单点 bug。候选方向（未实施）：①搜索空间把 `foot_spread` 上限压低（强制窄站姿）；②把"后脚上第一级"写成软奖励项而非硬规则；③从 300 冠军续训但冻结 foot_spread。所有 300/300 结果仍有效；300/250 用户工况**仍未通过**。
+
+
+## 2026-11-04：250 mm 高 / 180 mm 深镂空楼梯重新训练
+
+当前用户工况：无立板，水平无缝，两踏板共360 mm。踏板厚20 mm、宽2.4 m为沿用/未测假设；3级，无额外顶部平台。模型仍是旧18舵机训练概念模型（8.25 kg，yaw 6 N·m、hip/knee 15 N·m），不是实物标定。
+
+从默认 terrain 参数重新搜索，seed 1104，24代×48候选，4 workers，每次35秒，约266秒完成。策略见 `250mm-open-180mm-policy-20261104.json`，评估见 `250mm-open-180mm-evaluation-20261104.json`。
+
+独立运行5次×60秒的确定性评估：均前进0.303 m，最高支撑第1级，最多4足台阶接触，无跌倒，完整成功0/5。延长时间仍未上楼，不能当作成功策略。相同初态的重复运行不代表鲁棒性测试；顶部180 mm踏板上全六足支撑的成功判据也不等同于越过楼梯进入实际上层地面，顶部平台实测尺寸待确认。
+
+复现：
+```powershell
+.venv-hexapod/Scripts/python.exe simulation/hexapod/train_stairs.py train --method terrain --rise .25 --tread .18 --steps 3 --seconds 35 --generations 24 --population 48 --workers 4 --seed 1104 --output simulation/hexapod/runs/250mm-open-180mm-20261104.json
+.venv-hexapod/Scripts/python.exe simulation/hexapod/train_stairs.py evaluate --policy simulation/hexapod/results/250mm-open-180mm-policy-20261104.json --seconds 60 --trials 5
+```
