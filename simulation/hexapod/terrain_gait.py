@@ -21,15 +21,17 @@ def smooth(x):
     return x*x*(3.-2.*x)
 
 
-def inverse_kinematics(points, legs, hip_travel=.9, knee_travel=.8):
+def inverse_kinematics(points, legs, hip_travel=.9, knee_travel=.8, upper_length=.175, lower_length=math.hypot(.147, -.263), horizontal_scale=1.):
     """Feet in torso coordinates -> the CAD's yaw/hip/knee coordinates."""
     result = np.zeros(18)
-    l1, l2 = math.hypot(.175, .041), math.hypot(.147, -.263)
-    phi1, phi2 = math.atan2(.041, .175), math.atan2(-.263, .147)
+    lower_scale = lower_length/math.hypot(.147, .263)
+    lx, lz = .147*lower_scale*horizontal_scale, -.263*lower_scale
+    l1, l2 = math.hypot(upper_length*horizontal_scale, .041), math.hypot(lx, lz)
+    phi1, phi2 = math.atan2(.041, upper_length*horizontal_scale), math.atan2(lz, lx)
     for i, (ax, ay, home, _) in enumerate(legs):
         dx, dy = points[i, 0]-ax, points[i, 1]-ay
         yaw = (math.atan2(dy, dx)-home+math.pi) % (2*math.pi)-math.pi
-        r, z = math.hypot(dx, dy)-.060, points[i, 2]-.005
+        r, z = math.hypot(dx, dy)-.060*horizontal_scale, points[i, 2]-.005
         cosine = (r*r+z*z-l1*l1-l2*l2)/(2*l1*l2)
         elbow = -math.acos(max(-1., min(1., cosine)))
         alpha = math.atan2(z, r)-math.atan2(l2*math.sin(elbow), l1+l2*math.cos(elbow))
@@ -47,6 +49,8 @@ class TerrainGait:
         self.feet = env.data.geom_xpos[env.foot_ids].copy()
         self.home = self.feet[:, :2]-env.data.qpos[:2]
         self.home[:, 1] *= params[4]
+        if env.summit_gait:
+            self.home[[2, 5], 0] *= env.rear_home_scale
         self.reference_x = float(env.data.qpos[0])
         self.reference_z = float(env.data.qpos[2])
         self.pitch = 0.
@@ -56,6 +60,7 @@ class TerrainGait:
         self.last_t = 0.
         self.placed_levels = np.zeros(6, dtype=int)
         self.active = None
+        self.parked = False
         self.jacobian = np.zeros((3, env.model.nv))
 
     def height(self, x, y=0.):
@@ -70,6 +75,16 @@ class TerrainGait:
         p = self.p
         dt = max(.003, t-self.last_t)
         self.last_t = t
+        if self.env.summit_gait:
+            actual = self.env.data.geom_xpos[self.env.foot_ids]
+            top_edge = (self.env.steps-1)*self.env.tread
+            if not self.parked and np.min(actual[:, 0]) > top_edge+.05 and np.min(actual[:, 2]) > self.env.steps*self.env.rise+.015 and self.env.data.qpos[0] > self.env.steps*self.env.tread+.15 and len(self.env.top_supports()) == 6 and np.max(np.abs(actual[:, 2]-(self.env.steps*self.env.rise+.032))) < .012:
+                self.parked = True
+                self.feet = actual.copy()
+                self.reference_x = float(self.env.data.qpos[0])
+            if self.parked:
+                self.active = None
+                return self.pose_control(self.feet, dt)
         if t < 1.2:
             return self.pose_control(self.feet, dt)
         t -= 1.2
@@ -81,11 +96,20 @@ class TerrainGait:
         if slot != self.slot:
             if self.slot >= 0:
                 old_active = self.ORDER[self.slot % 6]
-                self.feet[old_active] = self.target.copy()
-                self.placed_levels[old_active] = max(0, round((self.target[2]-.032)/self.env.rise))
+                if self.env.contact_gait:
+                    self.feet[old_active] = self.env.data.geom_xpos[self.env.foot_ids[old_active]].copy()
+                    self.placed_levels[old_active] = self.env.top_supports().get(old_active, 0)
+                else:
+                    self.feet[old_active] = self.target.copy()
+                    self.placed_levels[old_active] = max(0, round((self.target[2]-.032)/self.env.rise))
             self.slot = slot
+            if self.env.contact_gait:
+                self.feet[active] = self.env.data.geom_xpos[self.env.foot_ids[active]].copy()
             self.start = self.feet[active].copy()
-            target_x = self.reference_x+self.home[active, 0]+p[0]*p[1]*3+p[7]
+            home_x = self.home[active, 0]
+            if self.env.slope_home:
+                home_x = math.cos(self.pitch)*home_x - math.sin(self.pitch)*p[2]
+            target_x = self.reference_x+home_x+p[0]*p[1]*3+p[7]
             # Placement margins scale with tread: they were hand-tuned on a
             # 0.30 m tread (half-tread lookahead, 65 mm edge margin, one-tread step).
             tread = self.env.tread
@@ -97,7 +121,7 @@ class TerrainGait:
             # Lookahead for level assignment must not shrink below the rear
             # leg's home offset (~0.13 m) or it keeps the hind feet on the ground.
             lookahead = max(tread/2, .15)
-            target_x = min(target_x, self.start[0]+tread)
+            target_x = min(target_x, self.start[0]+tread*(1.5 if self.env.summit_gait else 1.))
             if target_x >= -lookahead:
                 level = min(self.env.steps-1, max(0, int((target_x+lookahead)/tread)))
                 edge = level*tread
@@ -114,6 +138,8 @@ class TerrainGait:
             allowed_level = 1+int(np.min(self.placed_levels[list(followers)]))
             if self.height(target_x) > allowed_level*self.env.rise+1e-6:
                 target_x = allowed_level*tread-margin
+            if self.env.summit_gait:
+                target_x = min(target_x, self.env.steps*tread+self.env.landing-margin)
             self.target = np.array([target_x, self.home[active, 1],
                                     self.height(target_x, self.home[active, 1])+getattr(self.env, 'foot_clearance', .032)])
         u = (t/p[1]) % 1.
@@ -157,9 +183,10 @@ class TerrainGait:
         c, s = math.cos(self.pitch), math.sin(self.pitch)
         rotation = np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
         relative = (self.feet-np.array([self.reference_x, 0., self.reference_z])) @ rotation
-        control = inverse_kinematics(relative, self.legs, *getattr(self.env, 'travel', (.9, .8)))
-        control[1::3] = np.clip(control[1::3]+p[9], -.9, .9)
-        control[2::3] = np.clip(control[2::3]+p[10], -.8, .8)
+        hip_limit, knee_limit = self.env.travel
+        control = inverse_kinematics(relative, self.legs, hip_limit, knee_limit, self.env.upper_length, self.env.lower_length, self.env.horizontal_scale)
+        control[1::3] = np.clip(control[1::3]+p[9], -hip_limit, hip_limit)
+        control[2::3] = np.clip(control[2::3]+p[10], -knee_limit, knee_limit)
         # Compensate the load through the existing position servo's setpoint.
         # This supplies only joint effort, through the existing 6/15 Nm limits.
         import mujoco
@@ -172,6 +199,7 @@ class TerrainGait:
                           d.geom_xpos[self.env.foot_ids[i]], int(m.geom_bodyid[self.env.foot_ids[i]]))
             indices = self.env.qvel[3*i:3*i+3]
             torque = -self.jacobian[:, indices].T @ force
-            control[3*i:3*i+3] += torque/30.
-        control = np.clip(control, -.9, .9)
+            control[3*i:3*i+3] += torque/self.env.servo_kp
+        limits = np.tile([.9, hip_limit, knee_limit], 6)
+        control = np.clip(control, -limits, limits)
         return control

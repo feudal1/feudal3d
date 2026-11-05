@@ -33,7 +33,10 @@ BODY_Z = 0.245
 START_X = -0.45
 
 
-def xml_model(tread: float, rise: float, steps: int, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), mass_scale: float = 1., open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False) -> str:
+def xml_model(tread: float, rise: float, steps: int, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), mass_scale: float = 1., open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False, upper_length: float = .175, lower_length: float = LOWER, summit_gait: bool = False, contact_gait: bool = False, rear_home_scale: float = .7, slope_home: bool = False, horizontal_scale: float = 1.) -> str:
+    upper = upper_length*horizontal_scale
+    lower_horizontal = LOWER_HORIZONTAL * lower_length / LOWER * horizontal_scale
+    lower_vertical = LOWER_VERTICAL * lower_length / LOWER
     terrain = ['<geom name="ground" type="plane" size="20 5 .1" pos="0 0 -.02" rgba=".42 .45 .43 1"/>']
     for i in range(steps):
         x0 = i * tread
@@ -44,19 +47,20 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
         terrain.append(f'<geom name="step{i}" type="box" pos="{x0+length/2:.4f} 0 {z-thickness/2:.4f}" size="{length/2:.4f} 1.2 {thickness/2:.4f}" rgba=".62 .64 .61 1"/>')
     legs = []
     for i, (x, y, yaw_home, side) in enumerate(LEGS):
+        x, y = x*horizontal_scale, y*horizontal_scale
         legs.append(f'''
         <body name="leg{i}_yaw" pos="{x} {y} -.051" euler="0 0 {yaw_home:.5f}">
           <joint name="leg{i}_yaw_j" type="hinge" axis="0 0 1" range="-.9 .9" damping=".35"/>
           <geom type="box" size=".024 .018 .023" mass=".07" rgba=".82 .36 .13 1"/>
-          <body name="leg{i}_upper" pos=".060 0 .056">
+          <body name="leg{i}_upper" pos="{.060*horizontal_scale:.5f} 0 .056">
             <joint name="leg{i}_hip_j" type="hinge" axis="0 1 0" range="{-travel[0]} {travel[0]}" damping=".55"/>
             <geom type="box" size=".024 .018 .023" mass=".07" rgba=".82 .36 .13 1"/>
-            <geom type="capsule" fromto="0 0 0 {UPPER:.5f} 0 .04100" size=".022" mass=".18" rgba=".25 .31 .36 1"/>
-            <body name="leg{i}_lower" pos="{UPPER:.5f} 0 .04100">
+            <geom type="capsule" fromto="0 0 0 {upper:.5f} 0 .04100" size=".022" mass=".18" rgba=".25 .31 .36 1"/>
+            <body name="leg{i}_lower" pos="{upper:.5f} 0 .04100">
               <joint name="leg{i}_knee_j" type="hinge" axis="0 1 0" range="{-travel[1]} {travel[1]}" damping=".5"/>
               <geom type="box" size=".024 .018 .023" mass=".07" rgba=".82 .36 .13 1"/>
-              <geom type="capsule" fromto="0 0 0 {LOWER_HORIZONTAL:.5f} 0 {LOWER_VERTICAL:.5f}" size=".018" mass=".23" rgba=".32 .38 .42 1"/>
-              <geom name="foot{i}" type="sphere" pos="{LOWER_HORIZONTAL:.5f} 0 {LOWER_VERTICAL:.5f}" size=".032" mass=".05" friction="{foot_friction:.3g} .02 .002" rgba=".18 .22 .21 1"/>{'<geom name="toe%d" type="sphere" pos="%.5f 0 %.5f" size=".012" mass=".01" friction="%s .02 .002" rgba=".30 .30 .32 1"/>' % (i, LOWER_HORIZONTAL+.026, LOWER_VERTICAL-.040, '%.3g' % foot_friction) if hook_feet else ''}
+              <geom type="capsule" fromto="0 0 0 {lower_horizontal:.5f} 0 {lower_vertical:.5f}" size=".018" mass=".23" rgba=".32 .38 .42 1"/>
+              <geom name="foot{i}" type="sphere" pos="{lower_horizontal:.5f} 0 {lower_vertical:.5f}" size=".032" mass=".05" friction="{foot_friction:.3g} .02 .002" rgba=".18 .22 .21 1"/>{'<geom name="toe%d" type="sphere" pos="%.5f 0 %.5f" size=".012" mass=".01" friction="%s .02 .002" rgba=".30 .30 .32 1"/>' % (i, lower_horizontal+.026, lower_vertical-.040, '%.3g' % foot_friction) if hook_feet else ''}
             </body>
           </body>
         </body>''')
@@ -70,7 +74,7 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
       <visual><global offwidth="1280" offheight="800"/><quality shadowsize="2048"/><map znear=".01" zfar="30"/></visual>
       <worldbody><light pos="0 -2 5" dir="0 .3 -1" diffuse=".8 .8 .8"/><camera name="overview" pos="-1.6 -2.6 1.5" xyaxes=".86 -.51 0 .21 .35 .91"/>
       {''.join(terrain)}
-      <body name="torso" pos="-.25 0 {BODY_Z}"><camera name="tracking" pos="-1.1 -2.0 1.1" xyaxes=".86 -.51 0 .21 .35 .91"/><freejoint name="torso_free"/><geom name="chassis" type="box" size=".185 .10 .035" mass="4.2" rgba=".78 .81 .83 1"/><geom type="box" size=".045 .018 .025" pos=".04 0 .095" mass=".02" rgba=".19 .48 .62 1"/><geom type="box" size=".03 .03 .025" pos=".04 0 .13" mass=".01" rgba=".82 .36 .13 1"/>{''.join(legs)}</body>
+      <body name="torso" pos="-.25 0 {BODY_Z}"><camera name="tracking" pos="-1.1 -2.0 1.1" xyaxes=".86 -.51 0 .21 .35 .91"/><freejoint name="torso_free"/><geom name="chassis" type="box" size="{.185*horizontal_scale:.5f} {.10*horizontal_scale:.5f} .035" mass="4.2" rgba=".78 .81 .83 1"/><geom type="box" size=".045 .018 .025" pos=".04 0 .095" mass=".02" rgba=".19 .48 .62 1"/><geom type="box" size=".03 .03 .025" pos=".04 0 .13" mass=".01" rgba=".82 .36 .13 1"/>{''.join(legs)}</body>
       </worldbody><actuator>{''.join(actuators)}</actuator>
     </mujoco>'''
     if mass_scale != 1.:
@@ -83,8 +87,15 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
 
 
 class StairEnv:
-    def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), low_reach_cap: float = .40, torque_weight: float = 1., mass_scale: float = 1., pitch_limit: float = .72, open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False):
-        self.model = mujoco.MjModel.from_xml_string(xml_model(tread, rise, steps, landing, efforts, travel, mass_scale, open_risers, foot_friction, servo_kp, hook_feet))
+    def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), low_reach_cap: float = .40, torque_weight: float = 1., mass_scale: float = 1., pitch_limit: float = .72, open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False, upper_length: float = .175, lower_length: float = LOWER, summit_gait: bool = False, contact_gait: bool = False, rear_home_scale: float = .7, slope_home: bool = False, horizontal_scale: float = 1.):
+        self.model = mujoco.MjModel.from_xml_string(xml_model(tread, rise, steps, landing, efforts, travel, mass_scale, open_risers, foot_friction, servo_kp, hook_feet, upper_length, lower_length, summit_gait, horizontal_scale=horizontal_scale))
+        self.initial_body_z = BODY_Z - (lower_length-LOWER)*LOWER_VERTICAL/LOWER
+        self.upper_length, self.lower_length = upper_length, lower_length
+        self.horizontal_scale = horizontal_scale
+        self.legs = tuple((x*horizontal_scale, y*horizontal_scale, yaw, side) for x, y, yaw, side in LEGS)
+        self.slope_home = slope_home
+        self.contact_gait, self.rear_home_scale = contact_gait, rear_home_scale
+        self.summit_gait = summit_gait
         self.hook_feet = bool(hook_feet)
         # Clawed feet stand on the toe tips, so the swing target rides 8 mm
         # higher and placement may hang the toe slightly over a slab edge.
@@ -136,7 +147,7 @@ class StairEnv:
         if params.shape != (expected,) or not np.isfinite(params).all():
             raise ValueError(f'Expected {expected} finite gait parameters')
         mujoco.mj_resetData(self.model, self.data)
-        self.data.qpos[self.base:self.base+3] = [START_X, 0, BODY_Z]
+        self.data.qpos[self.base:self.base+3] = [START_X, 0, self.initial_body_z]
         self.data.qpos[self.base+3:self.base+7] = [1, 0, 0, 0]
         if not terrain:
             phases = params[:6]
@@ -149,7 +160,7 @@ class StairEnv:
         for _ in range(settle_steps):
             mujoco.mj_step(self.model, self.data)
         start_x = float(self.data.qpos[self.base])
-        gait = TerrainGait(self, params, LEGS) if terrain else None
+        gait = TerrainGait(self, params, self.legs) if terrain else None
         writer = None
         frame_period = max(1, round(1 / (30 * self.model.opt.timestep)))
         overlay_font = None
@@ -166,6 +177,7 @@ class StairEnv:
         success_hold = 0.
         max_success_hold = 0.
         supported = {}
+        max_support_potential = 0.
         max_lateral = 0.
         max_base_x = start_x
         force_sum = np.zeros(self.model.nu)
@@ -194,6 +206,7 @@ class StairEnv:
                 supported = self.top_supports()
                 max_feet_on_steps = max(max_feet_on_steps, len(supported))
                 levels = list(supported.values())
+                max_support_potential = max(max_support_potential, sum(levels)/6.)
                 for level in range(1, self.steps+1):
                     if sum(v >= level for v in levels) >= 3 and self.data.qpos[self.base] > (level-1)*self.tread+.04:
                         max_supported_step = max(max_supported_step, level)
@@ -242,13 +255,13 @@ class StairEnv:
             current_pitch = abs(math.asin(float(np.clip(-current_rotation[6], -1, 1))))
             current_roll = abs(math.atan2(float(current_rotation[7]), float(current_rotation[8])))
             current_z = float(self.data.qpos[self.base+2])
-            if current_z < .1 or current_z > self.height_ceiling or max(current_pitch, current_roll) > .9:
+            if current_z < .1 or current_z > self.height_ceiling or current_pitch > max(.9, self.pitch_limit+.15) or current_roll > .9:
                 fall_event = True
                 break
             if terrain and abs(float(self.data.qpos[self.base+1])) > .60:
                 fall_event = True
                 break
-            if max_success_hold >= 1.:
+            if max_success_hold >= 3.:
                 break
         x, z = float(self.data.qpos[self.base]), float(self.data.qpos[self.base+2])
         quat = self.data.qpos[self.base+3:self.base+7]
@@ -257,7 +270,7 @@ class StairEnv:
         pitch = abs(math.asin(float(np.clip(-rot[6], -1, 1))))
         roll = abs(math.atan2(float(rot[7]), float(rot[8])))
         time_used = (k+1) * self.model.opt.timestep
-        fallen = fall_event or z < .1 or z > self.height_ceiling or pitch > .9 or roll > .9
+        fallen = fall_event or z < .1 or z > self.height_ceiling or pitch > max(.9, self.pitch_limit+.15) or roll > .9
         climb_reward = sum(max(0.0, min(z-BODY_Z, step*self.rise*.7))
                            for step in range(1, self.steps+1)
                            if x > (step-1)*self.tread+.08)
@@ -267,9 +280,11 @@ class StairEnv:
             score = (max_base_x-start_x + 1.5*max_supported_step + .15*max_feet_on_steps
                      + .7*min(max(0., z-BODY_Z), self.steps*self.rise)
                      - .7*max_lateral - .6*pitch - .8*roll - (2 if fallen else 0)
-                     + (10 if max_success_hold >= 1. and not fallen else 0)
+                     + (10 if max_success_hold >= 3. and not fallen else 0)
                      - self.torque_weight*(.15*float(force_mean.max()) + .05*float(force_peak.max())))
-        info = {"progress_m": round(x-start_x, 3), "base_height_m": round(z, 3), "pitch_rad": round(pitch, 3), "roll_rad": round(roll, 3), "max_supported_step": int(max_supported_step), "max_feet_on_steps": int(max_feet_on_steps), "success": bool(max_success_hold >= 1. and not fallen), "top_support_hold_s": round(max_success_hold, 3), "lateral_m": round(float(self.data.qpos[self.base+1]), 3), "sim_seconds": round(time_used, 2), "fallen": bool(fallen)}
+        if terrain and self.summit_gait:
+            score += 1.2*max_support_potential + .8*sum(self.top_supports().values())/6. + .5*(x-start_x) - (2 if fallen else 0)
+        info = {"progress_m": round(x-start_x, 3), "base_height_m": round(z, 3), "pitch_rad": round(pitch, 3), "roll_rad": round(roll, 3), "max_supported_step": int(max_supported_step), "max_feet_on_steps": int(max_feet_on_steps), "success": bool(max_success_hold >= 3. and not fallen), "top_support_hold_s": round(max_success_hold, 3), "lateral_m": round(float(self.data.qpos[self.base+1]), 3), "support_potential": round(max_support_potential, 3), "sim_seconds": round(time_used, 2), "fallen": bool(fallen)}
         if terrain:
             info["force_mean_Nm"] = round(float(force_mean.max()), 2)
             info["force_peak_Nm"] = round(float(force_peak.max()), 2)
@@ -312,9 +327,9 @@ class StairEnv:
 _WORKER_ENV = None
 
 
-def _init_search_worker(tread, rise, steps, seconds, landing=0., efforts=(6, 15, 15), travel=(.9, .8), low_reach_cap=.40, torque_weight=1., mass_scale=1., pitch_limit=.72, open_risers=False, foot_friction=1.1, servo_kp=30., hook_feet=False):
+def _init_search_worker(tread, rise, steps, seconds, landing=0., efforts=(6, 15, 15), travel=(.9, .8), low_reach_cap=.40, torque_weight=1., mass_scale=1., pitch_limit=.72, open_risers=False, foot_friction=1.1, servo_kp=30., hook_feet=False, upper_length=.175, lower_length=LOWER, summit_gait=False, contact_gait=False, rear_home_scale=.7, slope_home=False, horizontal_scale=1.):
     global _WORKER_ENV
-    _WORKER_ENV = StairEnv(tread, rise, steps, seconds, landing=landing, efforts=efforts, travel=travel, low_reach_cap=low_reach_cap, torque_weight=torque_weight, mass_scale=mass_scale, pitch_limit=pitch_limit, open_risers=open_risers, foot_friction=foot_friction, servo_kp=servo_kp, hook_feet=hook_feet)
+    _WORKER_ENV = StairEnv(tread, rise, steps, seconds, landing=landing, efforts=efforts, travel=travel, low_reach_cap=low_reach_cap, torque_weight=torque_weight, mass_scale=mass_scale, pitch_limit=pitch_limit, open_risers=open_risers, foot_friction=foot_friction, servo_kp=servo_kp, hook_feet=hook_feet, upper_length=upper_length, lower_length=lower_length, summit_gait=summit_gait, contact_gait=contact_gait, rear_home_scale=rear_home_scale, slope_home=slope_home, horizontal_scale=horizontal_scale)
 
 
 def _search_rollout(parameters):
@@ -335,7 +350,7 @@ def train(args):
     terrain = args.method == 'terrain'
     efforts = (args.effort_yaw, args.effort_hip, args.effort_knee)
     travel = (args.travel_hip, args.travel_knee)
-    env = StairEnv(args.tread, args.rise, args.steps, args.seconds, landing=args.landing, efforts=efforts, travel=travel, low_reach_cap=args.low_reach_cap, torque_weight=args.torque_weight, mass_scale=args.mass_scale, pitch_limit=args.pitch_limit, open_risers=not args.solid_stairs, foot_friction=args.foot_friction, servo_kp=args.servo_kp, hook_feet=args.hook_feet)
+    env = StairEnv(args.tread, args.rise, args.steps, args.seconds, landing=args.landing, efforts=efforts, travel=travel, low_reach_cap=args.low_reach_cap, torque_weight=args.torque_weight, mass_scale=args.mass_scale, pitch_limit=args.pitch_limit, open_risers=not args.solid_stairs, foot_friction=args.foot_friction, servo_kp=args.servo_kp, hook_feet=args.hook_feet, upper_length=args.upper_length, lower_length=args.lower_length, summit_gait=args.summit_gait, contact_gait=args.contact_gait, rear_home_scale=args.rear_home_scale, slope_home=args.slope_home, horizontal_scale=args.horizontal_scale)
     rng = np.random.default_rng(args.seed)
     mean = np.array([0, math.pi, 0, math.pi, math.pi, 0, .45, .5, .35, .7, .22], dtype=float)
     # Compact search over 11 gait values: 6 leg phases, three amplitudes, frequency, stance lift.
@@ -354,7 +369,7 @@ def train(args):
         score, info = env.rollout(mean, terrain=terrain)
         best = (score, mean.copy(), info)
     pool = ProcessPoolExecutor(max_workers=args.workers, initializer=_init_search_worker,
-                               initargs=(args.tread, args.rise, args.steps, args.seconds, args.landing, efforts, travel, args.low_reach_cap, args.torque_weight, args.mass_scale, args.pitch_limit, not args.solid_stairs, args.foot_friction, args.servo_kp, args.hook_feet)) if args.workers > 1 else None
+                               initargs=(args.tread, args.rise, args.steps, args.seconds, args.landing, efforts, travel, args.low_reach_cap, args.torque_weight, args.mass_scale, args.pitch_limit, not args.solid_stairs, args.foot_friction, args.servo_kp, args.hook_feet, args.upper_length, args.lower_length, args.summit_gait, args.contact_gait, args.rear_home_scale, args.slope_home, args.horizontal_scale)) if args.workers > 1 else None
     started = time.monotonic()
     for generation in range(args.generations):
         candidates = mean + rng.normal(size=(args.population, len(mean))) * scale
@@ -394,6 +409,10 @@ def train(args):
                    'joint_travel_rad': {'hip': travel[0], 'knee': travel[1]},
                    'low_reach_cap_m': args.low_reach_cap,
                    'torque_weight': args.torque_weight,
+                   'upper_length_m': args.upper_length, 'lower_length_m': args.lower_length,
+                   'horizontal_scale': args.horizontal_scale, 'slope_home': args.slope_home, 'summit_gait': args.summit_gait, 'contact_gait': args.contact_gait, 'rear_home_scale': args.rear_home_scale, 'pitch_limit_rad': args.pitch_limit,
+                   'mass_scale': args.mass_scale, 'foot_friction': args.foot_friction,
+                   'servo_kp': args.servo_kp, 'hook_feet': args.hook_feet,
                    'start_x_m': START_X, 'history': history})
         print(f"generation {generation+1}/{args.generations}: best_score={best[0]:.3f} progress={best[2]['progress_m']:.3f}m fallen={best[2]['fallen']}", flush=True)
     if pool:
@@ -433,10 +452,20 @@ def train(args):
     result['foot_friction'] = args.foot_friction
     result['servo_kp'] = args.servo_kp
     result['hook_feet'] = bool(args.hook_feet)
+    result['upper_length_m'] = args.upper_length
+    result['lower_length_m'] = args.lower_length
+    result['summit_gait'] = args.summit_gait
+    result['horizontal_scale'] = args.horizontal_scale
+    result['slope_home'] = args.slope_home
+    result['contact_gait'] = args.contact_gait
+    result['rear_home_scale'] = args.rear_home_scale
+    result['mass_scale'] = args.mass_scale
+    result['success_hold_required_s'] = 3.
+    result['controller_revision'] = 'contact-summit-v2'
     result['support_success_rate'] = sum(x['success'] for x in final_rolls)/len(final_rolls)
     if terrain:
         result['parameter_names'] = TERRAIN_NAMES
-        result['training']['metric_note'] = 'Success requires all six feet beyond the final riser and at top height, at least three loaded top contacts and one second of sustained support. Known simulated terrain, not SLAM or hardware acceptance.'
+        result['training']['metric_note'] = 'Success requires all six feet beyond the final riser and at top height, at least three loaded top contacts and three seconds of sustained support. Known simulated terrain, not SLAM or hardware acceptance.'
     result['status'] = 'complete'
     _save_json(args.output, result)
     print(json.dumps(result, indent=2))
@@ -486,7 +515,7 @@ def result_hook_feet(result) -> bool:
 
 def view(args):
     result = json.loads(Path(args.policy).read_text(encoding="utf-8"))
-    env = StairEnv(args.tread or result["tread_m"], args.rise or result["rise_m"], args.steps or result["steps"], args.seconds, True, landing=result.get('landing_m', 0.), efforts=result_efforts(result), travel=result_travel(result), low_reach_cap=result_low_cap(result), pitch_limit=result_pitch_limit(result), open_risers=result.get('open_risers', False), foot_friction=result_foot_friction(result), servo_kp=result_servo_kp(result), hook_feet=result_hook_feet(result))
+    env = StairEnv(args.tread or result["tread_m"], args.rise or result["rise_m"], args.steps or result["steps"], args.seconds, True, landing=result.get('landing_m', 0.), efforts=result_efforts(result), travel=result_travel(result), low_reach_cap=result_low_cap(result), mass_scale=result.get('mass_scale', 1.), pitch_limit=result_pitch_limit(result), open_risers=result.get('open_risers', False), foot_friction=result_foot_friction(result), servo_kp=result_servo_kp(result), hook_feet=result_hook_feet(result), upper_length=result.get('upper_length_m', .175), lower_length=result.get('lower_length_m', LOWER), summit_gait=result.get('summit_gait', False), contact_gait=result.get('contact_gait', False), rear_home_scale=result.get('rear_home_scale', .7), slope_home=result.get('slope_home', False), horizontal_scale=result.get('horizontal_scale', 1.))
     _, info = env.rollout(np.asarray(result["parameters"]), terrain=result.get('controller') == 'terrain')
     print(json.dumps(info, indent=2))
     env.close()
@@ -497,7 +526,7 @@ def evaluate(args):
     tread = args.tread if args.tread is not None else result['tread_m']
     rise = args.rise if args.rise is not None else result['rise_m']
     steps = args.steps if args.steps is not None else result['steps']
-    env = StairEnv(tread, rise, steps, args.seconds, landing=result.get('landing_m', 0.), efforts=result_efforts(result), travel=result_travel(result), low_reach_cap=result_low_cap(result), mass_scale=args.mass_scale if args.mass_scale != 1. else result.get('mass_scale', 1.), pitch_limit=result_pitch_limit(result), open_risers=result.get('open_risers', False), foot_friction=result_foot_friction(result), servo_kp=result_servo_kp(result), hook_feet=result_hook_feet(result))
+    env = StairEnv(tread, rise, steps, args.seconds, landing=result.get('landing_m', 0.), efforts=result_efforts(result), travel=result_travel(result), low_reach_cap=result_low_cap(result), mass_scale=args.mass_scale if args.mass_scale != 1. else result.get('mass_scale', 1.), pitch_limit=result_pitch_limit(result), open_risers=result.get('open_risers', False), foot_friction=result_foot_friction(result), servo_kp=result_servo_kp(result), hook_feet=result_hook_feet(result), upper_length=result.get('upper_length_m', .175), lower_length=result.get('lower_length_m', LOWER), summit_gait=result.get('summit_gait', False), contact_gait=result.get('contact_gait', False), rear_home_scale=result.get('rear_home_scale', .7), slope_home=result.get('slope_home', False), horizontal_scale=result.get('horizontal_scale', 1.))
     try:
         trials = [env.rollout(np.asarray(result['parameters'], dtype=float), terrain=result.get('controller') == 'terrain')[1] for _ in range(args.trials)]
     finally:
@@ -508,7 +537,9 @@ def evaluate(args):
         'policy': Path(args.policy).as_posix(), 'rise_m': rise,
         'tread_m': tread, 'steps': steps, 'seconds': args.seconds,
         'controller': result.get('controller', 'sine'), 'landing_m': result.get('landing_m', 0.),
-        'mass_scale': args.mass_scale,
+        'mass_scale': env.mass_scale,
+        'upper_length_m': env.upper_length, 'lower_length_m': env.lower_length,
+        'summit_gait': env.summit_gait,
         'mass_kg': round(float(env.model.body_mass.sum()), 3),
         'efforts_Nm': dict(zip(('yaw', 'hip', 'knee'), result_efforts(result))),
         'joint_travel_rad': dict(zip(('hip', 'knee'), result_travel(result))),
@@ -529,7 +560,7 @@ def evaluate(args):
 def record(args):
     result = json.loads(Path(args.policy).read_text(encoding="utf-8"))
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
-    env = StairEnv(args.tread or result["tread_m"], args.rise or result["rise_m"], args.steps or result["steps"], args.seconds, record_path=args.output, landing=result.get('landing_m', 0.), efforts=result_efforts(result), travel=result_travel(result), low_reach_cap=result_low_cap(result), mass_scale=result.get('mass_scale', 1.), pitch_limit=result_pitch_limit(result), open_risers=result.get('open_risers', False), foot_friction=result_foot_friction(result), servo_kp=result_servo_kp(result), hook_feet=result_hook_feet(result))
+    env = StairEnv(args.tread or result["tread_m"], args.rise or result["rise_m"], args.steps or result["steps"], args.seconds, record_path=args.output, landing=result.get('landing_m', 0.), efforts=result_efforts(result), travel=result_travel(result), low_reach_cap=result_low_cap(result), mass_scale=result.get('mass_scale', 1.), pitch_limit=result_pitch_limit(result), open_risers=result.get('open_risers', False), foot_friction=result_foot_friction(result), servo_kp=result_servo_kp(result), hook_feet=result_hook_feet(result), upper_length=result.get('upper_length_m', .175), lower_length=result.get('lower_length_m', LOWER), summit_gait=result.get('summit_gait', False), contact_gait=result.get('contact_gait', False), rear_home_scale=result.get('rear_home_scale', .7), slope_home=result.get('slope_home', False), horizontal_scale=result.get('horizontal_scale', 1.))
     _, info = env.rollout(np.asarray(result["parameters"]), terrain=result.get('controller') == 'terrain')
     print(json.dumps({"video": str(Path(args.output).resolve()), **info}, indent=2))
     env.close()
@@ -556,6 +587,13 @@ def main():
     train_parser.add_argument('--pitch-limit', type=float, default=.72, help='max nose-down body pitch in radians the controller may request')
     train_parser.add_argument('--foot-friction', type=float, default=1.1, help='foot sphere sliding friction coefficient (rubber pad studies)')
     train_parser.add_argument('--servo-kp', type=float, default=30., help='position servo stiffness kp shared by all 18 joints')
+    train_parser.add_argument('--upper-length', type=float, default=.175)
+    train_parser.add_argument('--lower-length', type=float, default=LOWER)
+    train_parser.add_argument('--horizontal-scale', type=float, default=1.)
+    train_parser.add_argument('--slope-home', action='store_true')
+    train_parser.add_argument('--contact-gait', action='store_true')
+    train_parser.add_argument('--rear-home-scale', type=float, default=.7)
+    train_parser.add_argument('--summit-gait', action='store_true')
     train_parser.add_argument('--hook-feet', action='store_true', help='add hook toe geoms under the feet for open-riser edge snagging')
     train_parser.add_argument("--seconds", type=float, default=5)
     train_parser.add_argument("--generations", type=int, default=8)
@@ -593,7 +631,7 @@ def main():
     args = parser.parse_args()
     if getattr(args, 'landing', 0.) < 0 or not math.isfinite(getattr(args, 'landing', 0.)):
         parser.error('--landing must be finite and nonnegative')
-    for field in ('tread', 'rise', 'seconds'):
+    for field in ('tread', 'rise', 'seconds', 'upper_length', 'lower_length', 'horizontal_scale'):
         value = getattr(args, field, None)
         if value is not None and (not math.isfinite(value) or value <= 0):
             parser.error(f'--{field} must be finite and positive')
