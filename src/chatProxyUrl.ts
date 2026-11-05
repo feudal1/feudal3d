@@ -3,7 +3,11 @@
  * 打开时请求到访客本机 127.0.0.1（这台设备自己的回环地址，不是跑服务的那台机器）。
  * 只有非 Electron 的普通网页(http/https)才用同源；Electron 渲染进程走 file:// 协议，
  * 不受此分支影响，仍会落到下面 fromEnv / 127.0.0.1 兜底。
+ * Capacitor App（Android APK）内页面虽然也是 https://localhost，但 webview 同源没有 /api
+ * 服务，与 Electron 同理：数据接口走「接口电脑」切换器 / VITE_CHAT_API_URL 注入的电脑地址。
  */
+import { Capacitor } from "@capacitor/core";
+
 const SERVER_URL_STORAGE_KEY = "work-project-server-url";
 /** 「接口电脑」切换器写入的选中目标：{ id, name, origin }；有值时所有数据接口走该电脑 */
 export const TARGET_MACHINE_STORAGE_KEY = "work-project-target-machine";
@@ -68,7 +72,7 @@ export function getChatProxyDefaultOrigin(): string {
   const fromEnv = import.meta.env.VITE_CHAT_API_URL?.trim() ?? "";
   if (typeof window !== "undefined") {
     const { protocol } = window.location;
-    if (protocol === "http:" || protocol === "https:") {
+    if ((protocol === "http:" || protocol === "https:") && !Capacitor.isNativePlatform()) {
       return window.location.origin;
     }
     const fromGist = normalizeServerOrigin(

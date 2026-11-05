@@ -7,9 +7,14 @@
     "dev": "concurrently -n api,vite -c yellow,cyan \"node --watch server/index.mjs\" \"vite\"",
     "dev:web": "vite",
     "typecheck": "tsc --pretty false --noEmit",
-    "preview": "vite preview --port 5183 --strictPort --host"
+    "preview": "vite preview --port 5183 --strictPort --host",
+    "build": "vite build",
+    "apk:debug": "node scripts/build-apk.mjs debug",
+    "apk:release": "node scripts/build-apk.mjs release"
   },
   "dependencies": {
+    "@capacitor/android": "^8.6.0",
+    "@capacitor/core": "^8.6.0",
     "@react-three/drei": "^9.122.0",
     "@react-three/fiber": "^8.18.0",
     "manifold-3d": "3.5.3",
@@ -19,6 +24,7 @@
     "three": "^0.185.1"
   },
   "devDependencies": {
+    "@capacitor/cli": "^8.6.0",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@types/three": "^0.185.0",

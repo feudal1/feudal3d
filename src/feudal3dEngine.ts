@@ -1,4 +1,5 @@
 import {groupCadFaces,type CadSurface} from "./feudal3dFaces";
+import { getChatProxyOrigin } from "./chatProxyUrl";
 import { circularOutline, leadAwayFrom, regionAtPoint, sketchRegions, type SketchRegion } from "./sketchRegions";
 import { applyDimKey, evalDimExpr, sanitizeDimExpr } from "./dimExpr";
 import {bodyGeometry, copyNativeBody, frameNormal, nativeFeatureOnPlane, offsetExtrudeStart, signedExtrudeDepth, type NativeBody,type NativeOperation} from "./feudal3dNative";
@@ -13002,7 +13003,7 @@ export class Feudal3dEngine {
       for (let i = 0; i < list.length; i += stride) out.push(round(list[i]));
       return out;
     };
-    void fetch("/api/feudal3d-sketch-log", {
+    void fetch(`${getChatProxyOrigin()}/api/feudal3d-sketch-log`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({

@@ -1,8 +1,9 @@
 import { getElectronApi } from "./electronApi";
+import { getChatProxyOrigin } from "./chatProxyUrl";
 
 export type SwBridgeRequestOptions = { userInitiated?: boolean };
 
-/** 浏览器里把 SolidWorks 命令发到本机插件（8789，经 Vite 的 /api/sw-command-bridge）。 */
+/** 浏览器/App 里把 SolidWorks 命令发到「接口电脑」的本机插件（8789，经 8794 的 /api/sw-command-bridge 透传）。 */
 export async function swBridgeRequest(
   body: Record<string, unknown>,
   _options?: SwBridgeRequestOptions,
@@ -10,7 +11,7 @@ export async function swBridgeRequest(
   void _options;
   const ipc = getElectronApi()?.swCommandBridge;
   if (ipc) return ipc(body);
-  const res = await fetch("/api/sw-command-bridge", {
+  const res = await fetch(`${getChatProxyOrigin()}/api/sw-command-bridge`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({

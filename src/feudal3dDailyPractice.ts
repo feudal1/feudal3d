@@ -4,7 +4,7 @@
  */
 import { readAppCache, writeAppCache } from "./appLocalCache";
 import { getElectronApi } from "./electronApi";
-import { getChatProxyDefaultOrigin } from "./chatProxyUrl";
+import { getChatProxyOrigin } from "./chatProxyUrl";
 
 export type PracticeStep = {
   id: string;
@@ -135,7 +135,18 @@ async function persistDayFile(day: PracticeDayLog): Promise<void> {
       }
     }
   }
-  // Web / 盒子：Vite 中间件或 chat-proxy
+  // Web / 盒子 / App：优先「接口电脑」origin（开发态同源即 Vite 中间件，App 内为电脑 8794），
+  // 失败再退回同源相对路径兜底
+  try {
+    const res = await fetch(`${getChatProxyOrigin()}/api/feudal3d-practice`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(day),
+    });
+    if (res.ok) return;
+  } catch {
+    /* fall through */
+  }
   try {
     await fetch("/api/feudal3d-practice", {
       method: "PUT",
@@ -143,15 +154,7 @@ async function persistDayFile(day: PracticeDayLog): Promise<void> {
       body: JSON.stringify(day),
     });
   } catch {
-    try {
-      await fetch(`${getChatProxyDefaultOrigin()}/api/feudal3d-practice`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(day),
-      });
-    } catch {
-      /* 仅浏览器缓存也够用 */
-    }
+    /* 仅浏览器缓存也够用 */
   }
 }
 
@@ -160,7 +163,9 @@ export async function loadPracticeDay(date = todayDateKey()): Promise<PracticeDa
   if (store.days[date]) return store.days[date];
   // 尝试从服务端补一份
   try {
-    const res = await fetch(`/api/feudal3d-practice?date=${encodeURIComponent(date)}`);
+    const res = await fetch(
+      `${getChatProxyOrigin()}/api/feudal3d-practice?date=${encodeURIComponent(date)}`,
+    );
     if (res.ok) {
       const j = (await res.json()) as { success?: boolean; day?: PracticeDayLog };
       if (j?.success && j.day?.date === date) {

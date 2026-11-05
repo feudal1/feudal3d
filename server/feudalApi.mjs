@@ -117,6 +117,13 @@ const FEUDAL3D_RECENT_JSON = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_recent.json"
 const FEUDAL3D_OPEN_JSON = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_open.json");
 const FEUDAL3D_OPEN_STALE_MS = 12_000;
 const FEUDAL3D_RECENT_MAX = 40;
+/** 每日练习日志目录：与 Vite 中间件 vite-feudal3d-practice.ts 读写同一份（App/APK 里没有 Vite 中间件，统一走 8794） */
+const FEUDAL3D_PRACTICE_DIR = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_practice");
+/** 草图笔画诊断日志：与 Vite 中间件 vite-feudal3d-sketch-log.ts 读写同一份 */
+const FEUDAL3D_SKETCH_LOG_FILE = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_sketch_log", "log.json");
+const FEUDAL3D_SKETCH_LOG_MAX = 200;
+/** SolidWorks 命令桥插件（cad-sw-plugin）本机端口；App/局域网页面经 8794 透传（原 vite 代理同款行为） */
+const SW_COMMAND_BRIDGE_TARGET = "http://127.0.0.1:8789";
 
 function feudal3dProjectDirs() {
   const local = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_projects");
@@ -769,8 +776,103 @@ function sendFeudal3dViewImage(res, buf, mime, extraHeaders = {}) {
 
 const feudal3dInterferenceReports = new Map();
 
+/** GET 读某天练习日志，PUT/POST 写回（日期校验与响应体跟 vite-feudal3d-practice.ts 保持一致） */
+async function handleFeudal3dPractice(req, res, url) {
+  if (req.method === "GET") {
+    const date = (url.searchParams.get("date") || "").trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      json(res, 400, { success: false, message: "需要 date=YYYY-MM-DD" });
+      return true;
+    }
+    const file = path.join(FEUDAL3D_PRACTICE_DIR, `${date}.json`);
+    try {
+      const day = await readJsonFileOrNull(file);
+      json(res, 200, { success: true, day: day ?? { date, sessions: [], updatedAt: Date.now() }, path: file });
+    } catch (err) {
+      json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
+    }
+    return true;
+  }
+  if (req.method === "PUT" || req.method === "POST") {
+    try {
+      const day = await readJsonBody(req);
+      const date = String(day?.date || "").trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        json(res, 400, { success: false, message: "body.date 必须是 YYYY-MM-DD" });
+        return true;
+      }
+      const file = path.join(FEUDAL3D_PRACTICE_DIR, `${date}.json`);
+      await writeJsonAtomic(file, day);
+      json(res, 200, { success: true, path: file });
+    } catch (err) {
+      json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
+    }
+    return true;
+  }
+  json(res, 405, { success: false, message: "GET 或 PUT" });
+  return true;
+}
+
+/** 草图笔画日志：GET 读全部，PUT/POST 追加一条（最新在前，最多 200 条），与 Vite 中间件同一份文件 */
+async function handleFeudal3dSketchLog(req, res) {
+  const file = FEUDAL3D_SKETCH_LOG_FILE;
+  const readAll = async () => {
+    try {
+      const arr = JSON.parse(stripBom(await fs.readFile(file, "utf8")));
+      return Array.isArray(arr) ? arr : [];
+    } catch {
+      return [];
+    }
+  };
+  if (req.method === "GET") {
+    json(res, 200, { success: true, entries: await readAll(), path: file });
+    return true;
+  }
+  if (req.method === "PUT" || req.method === "POST") {
+    try {
+      const entry = await readJsonBody(req);
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new Error("body 必须是 JSON 对象");
+      const entries = await readAll();
+      entries.unshift({ ...entry, at: typeof entry.at === "number" ? entry.at : Date.now() });
+      const trimmed = entries.slice(0, FEUDAL3D_SKETCH_LOG_MAX);
+      await writeJsonAtomic(file, trimmed);
+      json(res, 200, { success: true, count: trimmed.length, path: file });
+    } catch (err) {
+      json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
+    }
+    return true;
+  }
+  json(res, 405, { success: false, message: "GET 或 PUT" });
+  return true;
+}
+
+/** 透传到本机 SolidWorks 命令桥（127.0.0.1:8789），去掉 /api/sw-command-bridge 前缀，与原 vite 代理一致 */
+async function handleSwCommandBridge(req, res, url) {
+  const upstreamPath = url.pathname.slice("/api/sw-command-bridge".length) || "/";
+  const target = `${SW_COMMAND_BRIDGE_TARGET}${upstreamPath}${url.search}`;
+  try {
+    const raw = req.method === "GET" || req.method === "HEAD" ? null : await readRawBody(req);
+    const upstream = await fetch(target, {
+      method: req.method === "GET" || req.method === "HEAD" ? req.method : "POST",
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+      body: raw && raw.length ? raw : undefined,
+    });
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    res.writeHead(upstream.status, {
+      "Content-Type": upstream.headers.get("content-type") || "application/json; charset=utf-8",
+      "Access-Control-Allow-Origin": ALLOW_ORIGIN,
+      "Cache-Control": "no-store",
+    });
+    res.end(buf);
+  } catch (err) {
+    json(res, 502, { success: false, message: `SolidWorks 插件桥（${SW_COMMAND_BRIDGE_TARGET}）不可达：${err instanceof Error ? err.message : String(err)}` });
+  }
+  return true;
+}
+
 export async function handleFeudal3dApi(req, res) {
-  if (req.method === "OPTIONS" && String(req.url || "").split("?")[0].startsWith("/api/feudal")) {
+  const rawUrlPath = String(req.url || "").split("?")[0];
+  if (req.method === "OPTIONS" && (rawUrlPath.startsWith("/api/feudal") || rawUrlPath.startsWith("/api/sw-command-bridge"))) {
     res.writeHead(204, {
       "Access-Control-Allow-Origin": ALLOW_ORIGIN,
       "Access-Control-Allow-Headers": "Content-Type, Authorization",
@@ -783,6 +885,15 @@ export async function handleFeudal3dApi(req, res) {
   {
     const feudal3dUrl = new URL(req.url || "", "http://127.0.0.1");
     const feudal3dPath = feudal3dUrl.pathname.replace(/\/+$/, "") || "/";
+    if (feudal3dPath === "/api/feudal3d-practice") {
+      return await handleFeudal3dPractice(req, res, feudal3dUrl);
+    }
+    if (feudal3dPath === "/api/feudal3d-sketch-log") {
+      return await handleFeudal3dSketchLog(req, res);
+    }
+    if (feudal3dUrl.pathname.startsWith("/api/sw-command-bridge")) {
+      return await handleSwCommandBridge(req, res, feudal3dUrl);
+    }
     if (feudal3dPath === "/api/chat-artifact" && req.method === "GET") {
       try {
         const rawPath = feudal3dUrl.searchParams.get("path");

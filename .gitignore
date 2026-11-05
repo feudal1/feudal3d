@@ -9,3 +9,8 @@ __pycache__/
 *.py[cod]
 simulation/hexapod/runs/
 simulation/hexapod/*.mp4
+
+# APK 签名（本机私有，勿入库；丢了无法覆盖安装）
+android/keystore.properties
+android/*.keystore
+android/default-server.txt
