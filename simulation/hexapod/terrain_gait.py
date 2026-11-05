@@ -89,7 +89,11 @@ class TerrainGait:
             # Placement margins scale with tread: they were hand-tuned on a
             # 0.30 m tread (half-tread lookahead, 65 mm edge margin, one-tread step).
             tread = self.env.tread
-            margin = .065*tread/.30
+            # Hook feet override the margin: hanging the toe over the slab
+            # edge is the whole point, so they may sit within 12 mm of it.
+            margin = getattr(self.env, 'edge_margin', None)
+            if margin is None:
+                margin = .065*tread/.30
             # Lookahead for level assignment must not shrink below the rear
             # leg's home offset (~0.13 m) or it keeps the hind feet on the ground.
             lookahead = max(tread/2, .15)
@@ -111,7 +115,7 @@ class TerrainGait:
             if self.height(target_x) > allowed_level*self.env.rise+1e-6:
                 target_x = allowed_level*tread-margin
             self.target = np.array([target_x, self.home[active, 1],
-                                    self.height(target_x, self.home[active, 1])+.032])
+                                    self.height(target_x, self.home[active, 1])+getattr(self.env, 'foot_clearance', .032)])
         u = (t/p[1]) % 1.
         foot = self.start.copy()
         xy_progress = smooth((u-.28)/.44)
