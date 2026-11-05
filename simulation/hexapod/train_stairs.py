@@ -95,7 +95,10 @@ class StairEnv:
         self.legs = tuple((x*horizontal_scale, y*horizontal_scale, yaw, side) for x, y, yaw, side in LEGS)
         self.slope_home = slope_home
         self.contact_gait, self.rear_home_scale = contact_gait, rear_home_scale
+        self.configured_contact_gait = contact_gait
         self.summit_gait = summit_gait
+        self.initial_joint_ranges = self.model.jnt_range.copy()
+        self.initial_control_ranges = self.model.actuator_ctrlrange.copy()
         self.hook_feet = bool(hook_feet)
         # Clawed feet stand on the toe tips, so the swing target rides 8 mm
         # higher and placement may hang the toe slightly over a slab edge.
@@ -104,7 +107,9 @@ class StairEnv:
             self.edge_margin = .012
         self.pitch_limit = float(pitch_limit)
         self.travel = tuple(travel)
+        self.configured_travel = tuple(travel)
         self.low_reach_cap = float(low_reach_cap)
+        self.configured_low_reach_cap = float(low_reach_cap)
         self.torque_weight = float(torque_weight)
         self.mass_scale = float(mass_scale)
         self.data = mujoco.MjData(self.model)
@@ -143,9 +148,16 @@ class StairEnv:
             self.tracking_renderer = mujoco.Renderer(self.model, height=720, width=640)
 
     def rollout(self, params: np.ndarray, terrain=False) -> tuple[float, dict]:
+        if terrain and len(TERRAIN_NAMES) < len(params) < len(STAGE_NAMES):
+            params = np.concatenate((params, STAGE_DEFAULT[len(params)-len(TERRAIN_NAMES):]))
         expected = (len(STAGE_NAMES) if len(params) == len(STAGE_NAMES) else len(TERRAIN_NAMES)) if terrain else 11
         if params.shape != (expected,) or not np.isfinite(params).all():
             raise ValueError(f'Expected {expected} finite gait parameters')
+        self.model.jnt_range[:] = self.initial_joint_ranges
+        self.model.actuator_ctrlrange[:] = self.initial_control_ranges
+        self.contact_gait = self.configured_contact_gait
+        self.travel = self.configured_travel
+        self.low_reach_cap = self.configured_low_reach_cap
         mujoco.mj_resetData(self.model, self.data)
         self.data.qpos[self.base:self.base+3] = [START_X, 0, self.initial_body_z]
         self.data.qpos[self.base+3:self.base+7] = [1, 0, 0, 0]
@@ -282,7 +294,7 @@ class StairEnv:
                      - .7*max_lateral - .6*pitch - .8*roll - (2 if fallen else 0)
                      + (10 if max_success_hold >= 3. and not fallen else 0)
                      - self.torque_weight*(.15*float(force_mean.max()) + .05*float(force_peak.max())))
-        if terrain and self.summit_gait:
+        if terrain and (self.summit_gait or len(params) > len(TERRAIN_NAMES)):
             score += 1.2*max_support_potential + .8*sum(self.top_supports().values())/6. + .5*(x-start_x) - (2 if fallen else 0)
         info = {"progress_m": round(x-start_x, 3), "base_height_m": round(z, 3), "pitch_rad": round(pitch, 3), "roll_rad": round(roll, 3), "max_supported_step": int(max_supported_step), "max_feet_on_steps": int(max_feet_on_steps), "success": bool(max_success_hold >= 3. and not fallen), "top_support_hold_s": round(max_success_hold, 3), "lateral_m": round(float(self.data.qpos[self.base+1]), 3), "support_potential": round(max_support_potential, 3), "sim_seconds": round(time_used, 2), "fallen": bool(fallen)}
         if terrain:
@@ -368,8 +380,8 @@ def train(args):
         if previous.get('controller', 'sine') != args.method:
             raise ValueError('Resume controller type does not match --method')
         mean = np.asarray(previous['parameters'], dtype=float)
-        if terrain and args.staged and mean.shape == (len(TERRAIN_NAMES),):
-            mean = np.concatenate((mean, STAGE_DEFAULT))
+        if terrain and args.staged and len(TERRAIN_NAMES) <= len(mean) < len(STAGE_NAMES):
+            mean = np.concatenate((mean, STAGE_DEFAULT[len(mean)-len(TERRAIN_NAMES):]))
         if mean.shape != ((len(STAGE_NAMES) if args.staged else len(TERRAIN_NAMES)) if terrain else 11,) or not np.isfinite(mean).all():
             raise ValueError('Resume policy parameter count does not match controller')
         score, info = env.rollout(mean, terrain=terrain)

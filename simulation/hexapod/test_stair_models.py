@@ -1,5 +1,7 @@
 """Physics regressions for morphology and the staged stair controller."""
 import unittest
+import json
+from pathlib import Path
 import mujoco
 import numpy as np
 from train_stairs import StairEnv, LOWER
@@ -8,6 +10,21 @@ from terrain_gait import (inverse_kinematics, TerrainGait, StagedTerrainGait,
 
 
 class StairModelTests(unittest.TestCase):
+    def test_stored_baseline_and_stage_reset_reproduce(self):
+        policy = json.loads((Path(__file__).parent/'results/250mm-open-180mm-policy-20261104.json').read_text())
+        params = np.array(policy['parameters'])
+        env = StairEnv(.18, .25, 3, 50, landing=.6, low_reach_cap=.5,
+                       pitch_limit=1.05, open_risers=True)
+        _, ordinary = env.rollout(params, True)
+        self.assertAlmostEqual(ordinary['progress_m'], .705, places=3)
+        self.assertEqual(ordinary['max_supported_step'], 2)
+        staged = np.concatenate((params, STAGE_DEFAULT))
+        _, first = env.rollout(staged, True)
+        _, second = env.rollout(staged, True)
+        self.assertEqual(first, second)
+        self.assertEqual(ordinary, first)
+        env.close()
+
     def test_inverse_kinematics_matches_compiled_morphologies(self):
         for horizontal, upper, lower in ((1., .175, LOWER), (.6, .175, LOWER),
                                           (.7, .19, .32), (.8, .22, .38)):

@@ -170,6 +170,12 @@ class TerrainGait:
 
     def pose_control(self, supports, dt):
         p = self.p
+        if self.env.contact_gait:
+            supports = supports.copy()
+            actual = self.env.data.geom_xpos[self.env.foot_ids]
+            for leg in range(6):
+                if leg != self.active:
+                    supports[leg] = actual[leg]
         heights = supports[:, 2]-.032
         x = supports[:, 0]-np.mean(supports[:, 0])
         slope = float(x @ (heights-np.mean(heights)) / max(1e-5, x @ x))
@@ -194,12 +200,25 @@ class TerrainGait:
         d, m = self.env.data, self.env.model
         stance = [i for i in range(6) if i != self.active]
         force = np.array([0., 0., float(m.body_mass.sum())*9.81/len(stance)])
-        for i in stance:
+        gain = getattr(self, 'balance_gain', 0.)
+        positions = d.geom_xpos[self.env.foot_ids[stance]]
+        lever = positions[:, 0]-np.mean(positions[:, 0])
+        current_rotation = np.empty(9)
+        mujoco.mju_quat2Mat(current_rotation, d.qpos[3:7])
+        current_pitch = math.asin(float(np.clip(-current_rotation[6], -1., 1.)))
+        pitch_moment = gain*(35.*(self.pitch-current_pitch)-6.*d.qvel[4])
+        for stance_index, i in enumerate(stance):
+            applied_force = force.copy()
+            if gain:
+                applied_force[0] = gain*(100.*(self.reference_x-d.qpos[0])-15.*d.qvel[0])/len(stance)
+                applied_force[2] += gain*(100.*(self.reference_z-d.qpos[2])-15.*d.qvel[2])/len(stance)
+                applied_force[2] -= pitch_moment*lever[stance_index]/max(.01, float(lever@lever))
+                applied_force[2] = max(0., applied_force[2])
             self.jacobian[:] = 0.
             mujoco.mj_jac(m, d, self.jacobian, None,
                           d.geom_xpos[self.env.foot_ids[i]], int(m.geom_bodyid[self.env.foot_ids[i]]))
             indices = self.env.qvel[3*i:3*i+3]
-            torque = -self.jacobian[:, indices].T @ force
+            torque = -self.jacobian[:, indices].T @ applied_force
             control[3*i:3*i+3] += torque/self.env.servo_kp
         limits = np.tile([.9, hip_limit, knee_limit], 6)
         control = np.clip(control, -limits, limits)
@@ -209,12 +228,12 @@ class TerrainGait:
 STAGE_NAMES = NAMES + ('summit_height_delta_m', 'summit_pitch_gain_delta',
                        'summit_lead_delta_m', 'summit_hip_delta_rad',
                        'summit_knee_delta_rad', 'summit_rear_span_scale',
-                       'summit_speed_scale', 'summit_foreaft_delta_m', 'summit_balance_shift_m')
-STAGE_DEFAULT = np.array([0., 0., 0., 0., 0., 1., 1., 0., 0.])
+                       'summit_speed_scale', 'summit_foreaft_delta_m', 'summit_balance_shift_m', 'summit_reach_cap_delta_m', 'summit_hip_travel_rad', 'summit_knee_travel_rad', 'summit_outward_delta_m', 'summit_spread_scale', 'summit_balance_gain')
+STAGE_DEFAULT = np.array([0., 0., 0., 0., 0., 1., 1., 0., 0., 0., .9, .8, 0., 1., 0.])
 STAGE_MEAN = np.concatenate((MEAN, STAGE_DEFAULT))
-STAGE_SCALE = np.concatenate((SCALE, [.04, .2, .025, .08, .08, .2, .3, .04, .035]))
-STAGE_LOW = np.concatenate((LOW, [-.10, -.5, -.06, -.2, -.2, .4, .3, -.12, -.02]))
-STAGE_HIGH = np.concatenate((HIGH, [.14, .5, .08, .2, .2, 1.3, 2., .12, .12]))
+STAGE_SCALE = np.concatenate((SCALE, [.04, .2, .025, .08, .08, .2, .3, .04, .035, .06, .20, .40, .08, .15, .5]))
+STAGE_LOW = np.concatenate((LOW, [-.22, -.6, -.08, -.3, -.3, .2, .3, -.16, -.02, -.20, .9, .8, -.23, .5, 0.]))
+STAGE_HIGH = np.concatenate((HIGH, [.18, .6, .10, .3, .3, 1.3, 2., .20, .12, .10, 1.6, 2.4, .1, 1.3, 3.]))
 
 
 class StagedTerrainGait(TerrainGait):
@@ -223,6 +242,10 @@ class StagedTerrainGait(TerrainGait):
         super().__init__(env, params[:len(NAMES)], legs)
         self.parameters = params.copy()
         self.initial_home = self.home.copy()
+        self.initial_reach_cap = env.low_reach_cap
+        self.maximum_travel = env.travel
+        self.stage_contact = env.contact_gait
+        self.travel_joints = [(env.model.joint(f"leg{i}_{name}_j").id, 3*i+j, j-1) for i in range(6) for j,name in ((1,"hip"),(2,"knee"))]
 
     def control(self, t):
         base = self.parameters[:len(NAMES)].copy()
@@ -241,7 +264,18 @@ class StagedTerrainGait(TerrainGait):
             active = self.ORDER[int((t-1.2)/base[1]) % 6]
             desired_y = -math.copysign(blend*extra[8], self.initial_home[active, 1])
             self.reference_y += (1.-math.exp(-max(.003, t-self.last_t)/.2))*(desired_y-self.reference_y)
+        self.env.travel = (min(self.maximum_travel[0], .9+blend*(extra[10]-.9)), min(self.maximum_travel[1], .8+blend*(extra[11]-.8)))
+        for joint_id, actuator, index in self.travel_joints:
+            limit = self.env.travel[index]
+            self.env.model.jnt_range[joint_id] = [-limit, limit]
+            self.env.model.actuator_ctrlrange[actuator] = [-limit, limit]
+        self.env.contact_gait = self.stage_contact and blend > .1
+        self.env.low_reach_cap = self.initial_reach_cap + blend*extra[9]
+        base[11] = max(0., base[11]+blend*extra[12])
+        base[4] *= 1.+blend*(extra[13]-1.)
+        self.balance_gain = blend*extra[14]
         self.p = base
         self.home = self.initial_home.copy()
+        self.home[:, 1] *= 1.+blend*(extra[13]-1.)
         self.home[[2, 5], 0] *= 1.+blend*(extra[5]-1.)
         return super().control(t)
