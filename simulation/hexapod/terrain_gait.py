@@ -52,6 +52,7 @@ class TerrainGait:
         if env.summit_gait:
             self.home[[2, 5], 0] *= env.rear_home_scale
         self.reference_x = float(env.data.qpos[0])
+        self.reference_y = 0.
         self.reference_z = float(env.data.qpos[2])
         self.pitch = 0.
         self.slot = -1
@@ -182,7 +183,7 @@ class TerrainGait:
         self.pitch += blend*(desired_pitch-self.pitch)
         c, s = math.cos(self.pitch), math.sin(self.pitch)
         rotation = np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
-        relative = (self.feet-np.array([self.reference_x, 0., self.reference_z])) @ rotation
+        relative = (self.feet-np.array([self.reference_x, self.reference_y, self.reference_z])) @ rotation
         hip_limit, knee_limit = self.env.travel
         control = inverse_kinematics(relative, self.legs, hip_limit, knee_limit, self.env.upper_length, self.env.lower_length, self.env.horizontal_scale)
         control[1::3] = np.clip(control[1::3]+p[9], -hip_limit, hip_limit)
@@ -203,3 +204,44 @@ class TerrainGait:
         limits = np.tile([.9, hip_limit, knee_limit], 6)
         control = np.clip(control, -limits, limits)
         return control
+
+
+STAGE_NAMES = NAMES + ('summit_height_delta_m', 'summit_pitch_gain_delta',
+                       'summit_lead_delta_m', 'summit_hip_delta_rad',
+                       'summit_knee_delta_rad', 'summit_rear_span_scale',
+                       'summit_speed_scale', 'summit_foreaft_delta_m', 'summit_balance_shift_m')
+STAGE_DEFAULT = np.array([0., 0., 0., 0., 0., 1., 1., 0., 0.])
+STAGE_MEAN = np.concatenate((MEAN, STAGE_DEFAULT))
+STAGE_SCALE = np.concatenate((SCALE, [.04, .2, .025, .08, .08, .2, .3, .04, .035]))
+STAGE_LOW = np.concatenate((LOW, [-.10, -.5, -.06, -.2, -.2, .4, .3, -.12, -.02]))
+STAGE_HIGH = np.concatenate((HIGH, [.14, .5, .08, .2, .2, 1.3, 2., .12, .12]))
+
+
+class StagedTerrainGait(TerrainGait):
+    """Learn a separate posture for transferring the body onto the final tread."""
+    def __init__(self, env, params, legs):
+        super().__init__(env, params[:len(NAMES)], legs)
+        self.parameters = params.copy()
+        self.initial_home = self.home.copy()
+
+    def control(self, t):
+        base = self.parameters[:len(NAMES)].copy()
+        extra = self.parameters[len(NAMES):]
+        # Blend only after the body approaches the second tread; the approach
+        # policy remains independently tunable from the summit transfer.
+        blend = smooth((float(self.env.data.qpos[0])-.10)/.18)
+        base[2] = max(.16, base[2]+blend*extra[0])
+        base[5] = max(.1, base[5]+blend*extra[1])
+        base[6] = max(.005, base[6]+blend*extra[2])
+        base[9] += blend*extra[3]
+        base[10] += blend*extra[4]
+        base[0] *= 1.+blend*(extra[6]-1.)
+        base[7] += blend*extra[7]
+        if t >= 1.2:
+            active = self.ORDER[int((t-1.2)/base[1]) % 6]
+            desired_y = -math.copysign(blend*extra[8], self.initial_home[active, 1])
+            self.reference_y += (1.-math.exp(-max(.003, t-self.last_t)/.2))*(desired_y-self.reference_y)
+        self.p = base
+        self.home = self.initial_home.copy()
+        self.home[[2, 5], 0] *= 1.+blend*(extra[5]-1.)
+        return super().control(t)

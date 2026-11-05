@@ -18,7 +18,7 @@ from concurrent.futures import ProcessPoolExecutor
 
 import mujoco
 import numpy as np
-from terrain_gait import TerrainGait, NAMES as TERRAIN_NAMES, MEAN as TERRAIN_MEAN, SCALE as TERRAIN_SCALE, LOW as TERRAIN_LOW, HIGH as TERRAIN_HIGH
+from terrain_gait import StagedTerrainGait, STAGE_NAMES, STAGE_DEFAULT, STAGE_MEAN, STAGE_SCALE, STAGE_LOW, STAGE_HIGH, TerrainGait, NAMES as TERRAIN_NAMES, MEAN as TERRAIN_MEAN, SCALE as TERRAIN_SCALE, LOW as TERRAIN_LOW, HIGH as TERRAIN_HIGH
 
 
 ROOT = Path(__file__).resolve().parent
@@ -143,7 +143,7 @@ class StairEnv:
             self.tracking_renderer = mujoco.Renderer(self.model, height=720, width=640)
 
     def rollout(self, params: np.ndarray, terrain=False) -> tuple[float, dict]:
-        expected = len(TERRAIN_NAMES) if terrain else 11
+        expected = (len(STAGE_NAMES) if len(params) == len(STAGE_NAMES) else len(TERRAIN_NAMES)) if terrain else 11
         if params.shape != (expected,) or not np.isfinite(params).all():
             raise ValueError(f'Expected {expected} finite gait parameters')
         mujoco.mj_resetData(self.model, self.data)
@@ -160,7 +160,7 @@ class StairEnv:
         for _ in range(settle_steps):
             mujoco.mj_step(self.model, self.data)
         start_x = float(self.data.qpos[self.base])
-        gait = TerrainGait(self, params, self.legs) if terrain else None
+        gait = (StagedTerrainGait if len(params) == len(STAGE_NAMES) else TerrainGait)(self, params, self.legs) if terrain else None
         writer = None
         frame_period = max(1, round(1 / (30 * self.model.opt.timestep)))
         overlay_font = None
@@ -357,6 +357,10 @@ def train(args):
     scale = np.array([.45]*6 + [.3, .3, .22, .25, .18])
     if terrain:
         mean, scale = TERRAIN_MEAN.copy(), TERRAIN_SCALE.copy()
+        bounds_low, bounds_high, scale_floor = TERRAIN_LOW, TERRAIN_HIGH, TERRAIN_SCALE
+        if args.staged:
+            mean, scale = STAGE_MEAN.copy(), STAGE_SCALE.copy()
+            bounds_low, bounds_high, scale_floor = STAGE_LOW, STAGE_HIGH, STAGE_SCALE
     best = (-1e9, None, None)
     history = []
     if args.resume:
@@ -364,7 +368,9 @@ def train(args):
         if previous.get('controller', 'sine') != args.method:
             raise ValueError('Resume controller type does not match --method')
         mean = np.asarray(previous['parameters'], dtype=float)
-        if mean.shape != ((len(TERRAIN_NAMES) if terrain else 11),) or not np.isfinite(mean).all():
+        if terrain and args.staged and mean.shape == (len(TERRAIN_NAMES),):
+            mean = np.concatenate((mean, STAGE_DEFAULT))
+        if mean.shape != ((len(STAGE_NAMES) if args.staged else len(TERRAIN_NAMES)) if terrain else 11,) or not np.isfinite(mean).all():
             raise ValueError('Resume policy parameter count does not match controller')
         score, info = env.rollout(mean, terrain=terrain)
         best = (score, mean.copy(), info)
@@ -373,8 +379,10 @@ def train(args):
     started = time.monotonic()
     for generation in range(args.generations):
         candidates = mean + rng.normal(size=(args.population, len(mean))) * scale
+        if terrain and args.summit_only:
+            candidates[:, :len(TERRAIN_NAMES)] = mean[:len(TERRAIN_NAMES)]
         if terrain:
-            candidates = np.clip(candidates, TERRAIN_LOW, TERRAIN_HIGH)
+            candidates = np.clip(candidates, bounds_low, bounds_high)
         else:
             candidates[:, :6] = np.mod(candidates[:, :6], 2*math.pi)
             candidates[:, 6:9] = np.clip(candidates[:, 6:9], .03, .8)
@@ -393,7 +401,7 @@ def train(args):
         elite = outcomes[:max(2, args.population//5)]
         mean = np.mean([x[1] for x in elite], axis=0)
         if terrain:
-            scale = np.maximum(.6*scale+.4*np.std([x[1] for x in elite], axis=0), TERRAIN_SCALE*.15)
+            scale = np.maximum(.6*scale+.4*np.std([x[1] for x in elite], axis=0), scale_floor*.15)
         else:
             mean[:6] = np.angle(np.mean(np.exp(1j*np.array([x[1][:6] for x in elite])), axis=0)) % (2*math.pi)
             scale *= .88
@@ -464,7 +472,7 @@ def train(args):
     result['controller_revision'] = 'contact-summit-v2'
     result['support_success_rate'] = sum(x['success'] for x in final_rolls)/len(final_rolls)
     if terrain:
-        result['parameter_names'] = TERRAIN_NAMES
+        result['parameter_names'] = STAGE_NAMES if args.staged else TERRAIN_NAMES
         result['training']['metric_note'] = 'Success requires all six feet beyond the final riser and at top height, at least three loaded top contacts and three seconds of sustained support. Known simulated terrain, not SLAM or hardware acceptance.'
     result['status'] = 'complete'
     _save_json(args.output, result)
@@ -589,6 +597,8 @@ def main():
     train_parser.add_argument('--servo-kp', type=float, default=30., help='position servo stiffness kp shared by all 18 joints')
     train_parser.add_argument('--upper-length', type=float, default=.175)
     train_parser.add_argument('--lower-length', type=float, default=LOWER)
+    train_parser.add_argument('--summit-only', action='store_true', help='freeze approach policy and search only summit parameters; requires --staged')
+    train_parser.add_argument('--staged', action='store_true', help='learn separate posture parameters for summit transfer')
     train_parser.add_argument('--horizontal-scale', type=float, default=1.)
     train_parser.add_argument('--slope-home', action='store_true')
     train_parser.add_argument('--contact-gait', action='store_true')
@@ -640,6 +650,8 @@ def main():
         minimum = 2 if field == 'population' else 1
         if value is not None and value < minimum:
             parser.error(f'--{field} must be at least {minimum}')
+    if getattr(args, 'summit_only', False) and not args.staged:
+        parser.error('--summit-only requires --staged')
     args.func(args)
 
 
