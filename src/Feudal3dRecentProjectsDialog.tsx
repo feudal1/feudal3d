@@ -91,6 +91,7 @@ export default function Feudal3dRecentProjectsDialog({
                   <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
                     <span style={{ fontSize: 13, fontWeight: 600, color: row.exists ? "#111827" : "#94a3b8" }}>{row.name}</span>
                     {row.repo ? <span style={{ flexShrink: 0, fontSize: 10, lineHeight: "14px", padding: "0 6px", borderRadius: 999, background: "#dbeafe", color: "#1d4ed8" }}>源码</span> : null}
+                    {row.mobile ? <span style={{ flexShrink: 0, fontSize: 10, lineHeight: "14px", padding: "0 6px", borderRadius: 999, background: "#dcfce7", color: "#15803d" }}>手机</span> : null}
                   </span>
                   <span style={{ fontSize: 11, color: "#64748b", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.path}</span>
                   <span style={{ fontSize: 11, color: "#94a3b8" }}>{row.exists ? when : "文件不存在"}</span>

@@ -18,7 +18,7 @@ import { matchesSheetFeature, type SheetHistoryFeature } from "./feudal3dSheetFe
 import { loopHighlightGeometry, operationHighlightGeometry, partialFeatureGeometry } from "./feudal3dFeatureHighlight";
 import { copyFeudal3dText, feudal3dPartNameOf } from "./feudal3dLog";
 import { getElectronApi } from "./electronApi";
-import { getChatProxyDefaultOrigin } from "./chatProxyUrl";
+import { getChatProxyDefaultOrigin, isCapacitorNative } from "./chatProxyUrl";
 import { fetchFeudal3dProjectSize, getFeudal3dProjectFilePath, noteFeudal3dFileStat, notePublishedProject, projectPathKey, publishOpenFeudal3dProject, readFeudal3dProjectText, resolveOpenedFeudal3dProjectPath, savePastedFeudal3dProject, setFeudal3dProjectFilePath, writeOpenFeudal3dProject } from "./feudal3dProjectFile";
 import type { InterferenceCheckResult, InterferenceMesh } from "./feudal3dSolidKernel";
 import Feudal3dPurchasedPanel, { normalizePurchased, type PurchasedItem } from "./Feudal3dPurchasedPanel";
@@ -4208,8 +4208,14 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       if (p) {
         window.clearTimeout(purchasedSaveTimer.current);
         purchasedDirty.current = false;
-        await writeOpenFeudal3dProject(p, snapshotRef.current ?? snapshot);
-        setMessage(`已保存 ${p}`);
+        const wres = await writeOpenFeudal3dProject(p, snapshotRef.current ?? snapshot);
+        setMessage(wres.synced ? `已保存 ${p}` : `已保存到手机 ${p}（未连上电脑，电脑上还是旧版本）`);
+        return;
+      }
+      if (isCapacitorNative()) {
+        // App：没有打开的文件时直接落手机（联网存进电脑 my_data，断网存手机本地库）
+        const saved = await savePastedFeudal3dProject(snapshotRef.current ?? snapshot, suggested.replace(/\.f3d\.json$/i, ""), "");
+        setMessage(saved.message);
         return;
       }
       downloadJson(suggested, snapshot);

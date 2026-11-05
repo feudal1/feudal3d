@@ -67,6 +67,11 @@ export function getChatProxyOrigin(): string {
   return getChatProxyDefaultOrigin();
 }
 
+/** 是否跑在 Capacitor App（Android APK）里；App 内数据一律走「接口电脑」或手机本地库 */
+export function isCapacitorNative(): boolean {
+  return Capacitor.isNativePlatform();
+}
+
 /** 默认接口源（源码机）：机群清单等注册表类接口始终走这里，不受切换影响 */
 export function getChatProxyDefaultOrigin(): string {
   const fromEnv = import.meta.env.VITE_CHAT_API_URL?.trim() ?? "";

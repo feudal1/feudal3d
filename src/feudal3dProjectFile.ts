@@ -1,6 +1,7 @@
-import { getChatProxyDefaultOrigin } from "./chatProxyUrl";
+import { getChatProxyDefaultOrigin, isCapacitorNative } from "./chatProxyUrl";
 import { notifyDocChanged } from "./docBus";
 import { getElectronApi, getFilePathFromDrag } from "./electronApi";
+import { getLocalProject, listLocalProjects, putLocalProject } from "./feudal3dLocalStore";
 import { readLegacyLocal, readOwnLocal, removeScopedLocal, writeScopedLocal } from "./instanceScope";
 
 const LS_KEY = "feudal3d-project-file-path";
@@ -138,6 +139,8 @@ export type Feudal3dProjectPick = {
   exists: boolean;
   /** 源码仓库 examples/ 下的模型快照，界面标「源码」 */
   repo?: boolean;
+  /** 手机本地项目（browser-feudal3d/ 虚拟路径），界面标「手机」 */
+  mobile?: boolean;
   /** 本机记下的缩略图 data URL；没有时界面再去找同名 .thumb.png */
   thumbDataUrl?: string;
 };
@@ -216,6 +219,7 @@ export async function loadFeudal3dProjectPicks(): Promise<Feudal3dProjectPick[]>
       mtimeMs: Math.max(prev?.mtimeMs ?? 0, patch.mtimeMs ?? 0),
       exists: patch.exists ?? prev?.exists ?? true,
       repo: patch.repo ?? prev?.repo ?? false,
+      mobile: patch.mobile ?? prev?.mobile ?? /^browser-feudal3d[\\/]/i.test(norm),
       thumbDataUrl: patch.thumbDataUrl || prev?.thumbDataUrl || readFeudal3dProjectThumb(norm),
     });
   };
@@ -225,7 +229,10 @@ export async function loadFeudal3dProjectPicks(): Promise<Feudal3dProjectPick[]>
   const api = getElectronApi();
   let listedFromRecord = false;
   try {
-    const res = await fetch(`${getChatProxyDefaultOrigin()}/api/feudal3d-projects`);
+    const res = await fetch(
+      `${getChatProxyDefaultOrigin()}/api/feudal3d-projects`,
+      isCapacitorNative() ? { signal: AbortSignal.timeout(2500) } : undefined,
+    );
     const data = (await res.json()) as {
       success?: boolean;
       projects?: Array<{ path?: string; openedAt?: number; mtimeMs?: number; exists?: boolean; repo?: boolean }>;
@@ -302,6 +309,12 @@ export async function loadFeudal3dProjectPicks(): Promise<Feudal3dProjectPick[]>
 
   for (const row of readBrowserProjectRows()) {
     put(row.path, { openedAt: row.openedAt, mtimeMs: row.openedAt, exists: true });
+  }
+
+  // 手机本地库：断网/不在局域网时这份就是完整项目列表；联网时按路径与电脑列表合并
+  // （browser-feudal3d/ 虚拟路径标「手机」，电脑项目的缓存副本不标）
+  for (const row of await listLocalProjects()) {
+    put(row.path, { openedAt: row.openedAt, mtimeMs: Math.max(row.updatedAt, row.openedAt), exists: true });
   }
 
   return [...byKey.values()].sort((a, b) => {
@@ -461,12 +474,15 @@ export async function savePastedFeudal3dProject(project: unknown, name: string, 
       method: "POST",
       headers: { "Content-Type": "application/json; charset=utf-8" },
       body: JSON.stringify({ name: stem, document: project, thumbnailDataUrl: thumbDataUrl }),
+      signal: isCapacitorNative() ? AbortSignal.timeout(4000) : undefined,
     });
     const data = (await res.json()) as { success?: boolean; path?: string; message?: string };
     if (res.ok && data.success && data.path) {
       const filePath = data.path;
       setFeudal3dProjectFilePath(filePath);
       if (thumbDataUrl) rememberFeudal3dProjectThumb(filePath, thumbDataUrl);
+      // App 里顺手缓存一份到手机本地库，之后断网也能打开
+      void putLocalProject(filePath, text, { dirty: false });
       return { path: filePath, via: "disk", message: `已粘贴并保存 ${filePath}` };
     }
   } catch {
@@ -474,6 +490,7 @@ export async function savePastedFeudal3dProject(project: unknown, name: string, 
   }
   const filePath = normalizeProjectPath(`browser-feudal3d/${stem}-${Date.now()}.f3d.json`);
   rememberBrowserFeudal3dProject(filePath, text);
+  void putLocalProject(filePath, text, { dirty: false });
   setFeudal3dProjectFilePath(filePath);
   if (thumbDataUrl) rememberFeudal3dProjectThumb(filePath, thumbDataUrl);
   if (text.length > 1_500_000) {
@@ -488,6 +505,28 @@ export async function readFeudal3dProjectText(filePath: string): Promise<string>
   if (browser) return browser;
   const api = getElectronApi();
   if (api?.readTextFile) return api.readTextFile(filePath);
+  if (isCapacitorNative()) {
+    // App：手机上有没同步到电脑的改动就以手机为准；否则联网读电脑最新（短超时）并顺手缓存，
+    // 断网/超时回退本地缓存副本，做到不依赖电脑也能打开
+    const cachedRow = await getLocalProject(filePath);
+    if (!cachedRow?.dirtyLocal) {
+      try {
+        const res = await fetch(
+          `${getChatProxyDefaultOrigin()}/api/chat-artifact?path=${encodeURIComponent(filePath)}`,
+          { signal: AbortSignal.timeout(2500) },
+        );
+        if (res.ok) {
+          const text = await res.text();
+          void putLocalProject(filePath, text, { dirty: false });
+          return text;
+        }
+      } catch {
+        /* 断网/不在局域网，走本地副本 */
+      }
+    }
+    if (cachedRow) return cachedRow.text;
+    throw new Error("连不上电脑，手机上也没有这份项目的本地副本");
+  }
   const res = await fetch(`${getChatProxyDefaultOrigin()}/api/chat-artifact?path=${encodeURIComponent(filePath)}`);
   if (!res.ok) throw new Error(`读取项目失败 HTTP ${res.status}`);
   return res.text();
@@ -510,23 +549,52 @@ export async function noteFeudal3dFileStat(filePath: string): Promise<number> {
   return 0;
 }
 
+/** 写项目结果：synced=false 表示只存到了手机本地，还没同步到电脑 */
+export type Feudal3dProjectWriteResult = { synced: boolean };
+
 /**
  * 把已打开的项目写回原文件。
- * Electron 直接落盘；浏览器经本机接口覆盖已有的 .f3d.json；纯浏览器副本写回 localStorage。
+ * Electron 直接落盘；浏览器经本机接口覆盖已有的 .f3d.json；纯浏览器副本写回 localStorage；
+ * App（Capacitor）永远先落手机本地库（断网也保存成功），再尽力同步电脑。
  */
-export async function writeOpenFeudal3dProject(filePath: string, project: unknown): Promise<void> {
+export async function writeOpenFeudal3dProject(filePath: string, project: unknown): Promise<Feudal3dProjectWriteResult> {
   const path = normalizeProjectPath(filePath);
   if (!isF3dProjectPath(path)) throw new Error("不是 Feudal3D 项目文件");
   const text = JSON.stringify(project);
   if (/^browser-feudal3d[\\/]/i.test(path)) {
+    // 手机/纯浏览器本地项目：本地就是真相源
     rememberBrowserFeudal3dProject(path, text);
-    return;
+    void putLocalProject(path, text, { dirty: false });
+    markProjectShared(path);
+    return { synced: true };
   }
   const api = getElectronApi();
   if (api?.writeTextFile) {
     await writeFeudal3dProjectJson(path, text);
     markProjectShared(path);
-    return;
+    return { synced: true };
+  }
+  if (isCapacitorNative()) {
+    try {
+      const res = await fetch(`${getChatProxyDefaultOrigin()}/api/feudal3d-project-write`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+        body: JSON.stringify({ path, document: project }),
+        signal: AbortSignal.timeout(4000),
+      });
+      const data = (await res.json().catch(() => ({}))) as { success?: boolean; message?: string; mtimeMs?: number; size?: number };
+      if (!res.ok || !data.success) throw new Error(data.message || `写入项目失败 HTTP ${res.status}`);
+      const mtime = Number(data.mtimeMs) || 0;
+      if (mtime) fileStamps.set(path, { mtimeMs: mtime, size: Number(data.size) || text.length });
+      void putLocalProject(path, text, { dirty: false });
+      markProjectShared(path, mtime);
+      return { synced: true };
+    } catch {
+      // 未连上电脑：本地已保存（dirtyLocal 置位），不算失败；下次联网保存时会自动推上去
+      void putLocalProject(path, text, { dirty: true });
+      markProjectShared(path);
+      return { synced: false };
+    }
   }
   const res = await fetch(`${getChatProxyDefaultOrigin()}/api/feudal3d-project-write`, {
     method: "POST",
@@ -538,6 +606,7 @@ export async function writeOpenFeudal3dProject(filePath: string, project: unknow
   const mtime = Number(data.mtimeMs) || 0;
   if (mtime) fileStamps.set(path, { mtimeMs: mtime, size: Number(data.size) || text.length });
   markProjectShared(path, mtime);
+  return { synced: true };
 }
 
 /** 把当前项目写到已打开的文件，并通知打开同一份文档的窗口。内容与上次写出的相同则跳过。 */

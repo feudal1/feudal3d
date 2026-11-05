@@ -20,7 +20,11 @@ SolidWorks「生成到 SW」需要本机插件 HTTP `127.0.0.1:8789`。没有插
 
 ## 安卓 APK 打包（Capacitor）
 
-手机/平板装 APK 后作为客户端连电脑：项目、每日练习等数据都存在电脑 `my_data`，App 里通过「接口电脑」切换器填电脑地址。
+手机/平板装 APK 后作为客户端连电脑；**不连电脑也能用**：建模引擎在 App 内本地跑，项目存手机本地库（IndexedDB），联网时自动同步电脑。
+
+- **离线（断网/不在局域网）**：打开 App、看项目列表、打开手机上已有的项目继续改、保存、新建项目、每日练习——全部可用。保存的项目带「手机」徽标。
+- **联网（同一局域网）**：项目列表合并显示电脑 `my_data` 的项目；保存时先落手机再推电脑（没连上会提示「已保存到手机」，下次联网保存时自动推上去；手机上改过没同步的项目离线打开时以手机版本为准，不会被电脑旧版覆盖）。
+- 手机上新建的项目存在手机本地；要进电脑 `my_data` 就在联网时另存一次或复制项目到电脑。
 
 ```bat
 npm run apk:debug      :: 免签名调试包 android\app\build\outputs\apk\debug\app-debug.apk
@@ -29,6 +33,7 @@ npm run apk:release    :: 签名发布包 android\app\build\outputs\apk\release\
 
 - 构建环境：JDK 21（含 javac，本机 `E:\tools\jdk-21`，脚本自动校验）+ Android SDK（本机 `%LOCALAPPDATA%\Android\Sdk`）；Gradle 依赖走阿里云镜像（android/build.gradle）。
 - App 内接口地址：打包脚本自动探测本机局域网 IP 烘进包里（当前 `192.168.1.13:8794`）；手动指定用 `set VITE_CHAT_API_URL=http://<电脑IP>:8794 && npm run apk:debug`（会记住到 android/default-server.txt）。装上后也可在 App 内「接口电脑」切换器随时改 `http://<电脑IP>:8794`（手机与电脑同一局域网）。
+- 手机本地存储实现在 `src/feudal3dLocalStore.ts`（IndexedDB，最多 200 个项目），读写与同步语义见 `src/feudal3dProjectFile.ts`。
 - iOS：不在 Windows 上打包（需 macOS + Xcode，`npx cap sync ios` 后再装未做的 ios 平台）。
 - 签名文件 `android/feudal3d.keystore` + `android/keystore.properties` 不入库，**备份好，丢了无法覆盖安装**。
 
