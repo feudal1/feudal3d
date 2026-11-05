@@ -12,7 +12,7 @@ NAMES = ('speed_m_s', 'swing_seconds', 'body_height_m', 'clearance_m',
          'rise_anticipation', 'hip_offset_rad', 'knee_offset_rad', 'swing_outward_m')
 # With arm gait the two hands lead the cycle: they reach the highest treads
 # first so the feet can follow onto verified support.
-ARM_ORDER = (6, 7, 0, 3, 1, 4, 2, 5)
+ARM_ORDER = (0, 3, 6, 7, 1, 4, 2, 5)
 MEAN = np.array([.045, .65, .32, .055, .95, 1., .045, .015, .7, .03, 0., .13])
 SCALE = np.array([.02, .18, .04, .025, .12, .25, .02, .035, .2, .08, .1, .05])
 LOW = np.array([.012, .25, .22, .025, .7, .35, .012, -.08, 0., -.12, -.18, 0.])
