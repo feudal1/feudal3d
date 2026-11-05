@@ -61,6 +61,7 @@ def train(args):
                    horizontal_scale=args.horizontal_scale,
                    level_gate=not args.no_level_gate,
                    contact_gait=args.contact_gait,
+                   arm_gait=args.arm_gait,
                    upper_length=.22, lower_length=.42)
     try:
         mean = np.clip(mean, low, high)
@@ -96,6 +97,7 @@ def train(args):
             'horizontal_scale': args.horizontal_scale,
             'level_gate': not args.no_level_gate,
             'contact_gait': args.contact_gait,
+            'arm_gait': args.arm_gait,
             'morphology': {'arm_mount_z_m': float(best_candidate[-7]),
                            'arm_mount_x_m': float(best_candidate[-6]),
                            'arm_upper_length_m': float(best_candidate[-5]),
@@ -120,6 +122,7 @@ def train(args):
                             horizontal_scale=args.horizontal_scale,
                             level_gate=not args.no_level_gate,
                             contact_gait=args.contact_gait,
+                            arm_gait=args.arm_gait,
                             upper_length=.22, lower_length=.42)
         try:
             env_morphology = best_candidate[-7:]
@@ -151,6 +154,7 @@ def train(args):
                              horizontal_scale=args.horizontal_scale,
                              level_gate=not args.no_level_gate,
                              contact_gait=args.contact_gait,
+                             arm_gait=args.arm_gait,
                              upper_length=.22, lower_length=.42)
         try:
             score, info = score_candidate(video_env, best_candidate, str(video))
@@ -174,6 +178,7 @@ def main():
     parser.add_argument('--no-level-gate', action='store_true', help='disable the follower-pair level gate that deadlocks when rear feet cannot reach the first tread')
     parser.add_argument('--contact-gait', action='store_true', help='place swing feet from measured positions instead of planned targets')
     parser.add_argument('--sigma-scale', type=float, default=1., help='multiply the initial CEM exploration sigma')
+    parser.add_argument('--arm-gait', action='store_true', help='drive the two hands with the terrain gait instead of a fixed pose')
     parser.add_argument('--seconds', type=float, default=12.)
     parser.add_argument('--generations', type=int, default=5)
     parser.add_argument('--population', type=int, default=12)

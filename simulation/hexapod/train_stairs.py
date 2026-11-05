@@ -108,7 +108,7 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
 
 
 class StairEnv:
-    def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), low_reach_cap: float = .40, torque_weight: float = 1., mass_scale: float = 1., pitch_limit: float = .72, open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False, upper_length: float = .175, lower_length: float = LOWER, summit_gait: bool = False, contact_gait: bool = False, rear_home_scale: float = .7, slope_home: bool = False, horizontal_scale: float = 1., step_levels: int = 1, simultaneous_levels: bool = False, foot_forward: float = 0., leg_count: int = 6, tread_gap: float = 0., counterweight_mass: float = 0., counterweight_x: float = 0., upper_leg_z: float = .08, upper_leg_x: float = .118, arm_upper_length: float = .22, arm_lower_length: float = .42, level_gate: bool = True):
+    def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), low_reach_cap: float = .40, torque_weight: float = 1., mass_scale: float = 1., pitch_limit: float = .72, open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False, upper_length: float = .175, lower_length: float = LOWER, summit_gait: bool = False, contact_gait: bool = False, rear_home_scale: float = .7, slope_home: bool = False, horizontal_scale: float = 1., step_levels: int = 1, simultaneous_levels: bool = False, foot_forward: float = 0., leg_count: int = 6, tread_gap: float = 0., counterweight_mass: float = 0., counterweight_x: float = 0., upper_leg_z: float = .08, upper_leg_x: float = .118, arm_upper_length: float = .22, arm_lower_length: float = .42, level_gate: bool = True, arm_gait: bool = False):
         if leg_count not in (6, 8):
             raise ValueError('leg_count must be 6 or 8')
         self.leg_count = leg_count
@@ -126,13 +126,14 @@ class StairEnv:
         self.horizontal_scale = horizontal_scale
         self.step_levels = max(1, int(step_levels))
         self.level_gate = bool(level_gate)
+        self.arm_gait = bool(arm_gait) and leg_count == 8
         self.simultaneous_levels = bool(simultaneous_levels)
         self.foot_forward = float(foot_forward)
         self.legs = tuple((x*horizontal_scale, y, yaw, side, .005+z_offset,
                            arm_upper if arm_upper is not None else upper_length,
                            arm_lower if arm_lower is not None else lower_length)
                           for x, y, yaw, side, z_offset, arm_upper, arm_lower in self.leg_config)
-        self.gait_legs = self.legs[:6]
+        self.gait_legs = self.legs if self.arm_gait else self.legs[:6]
         self.slope_home = slope_home
         self.contact_gait, self.rear_home_scale = contact_gait, rear_home_scale
         self.configured_contact_gait = contact_gait
@@ -177,6 +178,7 @@ class StairEnv:
         self.foot_ids = np.array([self.model.geom(f"foot{i}").id for i in range(6)])
         self.hand_ids = np.array([self.model.geom(f"hand{i}").id for i in range(6, leg_count)])
         self.all_contact_ids = np.concatenate((self.foot_ids, self.hand_ids))
+        self.gait_feet_ids = self.all_contact_ids if self.arm_gait else self.foot_ids
         # Hook toes share the leg's support accounting; one leg stays one support.
         self.leg_of_geom = {int(g): i for i, g in enumerate(self.foot_ids)}
         self.support_ids = set(int(g) for g in self.foot_ids)
@@ -225,7 +227,7 @@ class StairEnv:
                                    arm_upper if arm_upper is not None else self.upper_length,
                                    arm_lower if arm_lower is not None else self.lower_length)
                                   for x, y, yaw, side, z_offset, arm_upper, arm_lower in self.leg_config)
-                self.gait_legs = self.legs[:6]
+                self.gait_legs = self.legs if self.arm_gait else self.legs[:6]
                 for leg_index, body_id in zip((6, 7), self.upper_leg_body_ids):
                     x, y, yaw, _, z_offset, _, _ = self.leg_config[leg_index]
                     self.model.body_pos[body_id] = [x*self.horizontal_scale, y, -.051+z_offset]
@@ -282,7 +284,7 @@ class StairEnv:
             mujoco.mj_step(self.model, self.data)
         start_x = float(self.data.qpos[self.base])
         gait = (StagedTerrainGait if len(params) == len(STAGE_NAMES) else TerrainGait)(self, params, self.gait_legs) if terrain else None
-        if terrain and self.leg_count == 8:
+        if terrain and self.leg_count == 8 and not self.arm_gait:
             # Keep the two hands extended while the six feet execute the crawl.
             for i in (6, 7):
                 self.data.ctrl[3*i:3*i+3] = [0., *self.hand_pose]
@@ -317,7 +319,7 @@ class StairEnv:
                 if k % 5 == 0:
                     commands = gait.control(t)
                     self.data.ctrl[:len(commands)] = commands
-                    if self.leg_count == 8:
+                    if self.leg_count == 8 and not self.arm_gait:
                         for i in (6, 7):
                             self.data.ctrl[3*i:3*i+3] = [0., *self.hand_pose]
                     if self.counterweight_actuator is not None:

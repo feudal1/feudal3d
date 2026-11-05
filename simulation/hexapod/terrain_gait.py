@@ -10,6 +10,9 @@ import numpy as np
 NAMES = ('speed_m_s', 'swing_seconds', 'body_height_m', 'clearance_m',
          'foot_spread', 'pitch_gain', 'body_lead_m', 'foreaft_bias_m',
          'rise_anticipation', 'hip_offset_rad', 'knee_offset_rad', 'swing_outward_m')
+# With arm gait the two hands lead the cycle: they reach the highest treads
+# first so the feet can follow onto verified support.
+ARM_ORDER = (6, 7, 0, 3, 1, 4, 2, 5)
 MEAN = np.array([.045, .65, .32, .055, .95, 1., .045, .015, .7, .03, 0., .13])
 SCALE = np.array([.02, .18, .04, .025, .12, .25, .02, .035, .2, .08, .1, .05])
 LOW = np.array([.012, .25, .22, .025, .7, .35, .012, -.08, 0., -.12, -.18, 0.])
@@ -58,9 +61,14 @@ class TerrainGait:
     def order_for(leg_count):
         return TerrainGait.ORDER
 
+    def order(self):
+        if getattr(self.env, 'arm_gait', False):
+            return ARM_ORDER
+        return self.order_for(self.env.leg_count)
+
     def __init__(self, env, params, legs):
         self.env, self.p, self.legs = env, params, legs
-        self.feet = env.data.geom_xpos[env.foot_ids].copy()
+        self.feet = env.data.geom_xpos[env.gait_feet_ids].copy()
         self.home = self.feet[:, :2]-env.data.qpos[:2]
         self.home[:, 1] *= params[4]
         if env.summit_gait:
@@ -97,7 +105,7 @@ class TerrainGait:
         dt = max(.003, t-self.last_t)
         self.last_t = t
         if self.env.summit_gait:
-            actual = self.env.data.geom_xpos[self.env.foot_ids]
+            actual = self.env.data.geom_xpos[self.env.gait_feet_ids]
             top_edge = (self.env.steps-1)*self.env.step_spacing
             hands_ok = self.env.leg_count == 6 or sum(i >= 6 for i in self.env.top_supports()) == 2
             if not self.parked and np.min(actual[:, 0]) > top_edge+.05 and np.min(actual[:, 2]) > self.env.steps*self.env.rise+.015 and self.env.data.qpos[0] > top_edge+.15 and len(self.env.top_supports()) >= 6 and hands_ok and np.max(np.abs(actual[:, 2]-(self.env.steps*self.env.rise+.032))) < .012:
@@ -113,21 +121,21 @@ class TerrainGait:
         # A short lead supplies stance motion without winding up against a riser.
         self.reference_x = min(self.reference_x+p[0]*dt, float(self.env.data.qpos[0])+p[6])
         slot = int(t/p[1])
-        order = self.order_for(self.env.leg_count)
+        order = self.order()
         active = order[slot % len(order)]
         self.active = active
         if slot != self.slot:
             if self.slot >= 0:
                 old_active = order[self.slot % len(order)]
                 if self.env.contact_gait:
-                    self.feet[old_active] = self.env.data.geom_xpos[self.env.foot_ids[old_active]].copy()
+                    self.feet[old_active] = self.env.data.geom_xpos[self.env.gait_feet_ids[old_active]].copy()
                     self.placed_levels[old_active] = self.env.top_supports().get(old_active, 0)
                 else:
                     self.feet[old_active] = self.target.copy()
                     self.placed_levels[old_active] = max(0, round((self.target[2]-.032)/self.env.rise))
             self.slot = slot
             if self.env.contact_gait:
-                self.feet[active] = self.env.data.geom_xpos[self.env.foot_ids[active]].copy()
+                self.feet[active] = self.env.data.geom_xpos[self.env.gait_feet_ids[active]].copy()
             self.start = self.feet[active].copy()
             home_x = self.home[active, 0]
             if self.env.slope_home:
@@ -160,7 +168,7 @@ class TerrainGait:
             # Front feet wait for the middle pair; the middle pair waits for
             # the rear pair. This prevents front legs climbing out of reach
             # while the hind legs are still on the ground.
-            followers = (1, 4) if active in (0, 3) else (2, 5) if active in (1, 4) else (0, 3)
+            followers = (1, 4) if active in (0, 3, 6, 7) else (2, 5) if active in (1, 4) else (0, 3)
             allowed_level = (self.env.steps if not getattr(self.env, 'level_gate', True)
                              else int(np.min(self.placed_levels[list(followers)])) + self.env.step_levels)
             if self.height(target_x) > allowed_level*self.env.rise+1e-6:
@@ -211,12 +219,12 @@ class TerrainGait:
         p = self.p
         if self.env.contact_gait:
             supports = supports.copy()
-            actual = self.env.data.geom_xpos[self.env.foot_ids]
-            for leg in range(6):
+            actual = self.env.data.geom_xpos[self.env.gait_feet_ids]
+            for leg in range(len(self.legs)):
                 if leg != self.active:
                     supports[leg] = actual[leg]
-        lower_heights = supports[:6, 2]-.032
-        lower_x = supports[:6, 0]-np.mean(supports[:6, 0])
+        lower_heights = supports[:, 2]-.032
+        lower_x = supports[:, 0]-np.mean(supports[:, 0])
         heights = lower_heights
         slope = float(lower_x @ (lower_heights-np.mean(lower_heights)) / max(1e-5, lower_x @ lower_x))
         desired_pitch = max(-getattr(self.env, 'pitch_limit', .72), min(.15, -math.atan(slope)*p[5]))
@@ -249,10 +257,10 @@ class TerrainGait:
         # This supplies only joint effort, through the existing 6/15 Nm limits.
         import mujoco
         d, m = self.env.data, self.env.model
-        stance = [i for i in range(6) if i != self.active]
+        stance = [i for i in range(len(self.legs)) if i != self.active]
         force = np.array([0., 0., float(m.body_mass.sum())*9.81/len(stance)])
         gain = getattr(self, 'balance_gain', 0.)
-        positions = d.geom_xpos[self.env.foot_ids[stance]]
+        positions = d.geom_xpos[self.env.gait_feet_ids[stance]]
         lever = positions[:, 0]-np.mean(positions[:, 0])
         current_rotation = np.empty(9)
         mujoco.mju_quat2Mat(current_rotation, d.qpos[3:7])
@@ -267,11 +275,11 @@ class TerrainGait:
                 applied_force[2] = max(0., applied_force[2])
             self.jacobian[:] = 0.
             mujoco.mj_jac(m, d, self.jacobian, None,
-                          d.geom_xpos[self.env.foot_ids[i]], int(m.geom_bodyid[self.env.foot_ids[i]]))
+                          d.geom_xpos[self.env.gait_feet_ids[i]], int(m.geom_bodyid[self.env.gait_feet_ids[i]]))
             indices = self.env.qvel[3*i:3*i+3]
             torque = -self.jacobian[:, indices].T @ applied_force
             control[3*i:3*i+3] += torque/self.env.servo_kp
-        limits = np.tile([.9, hip_limit, knee_limit], 6)
+        limits = np.tile([.9, hip_limit, knee_limit], len(self.legs))
         control = np.clip(control, -limits, limits)
         return control
 
@@ -307,7 +315,7 @@ class StagedTerrainGait(TerrainGait):
         if self.env.contact_gait and self.slot >= 0 and self.active is not None:
             period = self.parameters[1]
             phase = ((self.virtual_time-1.2)/period) % 1.
-            actual = self.env.data.geom_xpos[self.env.foot_ids[self.active]]
+            actual = self.env.data.geom_xpos[self.env.gait_feet_ids[self.active]]
             peak = max(self.start[2], self.target[2])+self.p[3]
             waiting = (.25 < phase < .30 and actual[2] < peak-.025
                        or .68 < phase < .72 and np.linalg.norm(actual[:2]-self.target[:2]) > .035
@@ -333,7 +341,7 @@ class StagedTerrainGait(TerrainGait):
         base[0] *= 1.+blend*(extra[6]-1.)
         base[7] += blend*extra[7]
         if t >= 1.2:
-            order = self.order_for(self.env.leg_count)
+            order = self.order()
             active = order[int((t-1.2)/base[1]) % len(order)]
             desired_y = -math.copysign(blend*extra[8], self.initial_home[active, 1])
             self.reference_y += (1.-math.exp(-max(.003, t-self.last_t)/.2))*(desired_y-self.reference_y)
