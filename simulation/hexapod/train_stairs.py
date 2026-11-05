@@ -33,7 +33,7 @@ BODY_Z = 0.245
 START_X = -0.45
 
 
-def xml_model(tread: float, rise: float, steps: int, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), mass_scale: float = 1., open_risers: bool = False) -> str:
+def xml_model(tread: float, rise: float, steps: int, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), mass_scale: float = 1., open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30.) -> str:
     terrain = ['<geom name="ground" type="plane" size="20 5 .1" pos="0 0 -.02" rgba=".42 .45 .43 1"/>']
     for i in range(steps):
         x0 = i * tread
@@ -56,14 +56,14 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
               <joint name="leg{i}_knee_j" type="hinge" axis="0 1 0" range="{-travel[1]} {travel[1]}" damping=".5"/>
               <geom type="box" size=".024 .018 .023" mass=".07" rgba=".82 .36 .13 1"/>
               <geom type="capsule" fromto="0 0 0 {LOWER_HORIZONTAL:.5f} 0 {LOWER_VERTICAL:.5f}" size=".018" mass=".23" rgba=".32 .38 .42 1"/>
-              <geom name="foot{i}" type="sphere" pos="{LOWER_HORIZONTAL:.5f} 0 {LOWER_VERTICAL:.5f}" size=".032" mass=".05" friction="1.1 .02 .002" rgba=".18 .22 .21 1"/>
+              <geom name="foot{i}" type="sphere" pos="{LOWER_HORIZONTAL:.5f} 0 {LOWER_VERTICAL:.5f}" size=".032" mass=".05" friction="{foot_friction:.3g} .02 .002" rgba=".18 .22 .21 1"/>
             </body>
           </body>
         </body>''')
     actuators = []
     for i in range(6):
         for joint, effort, span in zip(("yaw", "hip", "knee"), efforts, (.9, travel[0], travel[1])):
-            actuators.append(f'<position name="leg{i}_{joint}_servo" joint="leg{i}_{joint}_j" kp="30" kv="2.5" ctrlrange="{-span} {span}" forcerange="{-effort} {effort}"/>')
+            actuators.append(f'<position name="leg{i}_{joint}_servo" joint="leg{i}_{joint}_j" kp="{servo_kp:.3g}" kv="2.5" ctrlrange="{-span} {span}" forcerange="{-effort} {effort}"/>')
     xml = f'''<mujoco model="hexapod_stairs">
       <compiler angle="radian" autolimits="true"/><option timestep=".003" gravity="0 0 -9.81" integrator="implicitfast"/><size njmax="3000" nconmax="1000"/>
       <default><joint armature=".02"/><geom condim="3" friction=".9 .02 .002" solref=".006 1" solimp=".95 .99 .001"/></default>
@@ -83,8 +83,8 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
 
 
 class StairEnv:
-    def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), low_reach_cap: float = .40, torque_weight: float = 1., mass_scale: float = 1., pitch_limit: float = .72, open_risers: bool = False):
-        self.model = mujoco.MjModel.from_xml_string(xml_model(tread, rise, steps, landing, efforts, travel, mass_scale, open_risers))
+    def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), low_reach_cap: float = .40, torque_weight: float = 1., mass_scale: float = 1., pitch_limit: float = .72, open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30.):
+        self.model = mujoco.MjModel.from_xml_string(xml_model(tread, rise, steps, landing, efforts, travel, mass_scale, open_risers, foot_friction, servo_kp))
         self.pitch_limit = float(pitch_limit)
         self.travel = tuple(travel)
         self.low_reach_cap = float(low_reach_cap)
@@ -95,6 +95,8 @@ class StairEnv:
         self.tread, self.rise, self.steps = tread, rise, steps
         self.landing = landing
         self.open_risers = bool(open_risers)
+        self.foot_friction = float(foot_friction)
+        self.servo_kp = float(servo_kp)
         self.step_ids = {self.model.geom(f'step{i}').id: i+1 for i in range(steps)}
         # Three 300 mm risers reach 0.9 m: the legacy absolute 0.75 m
         # ceiling incorrectly treated a valid high position as a fall.
@@ -291,9 +293,9 @@ class StairEnv:
 _WORKER_ENV = None
 
 
-def _init_search_worker(tread, rise, steps, seconds, landing=0., efforts=(6, 15, 15), travel=(.9, .8), low_reach_cap=.40, torque_weight=1., mass_scale=1., pitch_limit=.72, open_risers=False):
+def _init_search_worker(tread, rise, steps, seconds, landing=0., efforts=(6, 15, 15), travel=(.9, .8), low_reach_cap=.40, torque_weight=1., mass_scale=1., pitch_limit=.72, open_risers=False, foot_friction=1.1, servo_kp=30.):
     global _WORKER_ENV
-    _WORKER_ENV = StairEnv(tread, rise, steps, seconds, landing=landing, efforts=efforts, travel=travel, low_reach_cap=low_reach_cap, torque_weight=torque_weight, mass_scale=mass_scale, pitch_limit=pitch_limit, open_risers=open_risers)
+    _WORKER_ENV = StairEnv(tread, rise, steps, seconds, landing=landing, efforts=efforts, travel=travel, low_reach_cap=low_reach_cap, torque_weight=torque_weight, mass_scale=mass_scale, pitch_limit=pitch_limit, open_risers=open_risers, foot_friction=foot_friction, servo_kp=servo_kp)
 
 
 def _search_rollout(parameters):
@@ -314,7 +316,7 @@ def train(args):
     terrain = args.method == 'terrain'
     efforts = (args.effort_yaw, args.effort_hip, args.effort_knee)
     travel = (args.travel_hip, args.travel_knee)
-    env = StairEnv(args.tread, args.rise, args.steps, args.seconds, landing=args.landing, efforts=efforts, travel=travel, low_reach_cap=args.low_reach_cap, torque_weight=args.torque_weight, mass_scale=args.mass_scale, pitch_limit=args.pitch_limit, open_risers=not args.solid_stairs)
+    env = StairEnv(args.tread, args.rise, args.steps, args.seconds, landing=args.landing, efforts=efforts, travel=travel, low_reach_cap=args.low_reach_cap, torque_weight=args.torque_weight, mass_scale=args.mass_scale, pitch_limit=args.pitch_limit, open_risers=not args.solid_stairs, foot_friction=args.foot_friction, servo_kp=args.servo_kp)
     rng = np.random.default_rng(args.seed)
     mean = np.array([0, math.pi, 0, math.pi, math.pi, 0, .45, .5, .35, .7, .22], dtype=float)
     # Compact search over 11 gait values: 6 leg phases, three amplitudes, frequency, stance lift.
@@ -333,7 +335,7 @@ def train(args):
         score, info = env.rollout(mean, terrain=terrain)
         best = (score, mean.copy(), info)
     pool = ProcessPoolExecutor(max_workers=args.workers, initializer=_init_search_worker,
-                               initargs=(args.tread, args.rise, args.steps, args.seconds, args.landing, efforts, travel, args.low_reach_cap, args.torque_weight, args.mass_scale, args.pitch_limit, not args.solid_stairs)) if args.workers > 1 else None
+                               initargs=(args.tread, args.rise, args.steps, args.seconds, args.landing, efforts, travel, args.low_reach_cap, args.torque_weight, args.mass_scale, args.pitch_limit, not args.solid_stairs, args.foot_friction, args.servo_kp)) if args.workers > 1 else None
     started = time.monotonic()
     for generation in range(args.generations):
         candidates = mean + rng.normal(size=(args.population, len(mean))) * scale
@@ -409,6 +411,8 @@ def train(args):
     result['joint_travel_rad'] = {'hip': travel[0], 'knee': travel[1]}
     result['low_reach_cap_m'] = args.low_reach_cap
     result['pitch_limit_rad'] = args.pitch_limit
+    result['foot_friction'] = args.foot_friction
+    result['servo_kp'] = args.servo_kp
     result['support_success_rate'] = sum(x['success'] for x in final_rolls)/len(final_rolls)
     if terrain:
         result['parameter_names'] = TERRAIN_NAMES
@@ -445,9 +449,19 @@ def result_pitch_limit(result) -> float:
     return float(result.get('pitch_limit_rad', .72))
 
 
+def result_foot_friction(result) -> float:
+    """Foot sliding friction a policy was trained under; legacy policies used the default."""
+    return float(result.get('foot_friction', 1.1))
+
+
+def result_servo_kp(result) -> float:
+    """Position servo stiffness a policy was trained under; legacy policies used the default."""
+    return float(result.get('servo_kp', 30.))
+
+
 def view(args):
     result = json.loads(Path(args.policy).read_text(encoding="utf-8"))
-    env = StairEnv(args.tread or result["tread_m"], args.rise or result["rise_m"], args.steps or result["steps"], args.seconds, True, landing=result.get('landing_m', 0.), efforts=result_efforts(result), travel=result_travel(result), low_reach_cap=result_low_cap(result), pitch_limit=result_pitch_limit(result), open_risers=result.get('open_risers', False))
+    env = StairEnv(args.tread or result["tread_m"], args.rise or result["rise_m"], args.steps or result["steps"], args.seconds, True, landing=result.get('landing_m', 0.), efforts=result_efforts(result), travel=result_travel(result), low_reach_cap=result_low_cap(result), pitch_limit=result_pitch_limit(result), open_risers=result.get('open_risers', False), foot_friction=result_foot_friction(result), servo_kp=result_servo_kp(result))
     _, info = env.rollout(np.asarray(result["parameters"]), terrain=result.get('controller') == 'terrain')
     print(json.dumps(info, indent=2))
     env.close()
@@ -458,7 +472,7 @@ def evaluate(args):
     tread = args.tread if args.tread is not None else result['tread_m']
     rise = args.rise if args.rise is not None else result['rise_m']
     steps = args.steps if args.steps is not None else result['steps']
-    env = StairEnv(tread, rise, steps, args.seconds, landing=result.get('landing_m', 0.), efforts=result_efforts(result), travel=result_travel(result), low_reach_cap=result_low_cap(result), mass_scale=args.mass_scale, open_risers=result.get('open_risers', False))
+    env = StairEnv(tread, rise, steps, args.seconds, landing=result.get('landing_m', 0.), efforts=result_efforts(result), travel=result_travel(result), low_reach_cap=result_low_cap(result), mass_scale=args.mass_scale if args.mass_scale != 1. else result.get('mass_scale', 1.), pitch_limit=result_pitch_limit(result), open_risers=result.get('open_risers', False), foot_friction=result_foot_friction(result), servo_kp=result_servo_kp(result))
     try:
         trials = [env.rollout(np.asarray(result['parameters'], dtype=float), terrain=result.get('controller') == 'terrain')[1] for _ in range(args.trials)]
     finally:
@@ -490,7 +504,7 @@ def evaluate(args):
 def record(args):
     result = json.loads(Path(args.policy).read_text(encoding="utf-8"))
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
-    env = StairEnv(args.tread or result["tread_m"], args.rise or result["rise_m"], args.steps or result["steps"], args.seconds, record_path=args.output, landing=result.get('landing_m', 0.), efforts=result_efforts(result), travel=result_travel(result), low_reach_cap=result_low_cap(result), pitch_limit=result_pitch_limit(result), open_risers=result.get('open_risers', False))
+    env = StairEnv(args.tread or result["tread_m"], args.rise or result["rise_m"], args.steps or result["steps"], args.seconds, record_path=args.output, landing=result.get('landing_m', 0.), efforts=result_efforts(result), travel=result_travel(result), low_reach_cap=result_low_cap(result), mass_scale=result.get('mass_scale', 1.), pitch_limit=result_pitch_limit(result), open_risers=result.get('open_risers', False), foot_friction=result_foot_friction(result), servo_kp=result_servo_kp(result))
     _, info = env.rollout(np.asarray(result["parameters"]), terrain=result.get('controller') == 'terrain')
     print(json.dumps({"video": str(Path(args.output).resolve()), **info}, indent=2))
     env.close()
@@ -515,6 +529,8 @@ def main():
     train_parser.add_argument('--torque-weight', type=float, default=1., help='weight of the mean/peak joint force penalty in the terrain score')
     train_parser.add_argument('--mass-scale', type=float, default=1., help='uniform mass scaling of the model for light-build studies')
     train_parser.add_argument('--pitch-limit', type=float, default=.72, help='max nose-down body pitch in radians the controller may request')
+    train_parser.add_argument('--foot-friction', type=float, default=1.1, help='foot sphere sliding friction coefficient (rubber pad studies)')
+    train_parser.add_argument('--servo-kp', type=float, default=30., help='position servo stiffness kp shared by all 18 joints')
     train_parser.add_argument("--seconds", type=float, default=5)
     train_parser.add_argument("--generations", type=int, default=8)
     train_parser.add_argument("--population", type=int, default=20)
