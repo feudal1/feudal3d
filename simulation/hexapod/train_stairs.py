@@ -115,7 +115,7 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
 
 
 class StairEnv:
-    def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), low_reach_cap: float = .40, torque_weight: float = 1., mass_scale: float = 1., pitch_limit: float = .72, open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False, upper_length: float = .175, lower_length: float = LOWER, summit_gait: bool = False, contact_gait: bool = False, rear_home_scale: float = .7, slope_home: bool = False, horizontal_scale: float = 1., step_levels: int = 1, simultaneous_levels: bool = False, foot_forward: float = 0., leg_count: int = 6, tread_gap: float = 0., counterweight_mass: float = 0., counterweight_x: float = 0., upper_leg_z: float = .08, upper_leg_x: float = .118, arm_upper_length: float = .22, arm_lower_length: float = .42, level_gate: bool = True, arm_gait: bool = False, pitch_servo: bool = False):
+    def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), low_reach_cap: float = .40, torque_weight: float = 1., mass_scale: float = 1., pitch_limit: float = .72, open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False, upper_length: float = .175, lower_length: float = LOWER, summit_gait: bool = False, contact_gait: bool = False, rear_home_scale: float = .7, slope_home: bool = False, horizontal_scale: float = 1., step_levels: int = 1, simultaneous_levels: bool = False, foot_forward: float = 0., leg_count: int = 6, tread_gap: float = 0., counterweight_mass: float = 0., counterweight_x: float = 0., upper_leg_z: float = .08, upper_leg_x: float = .118, arm_upper_length: float = .22, arm_lower_length: float = .42, level_gate: bool = True, arm_gait: bool = False, pitch_servo: bool = False, progress_weight: float = 1.):
         if leg_count not in (6, 8):
             raise ValueError('leg_count must be 6 or 8')
         self.leg_count = leg_count
@@ -159,6 +159,7 @@ class StairEnv:
         self.low_reach_cap = float(low_reach_cap)
         self.configured_low_reach_cap = float(low_reach_cap)
         self.torque_weight = float(torque_weight)
+        self.progress_weight = float(progress_weight)
         self.mass_scale = float(mass_scale)
         self.data = mujoco.MjData(self.model)
         self.seconds, self.render = seconds, render
@@ -501,14 +502,14 @@ class StairEnv:
         score = (x - start_x) + 6 * climb_reward + .2 * min(z, .5) - 1.5 * pitch - 1.5 * roll - max(0, .30-z) * 4 - (3 if fallen else 0)
         if terrain:
             force_mean = force_sum / max(1, force_steps)
-            score = (max_base_x-start_x + 1.5*max_supported_step + .15*max_feet_on_steps
+            score = (self.progress_weight*(max_base_x-start_x) + 1.5*max_supported_step + .15*max_feet_on_steps
                      + .8*max_foot_contacts + .2*max_hand_contacts + 2.*max_foot_proximity
                      + .7*min(max(0., z-BODY_Z), self.steps*self.rise)
                      - .7*max_lateral - .6*pitch - .8*roll - (2 if fallen else 0)
                      + (10 if max_success_hold >= 3. and not fallen else 0)
                      - self.torque_weight*(.15*float(force_mean.max()) + .05*float(force_peak.max())))
         if terrain and (self.summit_gait or len(params) > len(TERRAIN_NAMES)):
-            score += 1.2*max_support_potential + .8*sum(self.top_supports().values())/self.leg_count + .5*(x-start_x) - (2 if fallen else 0)
+            score += 1.2*max_support_potential + .8*sum(self.top_supports().values())/self.leg_count + self.progress_weight*.5*(x-start_x) - (2 if fallen else 0)
         info = {"progress_m": round(x-start_x, 3), "peak_progress_m": round(max_base_x-start_x, 3), "base_height_m": round(z, 3), "pitch_rad": round(pitch, 3), "roll_rad": round(roll, 3), "max_supported_step": int(max_supported_step), "max_feet_on_steps": int(max_feet_on_steps), "max_foot_contacts": int(max_foot_contacts), "max_hand_contacts": int(max_hand_contacts), "max_foot_proximity": round(max_foot_proximity, 3), "success": bool(max_success_hold >= 3. and not fallen), "top_support_hold_s": round(max_success_hold, 3), "lateral_m": round(float(self.data.qpos[self.base+1]), 3), "support_potential": round(max_support_potential, 3), "sim_seconds": round(time_used, 2), "fallen": bool(fallen)}
         if terrain:
             info["force_mean_Nm"] = round(float(force_mean.max()), 2)

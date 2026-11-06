@@ -103,7 +103,8 @@ def train(args):
                    pitch_servo=args.pitch_servo,
                    hook_feet=args.hook_feet, foot_friction=args.foot_friction,
                    foot_forward=args.foot_forward,
-                   upper_length=args.leg_upper, lower_length=args.leg_lower)
+                   upper_length=args.leg_upper, lower_length=args.leg_lower,
+                   progress_weight=args.progress_weight)
     try:
         mean = np.clip(mean, low, high)
         best, best_info = score_candidate(env, mean, warm=warm)
@@ -140,6 +141,7 @@ def train(args):
             'contact_gait': args.contact_gait,
             'arm_gait': args.arm_gait,
             'pitch_limit_rad': args.pitch_limit,
+            'progress_weight': args.progress_weight,
             'warm_policy': args.warm_policy,
             'warm_x_m': args.warm_x if args.warm_policy else None,
             'morphology': {'arm_mount_z_m': float(best_candidate[-7]),
@@ -173,7 +175,8 @@ def train(args):
                    pitch_servo=args.pitch_servo,
                    hook_feet=args.hook_feet, foot_friction=args.foot_friction,
                    foot_forward=args.foot_forward,
-                            upper_length=args.leg_upper, lower_length=args.leg_lower)
+                            upper_length=args.leg_upper, lower_length=args.leg_lower,
+                            progress_weight=args.progress_weight)
         try:
             trials = [score_candidate(eval_env, best_candidate, warm=warm)[1]
                       for _ in range(args.trials)]
@@ -207,7 +210,8 @@ def train(args):
                    pitch_servo=args.pitch_servo,
                    hook_feet=args.hook_feet, foot_friction=args.foot_friction,
                    foot_forward=args.foot_forward,
-                             upper_length=args.leg_upper, lower_length=args.leg_lower)
+                             upper_length=args.leg_upper, lower_length=args.leg_lower,
+                             progress_weight=args.progress_weight)
         try:
             score, info = score_candidate(video_env, best_candidate, str(video), warm=warm)
         finally:
@@ -243,6 +247,7 @@ def main():
     parser.add_argument('--foot-forward', type=float, default=0.)
     parser.add_argument('--leg-upper', type=float, default=.22)
     parser.add_argument('--leg-lower', type=float, default=.42)
+    parser.add_argument('--progress-weight', type=float, default=1., help='scale distance terms in the terrain score so CEM prioritizes forward reach')
     parser.add_argument('--arm-gait', action='store_true', help='drive the two hands with the terrain gait instead of a fixed pose')
     parser.add_argument('--seconds', type=float, default=12.)
     parser.add_argument('--generations', type=int, default=5)
