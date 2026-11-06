@@ -56,7 +56,7 @@ def train(args):
     history = []
     env = StairEnv(.18, .25, 11, args.seconds, landing=.6,
                    efforts=(6, 20, 20), travel=(1.1, 1.0), low_reach_cap=.80,
-                   pitch_limit=1.05, open_risers=True, leg_count=8,
+                   pitch_limit=args.pitch_limit, open_risers=True, leg_count=8,
                    tread_gap=.02, counterweight_mass=args.counterweight_mass,
                    horizontal_scale=args.horizontal_scale,
                    level_gate=not args.no_level_gate,
@@ -104,6 +104,7 @@ def train(args):
             'level_gate': not args.no_level_gate,
             'contact_gait': args.contact_gait,
             'arm_gait': args.arm_gait,
+            'pitch_limit_rad': args.pitch_limit,
             'morphology': {'arm_mount_z_m': float(best_candidate[-7]),
                            'arm_mount_x_m': float(best_candidate[-6]),
                            'arm_upper_length_m': float(best_candidate[-5]),
@@ -123,7 +124,7 @@ def train(args):
         output.write_text(json.dumps(result, indent=2), encoding='utf-8')
         eval_env = StairEnv(.18, .25, 11, args.eval_seconds, landing=.6,
                             efforts=(6, 20, 20), travel=(1.1, 1.0), low_reach_cap=.80,
-                            pitch_limit=1.05, open_risers=True, leg_count=8,
+                            pitch_limit=args.pitch_limit, open_risers=True, leg_count=8,
                             tread_gap=.02, counterweight_mass=args.counterweight_mass,
                             horizontal_scale=args.horizontal_scale,
                             level_gate=not args.no_level_gate,
@@ -160,7 +161,8 @@ def train(args):
         video.parent.mkdir(parents=True, exist_ok=True)
         video_env = StairEnv(.18, .25, 11, args.video_seconds, record_path=str(video),
                              landing=.6, efforts=(6, 20, 20), travel=(1.1, 1.0),
-                             low_reach_cap=.80, pitch_limit=1.05, open_risers=True,
+                             low_reach_cap=.80, pitch_limit=args.pitch_limit,
+                             open_risers=True,
                              leg_count=8, tread_gap=.02,
                              counterweight_mass=args.counterweight_mass,
                              horizontal_scale=args.horizontal_scale,
@@ -199,6 +201,7 @@ def main():
     parser.add_argument('--mass-scale', type=float, default=1.)
     parser.add_argument('--servo-kp', type=float, default=30.)
     parser.add_argument('--step-levels', type=int, default=1)
+    parser.add_argument('--pitch-limit', type=float, default=1.05, help='body pitch reference clamp; fall threshold is pitch_limit+0.15 rad')
     parser.add_argument('--slope-home', action='store_true', help='shift foot home targets with body pitch')
     parser.add_argument('--pitch-servo', action='store_true', help='articulated chassis pitch joint with PD stabilizer')
     parser.add_argument('--hook-feet', action='store_true', help='toe hooks for stair edges')
