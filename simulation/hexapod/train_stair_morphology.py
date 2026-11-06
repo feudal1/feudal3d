@@ -66,6 +66,8 @@ def train(args):
                    step_levels=args.step_levels,
                    slope_home=args.slope_home,
                    pitch_servo=args.pitch_servo,
+                   hook_feet=args.hook_feet, foot_friction=args.foot_friction,
+                   foot_forward=args.foot_forward,
                    upper_length=args.leg_upper, lower_length=args.leg_lower)
     try:
         mean = np.clip(mean, low, high)
@@ -131,6 +133,8 @@ def train(args):
                    step_levels=args.step_levels,
                    slope_home=args.slope_home,
                    pitch_servo=args.pitch_servo,
+                   hook_feet=args.hook_feet, foot_friction=args.foot_friction,
+                   foot_forward=args.foot_forward,
                             upper_length=args.leg_upper, lower_length=args.leg_lower)
         try:
             env_morphology = best_candidate[-7:]
@@ -167,6 +171,8 @@ def train(args):
                    step_levels=args.step_levels,
                    slope_home=args.slope_home,
                    pitch_servo=args.pitch_servo,
+                   hook_feet=args.hook_feet, foot_friction=args.foot_friction,
+                   foot_forward=args.foot_forward,
                              upper_length=args.leg_upper, lower_length=args.leg_lower)
         try:
             score, info = score_candidate(video_env, best_candidate, str(video))
@@ -195,6 +201,9 @@ def main():
     parser.add_argument('--step-levels', type=int, default=1)
     parser.add_argument('--slope-home', action='store_true', help='shift foot home targets with body pitch')
     parser.add_argument('--pitch-servo', action='store_true', help='articulated chassis pitch joint with PD stabilizer')
+    parser.add_argument('--hook-feet', action='store_true', help='toe hooks for stair edges')
+    parser.add_argument('--foot-friction', type=float, default=1.1)
+    parser.add_argument('--foot-forward', type=float, default=0.)
     parser.add_argument('--leg-upper', type=float, default=.22)
     parser.add_argument('--leg-lower', type=float, default=.42)
     parser.add_argument('--arm-gait', action='store_true', help='drive the two hands with the terrain gait instead of a fixed pose')
