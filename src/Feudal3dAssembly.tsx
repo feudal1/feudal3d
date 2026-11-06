@@ -3248,7 +3248,7 @@ function lockedMoveChannels(s: AssemblySnapshot, selectedId: string, respectMate
 /** 模块重载时把已打开的层级树收起一次，页面上只留「更多」 */
 let closeAsmLevelOnLoad = true;
 
-export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=false, incomingSnapshot, onIncomingConsumed, initialRecentOpen=false, initialPurchasedOpen=false, onLiveSnapshot, onCopyModel, onPasteModel, focusPartId="", onOpenRecorded, otherWindows=[], selfInstance="" }: { onClose: () => void; onOpenPart?: (part: Feudal3dPartHandoff) => void; captureOnOpen?:boolean; incomingSnapshot?: unknown; onIncomingConsumed?: () => void; initialRecentOpen?: boolean; initialPurchasedOpen?: boolean; onLiveSnapshot?: (snapshot: AssemblySnapshot | null) => void; onCopyModel?: () => void; onPasteModel?: () => void; focusPartId?: string; onOpenRecorded?: (session: Feudal3dOpenSession) => void; otherWindows?: Feudal3dLiveWindow[]; selfInstance?: string }) {
+export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=false, incomingSnapshot, onIncomingConsumed, initialRecentOpen=false, initialPurchasedOpen=false, onLiveSnapshot, onCopyModel, onPasteModel, focusPartId="", onOpenRecorded, otherWindows=[], selfInstance="", sketchTo3dOpen=false, onToggleSketchTo3d }: { onClose: () => void; onOpenPart?: (part: Feudal3dPartHandoff) => void; captureOnOpen?:boolean; incomingSnapshot?: unknown; onIncomingConsumed?: () => void; initialRecentOpen?: boolean; initialPurchasedOpen?: boolean; onLiveSnapshot?: (snapshot: AssemblySnapshot | null) => void; onCopyModel?: () => void; onPasteModel?: () => void; focusPartId?: string; onOpenRecorded?: (session: Feudal3dOpenSession) => void; otherWindows?: Feudal3dLiveWindow[]; selfInstance?: string; sketchTo3dOpen?: boolean; onToggleSketchTo3d?: () => void }) {
   const [snapshot, setSnapshot] = useState<AssemblySnapshot | null>(null);
   const [root, setRoot] = useState<THREE.Group | null>(null);
   const [interferenceReport, setInterferenceReport] = useState<(InterferenceCheckResult & { status: "checking" | "complete" | "error"; generatedAt: string; projectName: string; projectPath?: string; checkedComponents?: number; confirmed?: (InterferenceCheckResult["pairs"][number] & { componentAName?: string; componentBName?: string })[]; allowed?: (InterferenceCheckResult["pairs"][number] & { componentAName?: string; componentBName?: string; reason: string; source: string })[] }) | null>(null);
@@ -3829,6 +3829,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       { id: "models", label: modelsOpen ? "关闭模型列表" : "项目模型列表", group: "视图", run: () => setModelsOpen(on => !on) },
       { id: "undo", label: "还原上一步", group: "项目", disabled: busy || history.length === 0, run: () => { void undoStep(); } },
       { id: "redo", label: "恢复上一步", group: "项目", disabled: busy || future.length === 0, run: () => { void redoStep(); } },
+      { id: "sketch-to-3d", label: sketchTo3dOpen ? "关闭手绘转 3D" : "手绘转 3D", group: "项目", run: () => { onToggleSketchTo3d?.(); } },
       { id: "back", label: "返回建模", group: "项目", run: () => onClose() },
       { id: "capture", label: busy ? "读取中…" : "读取 SW 装配", group: "项目", disabled: busy, run: () => { void capture(); } },
       { id: "new-project", label: "新建项目", group: "项目", disabled: busy, run: () => { void createProject(); } },
@@ -3985,7 +3986,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       });
     }
     return registerFeudal3dGamepadMenu("assembly", actions);
-  }, [persp, moveMode, treeOpen, modelsOpen, busy, history.length, future.length, onClose, selected, multiSelectedIds, ghost, snapshot, root, recentOpen, purchasedOpen, arrayOpen, arrayPartIds, arrayAxis, arraySpacing, arrayCount, mateDraft, mateId, measurePlanes, measurePickLines, measureItems.length, multiSelectMode, isolated, ignoreMateConstraints, moveChannel, mateListComponentId, selectedMateIds, hidden, onCopyModel, onPasteModel, onOpenPart, otherWindows, selfInstance, projectFilePath]);
+  }, [persp, moveMode, treeOpen, modelsOpen, busy, history.length, future.length, onClose, selected, multiSelectedIds, ghost, snapshot, root, recentOpen, purchasedOpen, arrayOpen, arrayPartIds, arrayAxis, arraySpacing, arrayCount, mateDraft, mateId, measurePlanes, measurePickLines, measureItems.length, multiSelectMode, isolated, ignoreMateConstraints, moveChannel, mateListComponentId, selectedMateIds, hidden, onCopyModel, onPasteModel, onOpenPart, otherWindows, selfInstance, projectFilePath, sketchTo3dOpen, onToggleSketchTo3d]);
 
   // 接口弹入的项目快照（ZCode POST → server 待办 → Feudal3dPage 轮询 → 这里打开）
   useEffect(() => {
@@ -5262,6 +5263,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
             title="项目 / 模型 / 视图 / 配合"
             hint={[snapshot?.name || "未打开", [projectFilePath, formatFileSize(projectFileSize)].filter(Boolean).join(" · "), message].filter(Boolean).join("\n")}
             items={[
+              { id: "sketch-to-3d", label: sketchTo3dOpen ? "关闭手绘转 3D" : "手绘转 3D", title: "手绘转 3D：白板画封闭外形，AI（或几何回退）拉伸成实体；生成后回到建模查看", primary: sketchTo3dOpen, run: () => { onToggleSketchTo3d?.(); } },
               { id: "new-project", section: "项目", label: "新建项目", title: "新建一个空项目，不覆盖当前已保存的文件", disabled: busy, primary: true, run: () => { void createProject(); } },
               { id: "capture", section: "项目", label: busy ? "读取中…" : "读取 SW 装配", disabled: busy, run: () => { void capture(); } },
               { id: "open", section: "项目", label: "打开项目", disabled: busy, run: () => { void openProjectFromDisk(); } },

@@ -1935,6 +1935,7 @@ export default function Feudal3dPage() {
         eng()?.setWorkspace("solid");
       } },
       { id: "hint", label: hintOpen ? "收起说明" : "操作说明", group: "文件", run: () => setHintOpen((v) => !v) },
+      { id: "more-sketch-to-3d", label: sketchTo3dOpen ? "关闭手绘转 3D" : "手绘转 3D", group: "文件", run: () => { setTopMoreOpen(false); setSketchTo3dOpen((open) => { if (!open) { setPracticeOpen(false); setRefPanelOpen(false); } return !open; }); } },
     );
     if (st.mode === "select" || st.mode === "sketch") {
       actions.push(
@@ -2113,7 +2114,6 @@ export default function Feudal3dPage() {
       { id: "more-step", label: showStep ? "关闭 STEP 预览" : "STEP 预览", group: "文件", run: () => { setTopMoreOpen(false); setShowStep((open) => !open); } },
       { id: "more-draw", label: showDrawing ? "关闭工程图" : "工程图", group: "文件", run: () => { setTopMoreOpen(false); setShowDrawing((open) => !open); } },
       { id: "more-shot", label: "框选截图", group: "文件", run: () => { setTopMoreOpen(false); setShotActive(true); } },
-      { id: "more-sketch-to-3d", label: sketchTo3dOpen ? "关闭手绘转 3D" : "手绘转 3D", group: "文件", run: () => { setTopMoreOpen(false); setSketchTo3dOpen((open) => { if (!open) { setPracticeOpen(false); setRefPanelOpen(false); } return !open; }); } },
       { id: "more-practice", label: practiceOpen ? "关闭每日练习" : "每日练习", group: "文件", run: () => { setTopMoreOpen(false); setPracticeOpen((open) => { if (!open) { setRefPanelOpen(false); setSketchTo3dOpen(false); } return !open; }); } },
       { id: "more-log", label: showLog ? "关闭日志" : "日志", group: "文件", run: () => { setTopMoreOpen(false); setShowLog((open) => !open); } },
       { id: "more-ref-close", label: "关闭参考面板", group: "文件", disabled: !refPanelOpen, run: () => setRefPanelOpen(false) },
@@ -2310,6 +2310,14 @@ export default function Feudal3dPage() {
           focusPartId={openFocusPartId}
           otherWindows={listedWindows}
           selfInstance={selfInstance}
+          sketchTo3dOpen={sketchTo3dOpen}
+          onToggleSketchTo3d={() => {
+            setSketchTo3dOpen((v) => {
+              const next = !v;
+              if (next) { setPracticeOpen(false); setRefPanelOpen(false); }
+              return next;
+            });
+          }}
           onOpenRecorded={(session: Feudal3dOpenSession) => {
             appliedOpenSigRef.current = openSessionProjectSig(session);
             holdDiskReloadRef.current = false;
@@ -2471,6 +2479,22 @@ export default function Feudal3dPage() {
                   </>}
                   <div style={{ height: 1, background: "#e5eaf1", margin: "2px 0" }} />
                   <button type="button" role="menuitem" style={hintOpen ? topMoreItemPrimaryStyle : topMoreItemStyle} title="展开/收起随模式变化的操作说明" onClick={() => { setTopMoreOpen(false); setHintOpen((v) => !v); }}>{hintOpen ? "说明 ✓" : "操作说明"}</button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    style={sketchTo3dOpen ? topMoreItemPrimaryStyle : topMoreItemStyle}
+                    title="手绘转 3D：在白板画封闭外形，AI（或几何回退）拉伸成实体放进当前模型"
+                    onClick={() => {
+                      setTopMoreOpen(false);
+                      setSketchTo3dOpen((v) => {
+                        const next = !v;
+                        if (next) { setPracticeOpen(false); setRefPanelOpen(false); }
+                        return next;
+                      });
+                    }}
+                  >
+                    手绘转 3D{sketchTo3dOpen ? " ✓" : ""}
+                  </button>
                   <button type="button" role="menuitem" style={moreSub === "edit" ? topMoreItemPrimaryStyle : topMoreItemStyle} aria-expanded={moreSub === "edit"} onClick={() => setMoreSub(moreSub === "edit" ? null : "edit")}>编辑{moreSub === "edit" ? "▴" : "▸"}</button>
                   {moreSub === "edit" ? (
                     <div role="group" aria-label="编辑" style={moreSubGroupStyle}>
@@ -2612,22 +2636,6 @@ export default function Feudal3dPage() {
                       })}
                     </div>
                   ) : null}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    style={sketchTo3dOpen ? topMoreItemPrimaryStyle : topMoreItemStyle}
-                    title="手绘转 3D：在白板画封闭外形，AI（或几何回退）拉伸成实体放进当前模型"
-                    onClick={() => {
-                      setTopMoreOpen(false);
-                      setSketchTo3dOpen((v) => {
-                        const next = !v;
-                        if (next) { setPracticeOpen(false); setRefPanelOpen(false); }
-                        return next;
-                      });
-                    }}
-                  >
-                    手绘转 3D{sketchTo3dOpen ? " ✓" : ""}
-                  </button>
                   <button
                     type="button"
                     role="menuitem"
@@ -3268,6 +3276,14 @@ export default function Feudal3dPage() {
       <Feudal3dSketchTo3dPanel
         engine={engineRef.current}
         onClose={() => setSketchTo3dOpen(false)}
+        onGenerated={() => {
+          // 装配盖住建模视图：生成后关掉装配，才能看到新实体
+          if (assemblyOpen) {
+            setRecentOnAssembly(false);
+            setPurchasedOnAssembly(false);
+            setAssemblyOpen(false);
+          }
+        }}
       />
     ) : null}
     </div>

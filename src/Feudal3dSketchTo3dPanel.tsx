@@ -78,9 +78,12 @@ type Tool = "pen" | "erase";
 export default function Feudal3dSketchTo3dPanel({
   engine,
   onClose,
+  onGenerated,
 }: {
   engine: Feudal3dEngine | null;
   onClose: () => void;
+  /** 成功往场景写入实体后回调（装配页可借此回到建模视图） */
+  onGenerated?: () => void;
 }) {
   const [width, setWidth] = useState(initialWidth);
   const [tool, setTool] = useState<Tool>("pen");
@@ -371,6 +374,7 @@ export default function Feudal3dSketchTo3dPanel({
         }
         const n = engine.addExtrudeFromProfiles(fb.map((p) => ({ ...p, depth: depthMm })));
         setStatus(`几何回退：已拉伸 ${n} 个实体（未走 AI）`);
+        if (n > 0) onGenerated?.();
         return;
       }
       const profiles = result.profiles.map((p) => ({
@@ -380,6 +384,7 @@ export default function Feudal3dSketchTo3dPanel({
       const n = engine.addExtrudeFromProfiles(profiles);
       const tag = result.source === "ai" ? `AI${result.model ? ` · ${result.model}` : ""}` : "几何回退";
       setStatus(`${tag}：已生成 ${n} 个实体。${result.message}`);
+      if (n > 0) onGenerated?.();
     } catch (err) {
       setStatus(`生成失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
