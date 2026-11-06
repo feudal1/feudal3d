@@ -63,6 +63,7 @@ def train(args):
                    contact_gait=args.contact_gait,
                    arm_gait=args.arm_gait,
                    mass_scale=args.mass_scale, servo_kp=args.servo_kp,
+                   step_levels=args.step_levels,
                    upper_length=args.leg_upper, lower_length=args.leg_lower)
     try:
         mean = np.clip(mean, low, high)
@@ -125,6 +126,7 @@ def train(args):
                             contact_gait=args.contact_gait,
                             arm_gait=args.arm_gait,
                    mass_scale=args.mass_scale, servo_kp=args.servo_kp,
+                   step_levels=args.step_levels,
                             upper_length=args.leg_upper, lower_length=args.leg_lower)
         try:
             env_morphology = best_candidate[-7:]
@@ -158,6 +160,7 @@ def train(args):
                              contact_gait=args.contact_gait,
                              arm_gait=args.arm_gait,
                    mass_scale=args.mass_scale, servo_kp=args.servo_kp,
+                   step_levels=args.step_levels,
                              upper_length=args.leg_upper, lower_length=args.leg_lower)
         try:
             score, info = score_candidate(video_env, best_candidate, str(video))
@@ -183,6 +186,7 @@ def main():
     parser.add_argument('--sigma-scale', type=float, default=1., help='multiply the initial CEM exploration sigma')
     parser.add_argument('--mass-scale', type=float, default=1.)
     parser.add_argument('--servo-kp', type=float, default=30.)
+    parser.add_argument('--step-levels', type=int, default=1)
     parser.add_argument('--leg-upper', type=float, default=.22)
     parser.add_argument('--leg-lower', type=float, default=.42)
     parser.add_argument('--arm-gait', action='store_true', help='drive the two hands with the terrain gait instead of a fixed pose')
