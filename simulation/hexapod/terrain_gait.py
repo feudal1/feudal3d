@@ -13,6 +13,9 @@ NAMES = ('speed_m_s', 'swing_seconds', 'body_height_m', 'clearance_m',
 # With arm gait the two hands lead the cycle: they reach the highest treads
 # first so the feet can follow onto verified support.
 ARM_ORDER = (0, 3, 6, 7, 1, 4, 2, 5)
+# Arms swing once per two foot cycles: they hold their grip twice as long,
+# which keeps three or more supports loaded while the feet keep stepping.
+ARM_SCHEDULE = (0, 3, 6, 1, 4, 7, 2, 5, 0, 3, 1, 4, 2, 5)
 MEAN = np.array([.045, .65, .32, .055, .95, 1., .045, .015, .7, .03, 0., .13])
 SCALE = np.array([.02, .18, .04, .025, .12, .25, .02, .035, .2, .08, .1, .05])
 LOW = np.array([.012, .25, .22, .025, .7, .35, .012, -.08, 0., -.12, -.18, 0.])
@@ -63,7 +66,7 @@ class TerrainGait:
 
     def order(self):
         if getattr(self.env, 'arm_gait', False):
-            return ARM_ORDER
+            return ARM_SCHEDULE
         return self.order_for(self.env.leg_count)
 
     def __init__(self, env, params, legs):
