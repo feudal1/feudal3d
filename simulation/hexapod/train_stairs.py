@@ -44,7 +44,7 @@ BODY_Z = 0.245
 START_X = -0.45
 
 
-def xml_model(tread: float, rise: float, steps: int, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), mass_scale: float = 1., open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False, upper_length: float = .175, lower_length: float = LOWER, summit_gait: bool = False, contact_gait: bool = False, rear_home_scale: float = .7, slope_home: bool = False, horizontal_scale: float = 1., foot_forward: float = 0., legs_config=None, tread_gap: float = 0., counterweight_mass: float = 0.) -> str:
+def xml_model(tread: float, rise: float, steps: int, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), mass_scale: float = 1., open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False, upper_length: float = .175, lower_length: float = LOWER, summit_gait: bool = False, contact_gait: bool = False, rear_home_scale: float = .7, slope_home: bool = False, horizontal_scale: float = 1., foot_forward: float = 0., legs_config=None, tread_gap: float = 0., counterweight_mass: float = 0., pitch_servo: bool = False) -> str:
     if legs_config is None:
         legs_config = leg_layout(6)
     upper = upper_length*horizontal_scale
@@ -89,13 +89,20 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
     if counterweight_mass > 0:
         counterweight = f'<geom name="counterweight_rail" type="box" size=".14 .008 .008" pos="0 0 .055" mass=".08" rgba=".30 .34 .37 1"/><body name="counterweight_carriage" pos="0 0 .055"><joint name="counterweight_slide" type="slide" axis="1 0 0" range="-.22 .22" damping="8"/><geom name="counterweight" type="box" size=".04 .03 .006" mass="{counterweight_mass:.4g}" rgba=".82 .36 .13 1"/></body>'
         actuators.append('<position name="counterweight_servo" joint="counterweight_slide" kp="500" kv="20" ctrlrange="-.22 .22" forcerange="-35 35"/>')
+    chassis_geoms = (f'<geom name="chassis" type="box" size="{(.22 if len(legs_config) == 8 else .185)*horizontal_scale:.5f} .10 .035" mass="4.2" rgba=".78 .81 .83 1"/>'
+                     '<geom type="box" size=".045 .018 .025" pos=".04 0 .095" mass=".02" rgba=".19 .48 .62 1"/>'
+                     '<geom type="box" size=".03 .03 .025" pos=".04 0 .13" mass=".01" rgba=".82 .36 .13 1"/>')
+    if pitch_servo:
+        chassis_geoms = ('<body name="chassis_pitch" pos="0 0 0"><joint name="chassis_pitch_j" type="hinge" axis="0 1 0" range="-.55 .55" damping=".6"/>'
+                         + chassis_geoms + '</body>')
+        actuators.append('<position name="chassis_pitch_servo" joint="chassis_pitch_j" kp="120" kv="6" ctrlrange="-.55 .55" forcerange="-25 25"/>')
     xml = f'''<mujoco model="hexapod_stairs">
       <compiler angle="radian" autolimits="true"/><option timestep=".003" gravity="0 0 -9.81" integrator="implicitfast"/><size njmax="3000" nconmax="1000"/>
       <default><joint armature=".02"/><geom condim="3" friction=".9 .02 .002" solref=".006 1" solimp=".95 .99 .001"/></default>
       <visual><global offwidth="1280" offheight="800"/><quality shadowsize="2048"/><map znear=".01" zfar="30"/></visual>
       <worldbody><light pos="0 -2 5" dir="0 .3 -1" diffuse=".8 .8 .8"/><camera name="overview" pos="-1.6 -2.6 1.5" xyaxes=".86 -.51 0 .21 .35 .91"/>
       {''.join(terrain)}
-      <body name="torso" pos="-.25 0 {BODY_Z}"><camera name="tracking" pos="-1.1 -2.0 1.1" xyaxes=".86 -.51 0 .21 .35 .91"/><freejoint name="torso_free"/><geom name="chassis" type="box" size="{(.22 if len(legs_config) == 8 else .185)*horizontal_scale:.5f} .10 .035" mass="4.2" rgba=".78 .81 .83 1"/><geom type="box" size=".045 .018 .025" pos=".04 0 .095" mass=".02" rgba=".19 .48 .62 1"/><geom type="box" size=".03 .03 .025" pos=".04 0 .13" mass=".01" rgba=".82 .36 .13 1"/>{counterweight}{''.join(legs)}</body>
+      <body name="torso" pos="-.25 0 {BODY_Z}"><camera name="tracking" pos="-1.1 -2.0 1.1" xyaxes=".86 -.51 0 .21 .35 .91"/><freejoint name="torso_free"/>{chassis_geoms}{counterweight}{''.join(legs)}</body>
       </worldbody><actuator>{''.join(actuators)}</actuator>
     </mujoco>'''
     if mass_scale != 1.:
@@ -108,7 +115,7 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
 
 
 class StairEnv:
-    def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), low_reach_cap: float = .40, torque_weight: float = 1., mass_scale: float = 1., pitch_limit: float = .72, open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False, upper_length: float = .175, lower_length: float = LOWER, summit_gait: bool = False, contact_gait: bool = False, rear_home_scale: float = .7, slope_home: bool = False, horizontal_scale: float = 1., step_levels: int = 1, simultaneous_levels: bool = False, foot_forward: float = 0., leg_count: int = 6, tread_gap: float = 0., counterweight_mass: float = 0., counterweight_x: float = 0., upper_leg_z: float = .08, upper_leg_x: float = .118, arm_upper_length: float = .22, arm_lower_length: float = .42, level_gate: bool = True, arm_gait: bool = False):
+    def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), low_reach_cap: float = .40, torque_weight: float = 1., mass_scale: float = 1., pitch_limit: float = .72, open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False, upper_length: float = .175, lower_length: float = LOWER, summit_gait: bool = False, contact_gait: bool = False, rear_home_scale: float = .7, slope_home: bool = False, horizontal_scale: float = 1., step_levels: int = 1, simultaneous_levels: bool = False, foot_forward: float = 0., leg_count: int = 6, tread_gap: float = 0., counterweight_mass: float = 0., counterweight_x: float = 0., upper_leg_z: float = .08, upper_leg_x: float = .118, arm_upper_length: float = .22, arm_lower_length: float = .42, level_gate: bool = True, arm_gait: bool = False, pitch_servo: bool = False):
         if leg_count not in (6, 8):
             raise ValueError('leg_count must be 6 or 8')
         self.leg_count = leg_count
@@ -120,7 +127,7 @@ class StairEnv:
             raise ValueError('counterweight mass must be nonnegative and x must be within +/-0.14 m')
         self.counterweight_mass = float(counterweight_mass)
         self.counterweight_target = float(counterweight_x)
-        self.model = mujoco.MjModel.from_xml_string(xml_model(tread, rise, steps, landing, efforts, travel, mass_scale, open_risers, foot_friction, servo_kp, hook_feet, upper_length, lower_length, summit_gait, horizontal_scale=horizontal_scale, foot_forward=foot_forward, legs_config=self.leg_config, tread_gap=tread_gap, counterweight_mass=counterweight_mass))
+        self.model = mujoco.MjModel.from_xml_string(xml_model(tread, rise, steps, landing, efforts, travel, mass_scale, open_risers, foot_friction, servo_kp, hook_feet, upper_length, lower_length, summit_gait, horizontal_scale=horizontal_scale, foot_forward=foot_forward, legs_config=self.leg_config, tread_gap=tread_gap, counterweight_mass=counterweight_mass, pitch_servo=pitch_servo))
         self.initial_body_z = BODY_Z - (lower_length-LOWER)*LOWER_VERTICAL/LOWER
         self.upper_length, self.lower_length = upper_length, lower_length
         self.horizontal_scale = horizontal_scale
@@ -175,6 +182,12 @@ class StairEnv:
                                    if counterweight_mass > 0 else None)
         self.counterweight_actuator = (self.model.actuator('counterweight_servo').id
                                        if counterweight_mass > 0 else None)
+        self.chassis_pitch_actuator = (self.model.actuator('chassis_pitch_servo').id
+                                       if pitch_servo else None)
+        self.chassis_pitch_qpos = (self.model.joint('chassis_pitch_j').qposadr[0]
+                                   if pitch_servo else None)
+        self.chassis_pitch_dof = (self.model.joint('chassis_pitch_j').dofadr[0]
+                                  if pitch_servo else None)
         self.foot_ids = np.array([self.model.geom(f"foot{i}").id for i in range(6)])
         self.hand_ids = np.array([self.model.geom(f"hand{i}").id for i in range(6, leg_count)])
         self.all_contact_ids = np.concatenate((self.foot_ids, self.hand_ids))
@@ -324,6 +337,14 @@ class StairEnv:
                             self.data.ctrl[3*i:3*i+3] = [0., *self.hand_pose]
                     if self.counterweight_actuator is not None:
                         self.data.ctrl[self.counterweight_actuator] = self.counterweight_target
+                    if self.chassis_pitch_actuator is not None:
+                        rot = np.empty(9)
+                        mujoco.mju_quat2Mat(rot, self.data.qpos[3:7])
+                        torso_pitch = math.asin(float(np.clip(-rot[6], -1., 1.)))
+                        target = float(np.clip(1.2*torso_pitch, -.55, .55))
+                        self.data.ctrl[self.chassis_pitch_actuator] = float(np.clip(
+                            60.*(target-self.data.qpos[self.chassis_pitch_qpos])
+                            -10.*self.data.qvel[self.chassis_pitch_dof], -.55, .55))
             else:
                 ramp = min(1.0, t / .8)
                 for i, (_, _, _, side, _, _, _) in enumerate(self.leg_config[:6]):
