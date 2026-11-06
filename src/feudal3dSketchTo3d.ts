@@ -11,6 +11,14 @@ export const SKETCH_DIM_COLOR = "#dc2626";
 
 export type SketchStrokeRole = "geom" | "dim";
 
+/** 用户给 AI 的零件类别提示 */
+export type SketchPartKind = "sheet" | "machined";
+
+export const SKETCH_PART_KIND_LABEL: Record<SketchPartKind, string> = {
+  sheet: "钣金件",
+  machined: "机加件",
+};
+
 export type SketchStroke = {
   tool: "pen" | "erase";
   /** 画布像素坐标 [x,y][] */
@@ -228,8 +236,11 @@ export async function requestSketchTo3dAi(args: {
   strokes: SketchStroke[];
   metric: CanvasMetric;
   depthHintMm?: number;
+  /** sheet=钣金件，machined=机加件 */
+  partKind?: SketchPartKind;
 }): Promise<SketchTo3dResult> {
   const depthHint = args.depthHintMm ?? 10;
+  const partKind: SketchPartKind = args.partKind === "machined" ? "machined" : "sheet";
   const geomStrokes = args.strokes.filter((s) => s.tool === "pen" && strokeRoleOf(s) === "geom");
   const dimStrokes = args.strokes.filter((s) => s.tool === "pen" && strokeRoleOf(s) === "dim");
   try {
@@ -248,6 +259,8 @@ export async function requestSketchTo3dAi(args: {
         depthHintMm: depthHint,
         geomColor: SKETCH_GEOM_COLOR,
         dimColor: SKETCH_DIM_COLOR,
+        partKind,
+        partKindLabel: SKETCH_PART_KIND_LABEL[partKind],
       }),
     });
     const data = (await res.json()) as {

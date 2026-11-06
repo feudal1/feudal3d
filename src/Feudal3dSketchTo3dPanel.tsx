@@ -13,14 +13,27 @@ import {
   requestSketchTo3dAi,
   SKETCH_DIM_COLOR,
   SKETCH_GEOM_COLOR,
+  SKETCH_PART_KIND_LABEL,
   strokeRoleOf,
+  type SketchPartKind,
   type SketchStroke,
   type SketchStrokeRole,
 } from "./feudal3dSketchTo3d";
 import { miniBtnStyle, miniPrimaryBtnStyle, miniDangerBtnStyle } from "./feudal3dPanelStyles";
 
 const WIDTH_KEY = "feudal3d.sketchTo3d.width";
+const PART_KIND_KEY = "feudal3d.sketchTo3d.partKind";
 const MIN_W = 300;
+
+function initialPartKind(): SketchPartKind {
+  try {
+    const v = window.localStorage.getItem(PART_KIND_KEY);
+    if (v === "machined" || v === "sheet") return v;
+  } catch {
+    /* ignore */
+  }
+  return "sheet";
+}
 
 function clampWidth(w: number): number {
   const max = Math.max(MIN_W, window.innerWidth - 160);
@@ -94,6 +107,7 @@ export default function Feudal3dSketchTo3dPanel({
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("黑笔「外形」画零件线；红笔「尺寸」标数字/箭头，再点生成 3D");
   const [depthMm, setDepthMm] = useState(10);
+  const [partKind, setPartKind] = useState<SketchPartKind>(initialPartKind);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const strokesRef = useRef<SketchStroke[]>([]);
   const undoStackRef = useRef<SketchStroke[][]>([]);
@@ -371,6 +385,7 @@ export default function Feudal3dSketchTo3dPanel({
         strokes: penStrokes,
         metric,
         depthHintMm: depthMm,
+        partKind,
       });
       if (!result.ok || !result.profiles.length) {
         setStatus(result.message || "没有识别到可用外形。请用黑色「外形」笔封闭画零件，尺寸用红色「尺寸」笔。");
@@ -419,6 +434,14 @@ export default function Feudal3dSketchTo3dPanel({
       /* ignore */
     }
   }, [width]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(PART_KIND_KEY, partKind);
+    } catch {
+      /* ignore */
+    }
+  }, [partKind]);
 
   return (
     <aside style={{ ...panelStyle, width }} aria-label="手绘转 3D">
@@ -484,12 +507,40 @@ export default function Feudal3dSketchTo3dPanel({
           />
           mm
         </label>
+        <span
+          role="group"
+          aria-label="零件类型"
+          title="告诉 AI 这是钣金还是机加，影响折弯/板厚 vs 块料/挖槽的理解"
+          style={{ display: "inline-flex", border: "1px solid #c9d2de", borderRadius: 6, overflow: "hidden" }}
+        >
+          {([
+            ["sheet", "钣金件"],
+            ["machined", "机加件"],
+          ] as const).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              style={{
+                ...miniBtnStyle,
+                border: 0,
+                borderRadius: 0,
+                background: partKind === id ? "#2563eb" : "#fff",
+                color: partKind === id ? "#fff" : "#303133",
+                fontWeight: partKind === id ? 600 : 400,
+              }}
+              aria-pressed={partKind === id}
+              onClick={() => setPartKind(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </span>
         <button
           type="button"
           style={miniPrimaryBtnStyle}
           disabled={busy || !engine}
           onClick={() => void generate()}
-          title="把画板轮廓拉伸成实体，放进当前模型"
+          title={`按「${SKETCH_PART_KIND_LABEL[partKind]}」提示生成实体`}
         >
           {busy ? "生成中…" : "生成 3D"}
         </button>
@@ -516,7 +567,7 @@ export default function Feudal3dSketchTo3dPanel({
         <div style={{ fontSize: 11, color: "#94a3b8", lineHeight: 1.4 }}>
           <b style={{ color: SKETCH_GEOM_COLOR }}>外形</b>（黑）画零件线；
           <b style={{ color: SKETCH_DIM_COLOR }}>尺寸</b>（红）标 60/50/40、箭头、T=4mm、标题。
-          轴测钣金靠视觉模型拆成多块板；无视觉模型时只拉伸黑色封闭外形，不会把红笔尺寸挤成实体。
+          生成前选「钣金件」或「机加件」给 AI 提示。轴测钣金靠视觉模型拆成多块板；无视觉模型时只拉伸黑色封闭外形，不会把红笔尺寸挤成实体。
         </div>
       </div>
     </aside>
