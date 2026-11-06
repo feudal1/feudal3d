@@ -16,18 +16,45 @@ ROOT = Path(__file__).resolve().parent
 DEFAULT_POLICY = ROOT / "runs" / "spider-11step-eightleg-gap20-train-1801.json"
 
 
-def score_candidate(env, candidate, record_path=None):
+def apply_morphology(env, morph, refresh_const=True):
+    env.set_morphology(upper_leg_z=morph[0], upper_leg_x=morph[1],
+                       arm_upper_length=morph[2], arm_lower_length=morph[3],
+                       counterweight_x=morph[4], hand_pose=(morph[5], morph[6]),
+                       refresh_const=refresh_const)
+
+
+def score_candidate(env, candidate, record_path=None, warm=None):
     gait = candidate[:len(STAGE_NAMES)]
-    arm_z, arm_x, arm_upper, arm_lower, counterweight_x, hand_hip, hand_knee = candidate[-7:]
-    env.set_morphology(upper_leg_z=arm_z, upper_leg_x=arm_x,
-                       arm_upper_length=arm_upper, arm_lower_length=arm_lower,
-                       counterweight_x=counterweight_x, hand_pose=(hand_hip, hand_knee))
+    morph = candidate[-7:]
     old_path = env.record_path
     if record_path is not None:
         env.record_path = record_path
-    score, info = env.rollout(gait, terrain=True)
+    if warm is None:
+        apply_morphology(env, morph)
+        score, info = env.rollout(gait, terrain=True)
+    else:
+        warm_params, warm_morph, switch_x = warm
+        apply_morphology(env, warm_morph)
+        score, info = env.rollout(gait, terrain=True, warm=(warm_params, switch_x),
+                                  handoff=lambda: apply_morphology(env, morph, refresh_const=False))
     env.record_path = old_path
     return score, info
+
+
+def load_warm(path):
+    result = json.loads(Path(path).read_text(encoding='utf-8'))
+    params = np.asarray(result['parameters'], dtype=float)
+    if params.shape != (len(STAGE_NAMES),):
+        raise ValueError(f"Warm policy must have {len(STAGE_NAMES)} staged gait parameters")
+    morphology = result.get('morphology', {})
+    morph = np.array([morphology.get('arm_mount_z_m', .08),
+                      morphology.get('arm_mount_x_m', .118),
+                      morphology.get('arm_upper_length_m', .22),
+                      morphology.get('arm_lower_length_m', .42),
+                      morphology.get('counterweight_x_m', 0.),
+                      morphology.get('hand_hip_rad', -.55),
+                      morphology.get('hand_knee_rad', .45)])
+    return params, morph
 
 
 def load_seed(path):
@@ -49,6 +76,10 @@ def load_seed(path):
 def train(args):
     started = time.monotonic()
     seed_result, mean = load_seed(args.resume)
+    warm = None
+    if args.warm_policy:
+        warm_params, warm_morph = load_warm(args.warm_policy)
+        warm = (warm_params, warm_morph, args.warm_x)
     low = np.concatenate((STAGE_LOW, [.035, .025, .14, .22, -.22, -.9, -.8]))
     high = np.concatenate((STAGE_HIGH, [.14, .19, .40, .58, .22, .9, .8]))
     sigma = np.concatenate((STAGE_SCALE*.65, [.025, .035, .045, .06, .075, .25, .25]))*args.sigma_scale
@@ -71,14 +102,14 @@ def train(args):
                    upper_length=args.leg_upper, lower_length=args.leg_lower)
     try:
         mean = np.clip(mean, low, high)
-        best, best_info = score_candidate(env, mean)
+        best, best_info = score_candidate(env, mean, warm=warm)
         best_candidate = mean.copy()
         for generation in range(args.generations):
             candidates = np.clip(rng.normal(mean, sigma, (args.population, len(mean))), low, high)
             candidates[0] = best_candidate
             scored = []
             for candidate in candidates:
-                value, info = score_candidate(env, candidate)
+                value, info = score_candidate(env, candidate, warm=warm)
                 scored.append((value, candidate.copy(), info))
             scored.sort(key=lambda row: row[0], reverse=True)
             elite_count = max(2, args.population//4)
@@ -105,6 +136,8 @@ def train(args):
             'contact_gait': args.contact_gait,
             'arm_gait': args.arm_gait,
             'pitch_limit_rad': args.pitch_limit,
+            'warm_policy': args.warm_policy,
+            'warm_x_m': args.warm_x if args.warm_policy else None,
             'morphology': {'arm_mount_z_m': float(best_candidate[-7]),
                            'arm_mount_x_m': float(best_candidate[-6]),
                            'arm_upper_length_m': float(best_candidate[-5]),
@@ -138,12 +171,7 @@ def train(args):
                    foot_forward=args.foot_forward,
                             upper_length=args.leg_upper, lower_length=args.leg_lower)
         try:
-            env_morphology = best_candidate[-7:]
-            eval_env.set_morphology(upper_leg_z=env_morphology[0], upper_leg_x=env_morphology[1],
-                                    arm_upper_length=env_morphology[2], arm_lower_length=env_morphology[3],
-                                    counterweight_x=env_morphology[4],
-                                    hand_pose=(env_morphology[5], env_morphology[6]))
-            trials = [eval_env.rollout(best_candidate[:len(STAGE_NAMES)], terrain=True)[1]
+            trials = [score_candidate(eval_env, best_candidate, warm=warm)[1]
                       for _ in range(args.trials)]
         finally:
             eval_env.close()
@@ -177,7 +205,7 @@ def train(args):
                    foot_forward=args.foot_forward,
                              upper_length=args.leg_upper, lower_length=args.leg_lower)
         try:
-            score, info = score_candidate(video_env, best_candidate, str(video))
+            score, info = score_candidate(video_env, best_candidate, str(video), warm=warm)
         finally:
             video_env.close()
         result['video'] = str(video.resolve())
@@ -192,6 +220,8 @@ def train(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--warm-policy', help='champion policy JSON that climbs the approach; the candidate takes over past --warm-x')
+    parser.add_argument('--warm-x', type=float, default=.3, help='base x position where the candidate policy takes over')
     parser.add_argument('--resume', default=str(DEFAULT_POLICY))
     parser.add_argument('--counterweight-mass', type=float, default=.5)
     parser.add_argument('--horizontal-scale', type=float, default=1.)
