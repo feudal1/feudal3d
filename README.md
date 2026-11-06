@@ -31,6 +31,8 @@ npm run apk:debug      :: 免签名调试包 android\app\build\outputs\apk\debug
 npm run apk:release    :: 签名发布包 android\app\build\outputs\apk\release\app-release.apk
 ```
 
+- **线上下载**：release 包发布到 `https://feudal.ifree.page/apk/feudal3d.apk`（FTP 传 `htdocs/apk/`，凭据同 IFREE_FTP_USER/PASS；手机浏览器打开链接过完 InfinityFree JS 验证即开始下载）。
+
 - 构建环境：JDK 21（含 javac，本机 `E:\tools\jdk-21`，脚本自动校验）+ Android SDK（本机 `%LOCALAPPDATA%\Android\Sdk`）；Gradle 依赖走阿里云镜像（android/build.gradle）。
 - App 内接口地址：打包脚本自动探测本机局域网 IP 烘进包里（当前 `192.168.1.13:8794`）；手动指定用 `set VITE_CHAT_API_URL=http://<电脑IP>:8794 && npm run apk:debug`（会记住到 android/default-server.txt）。装上后也可在 App 内「接口电脑」切换器随时改 `http://<电脑IP>:8794`（手机与电脑同一局域网）。
 - 手机本地存储实现在 `src/feudal3dLocalStore.ts`（IndexedDB，最多 200 个项目），读写与同步语义见 `src/feudal3dProjectFile.ts`。
