@@ -87,8 +87,8 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
             actuators.append(f'<position name="leg{i}_{joint}_servo" joint="leg{i}_{joint}_j" kp="{servo_kp:.3g}" kv="2.5" ctrlrange="{-span} {span}" forcerange="{-effort} {effort}"/>')
     counterweight = ''
     if counterweight_mass > 0:
-        counterweight = f'<geom name="counterweight_rail" type="box" size=".14 .008 .008" pos="0 0 .055" mass=".08" rgba=".30 .34 .37 1"/><body name="counterweight_carriage" pos="0 0 .055"><joint name="counterweight_slide" type="slide" axis="1 0 0" range="-.14 .14" damping="8"/><geom name="counterweight" type="box" size=".04 .03 .006" mass="{counterweight_mass:.4g}" rgba=".82 .36 .13 1"/></body>'
-        actuators.append('<position name="counterweight_servo" joint="counterweight_slide" kp="500" kv="20" ctrlrange="-.14 .14" forcerange="-35 35"/>')
+        counterweight = f'<geom name="counterweight_rail" type="box" size=".14 .008 .008" pos="0 0 .055" mass=".08" rgba=".30 .34 .37 1"/><body name="counterweight_carriage" pos="0 0 .055"><joint name="counterweight_slide" type="slide" axis="1 0 0" range="-.22 .22" damping="8"/><geom name="counterweight" type="box" size=".04 .03 .006" mass="{counterweight_mass:.4g}" rgba=".82 .36 .13 1"/></body>'
+        actuators.append('<position name="counterweight_servo" joint="counterweight_slide" kp="500" kv="20" ctrlrange="-.22 .22" forcerange="-35 35"/>')
     xml = f'''<mujoco model="hexapod_stairs">
       <compiler angle="radian" autolimits="true"/><option timestep=".003" gravity="0 0 -9.81" integrator="implicitfast"/><size njmax="3000" nconmax="1000"/>
       <default><joint armature=".02"/><geom condim="3" friction=".9 .02 .002" solref=".006 1" solimp=".95 .99 .001"/></default>
@@ -116,7 +116,7 @@ class StairEnv:
         self.arm_upper_length, self.arm_lower_length = float(arm_upper_length), float(arm_lower_length)
         self.hand_pose = (-.55, .45)
         self.leg_config = leg_layout(leg_count, upper_leg_z, upper_leg_x, arm_upper_length, arm_lower_length)
-        if counterweight_mass < 0 or not -.14 <= counterweight_x <= .14:
+        if counterweight_mass < 0 or not -.22 <= counterweight_x <= .22:
             raise ValueError('counterweight mass must be nonnegative and x must be within +/-0.14 m')
         self.counterweight_mass = float(counterweight_mass)
         self.counterweight_target = float(counterweight_x)
@@ -252,7 +252,7 @@ class StairEnv:
                             break
                 mujoco.mj_setConst(self.model, self.data)
         if counterweight_x is not None:
-            if not -.14 <= counterweight_x <= .14:
+            if not -.22 <= counterweight_x <= .22:
                 raise ValueError('counterweight x must be within +/-0.14 m')
             self.counterweight_target = float(counterweight_x)
 

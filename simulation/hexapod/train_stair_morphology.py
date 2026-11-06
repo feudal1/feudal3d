@@ -49,8 +49,8 @@ def load_seed(path):
 def train(args):
     started = time.monotonic()
     seed_result, mean = load_seed(args.resume)
-    low = np.concatenate((STAGE_LOW, [.035, .025, .14, .22, -.14, -.9, -.8]))
-    high = np.concatenate((STAGE_HIGH, [.14, .19, .40, .58, .14, .9, .8]))
+    low = np.concatenate((STAGE_LOW, [.035, .025, .14, .22, -.22, -.9, -.8]))
+    high = np.concatenate((STAGE_HIGH, [.14, .19, .40, .58, .22, .9, .8]))
     sigma = np.concatenate((STAGE_SCALE*.65, [.025, .035, .045, .06, .075, .25, .25]))*args.sigma_scale
     rng = np.random.default_rng(args.seed)
     history = []
