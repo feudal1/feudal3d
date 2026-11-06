@@ -5948,14 +5948,17 @@ export class Feudal3dEngine {
 
 
   /**
-   * 手绘转 3D：按草图平面 mm 轮廓在「上视基准面」上追加拉伸实体。
-   * loops[0]=外轮廓，其后为孔；不覆盖现有模型。
+   * 手绘转 3D：按轮廓追加拉伸实体。
+   * plane: top（上视）/ front（前视）/ right（右视）；origin 为草图原点世界坐标。
+   * 钣金 L 形可输出两块不同 plane 的矩形板。
    */
   addExtrudeFromProfiles(
     profiles: Array<{
       name?: string;
       loops: Array<Array<{ x: number; y: number } | [number, number]>>;
       depth: number;
+      plane?: "top" | "front" | "right";
+      origin?: [number, number, number];
     }>,
   ): number {
     if (!profiles.length) {
@@ -5963,14 +5966,43 @@ export class Feudal3dEngine {
       return 0;
     }
     if (this.mode !== "select") this.backToSelectHard();
-    const planeDef = ORIGIN_PLANES[0];
-    const origin = new THREE.Vector3(0, 0, 0);
-    const xAxis = planeDef.x.clone();
-    const yAxis = planeDef.y.clone();
-    const normal = planeDef.n.clone();
+    const frameOf = (plane: "top" | "front" | "right") => {
+      if (plane === "front") {
+        return {
+          hostName: "前视基准面",
+          xAxis: new THREE.Vector3(1, 0, 0),
+          yAxis: new THREE.Vector3(0, 1, 0),
+          normal: new THREE.Vector3(0, 0, 1),
+        };
+      }
+      if (plane === "right") {
+        return {
+          hostName: "右视基准面",
+          xAxis: new THREE.Vector3(0, 0, -1),
+          yAxis: new THREE.Vector3(0, 1, 0),
+          normal: new THREE.Vector3(1, 0, 0),
+        };
+      }
+      return {
+        hostName: "上视基准面",
+        xAxis: ORIGIN_PLANES[0].x.clone(),
+        yAxis: ORIGIN_PLANES[0].y.clone(),
+        normal: ORIGIN_PLANES[0].n.clone(),
+      };
+    };
     let added = 0;
     for (const profile of profiles) {
       const depth = clampSize(Number(profile.depth) || 10);
+      const planeId = profile.plane === "front" || profile.plane === "right" ? profile.plane : "top";
+      const frame = frameOf(planeId);
+      const origin = new THREE.Vector3(
+        Number(profile.origin?.[0]) || 0,
+        Number(profile.origin?.[1]) || 0,
+        Number(profile.origin?.[2]) || 0,
+      );
+      const xAxis = frame.xAxis.clone();
+      const yAxis = frame.yAxis.clone();
+      const normal = frame.normal.clone();
       const loopsVec: THREE.Vector2[][] = [];
       for (const loop of profile.loops || []) {
         const pts: THREE.Vector2[] = [];
@@ -6032,7 +6064,7 @@ export class Feudal3dEngine {
         sketchLoops: loopsVec.length > 1 ? loopsVec.map((l) => l.map((v) => v.clone())) : null,
         fillets: [],
         sketchOn: {
-          hostName: "上视基准面",
+          hostName: frame.hostName,
           plane: {
             origin: origin.clone(),
             xAxis: xAxis.clone(),

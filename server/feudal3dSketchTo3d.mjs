@@ -1,7 +1,7 @@
 /**
  * POST /api/feudal3d-sketch-to-3d
- * 把手绘 PNG（data URL）发给视觉兼容的 OpenAI /v1/chat/completions，
- * 要求返回封闭轮廓 JSON；失败时让前端走笔画几何回退。
+ * 工程手绘 → 视觉模型 → CAD 轮廓 JSON。
+ * 红笔/尺寸标注不是外形；轴测钣金要拆成多块板。
  */
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -23,26 +23,74 @@ function dataUrlToRaw(dataUrl) {
   return { mime, base64, url: s.startsWith("data:") ? s : `data:${mime};base64,${base64}` };
 }
 
-const SYSTEM = `你是机械 CAD 助手。用户给你一张手绘零件俯视图（上视）。
-请识别封闭外形，输出 JSON（不要 markdown 解释）：
+const SYSTEM = `你是机械 CAD / 钣金助手。用户给你一张**工程手绘草图**（可能是俯视、轴测/立体示意，或钣金展开示意），不是 logo，也不是要整页涂鸦原样挤出。
+
+## 绝对不要当外形的东西
+- 手写标题（如「1 钣金件」「镀金件」）、零件名
+- 尺寸数字（60、50、40…）、尺寸界线、箭头、延伸线
+- 厚度/板厚备注：T=4mm、t=2、厚度 3 等
+- 红色笔迹（约定：红=尺寸/注释；黑/深色=零件外形）。即使全是同色，也要用视觉把文字/箭头与零件轮廓分开。
+
+## 你要理解的是「零件意图」
+- 若画的是 **L 形角钢 / 折弯钣金**（立体示意两块板成直角）：输出 **两块矩形板**（立板 + 底板），用手写尺寸做长宽，用 T=/厚度做板厚，**不要**把轴测线框、尺寸箭头整页挤成一块带怪孔的平板。
+- 例：高 60、底边 50、宽度 40、T=4mm 的 L 钣金 → 两块板：
+  1) 底板 plane:"top"：40×50 矩形，depth=4
+  2) 立板 plane:"front"：40×60 矩形，depth=4，origin 接到底板折边
+- 若是真正的平面封闭外形（俯视垫片、法兰）：一块轮廓 + 厚度即可。
+- 面板里的「深度」只是**没有写厚度时的备选**；有 T=/厚度文字时以文字为准。
+
+## 坐标系（世界 mm，右手，Y 向上）
+- plane "top"（上视）：草图 UV→世界 (u, 0, -v)，法向 +Y，depth 沿 +Y
+- plane "front"（前视）：草图 UV→世界 (u, v, 0)，法向 +Z，depth 沿 +Z
+- plane "right"（右视）：草图 UV→世界 (0, v, -u)，法向 +X，depth 沿 +X
+- origin 为该板草图原点的世界坐标 [x,y,z]；缺省 [0,0,0]
+- loops 坐标是**该板真实尺寸 mm**（用图上标注），不是像素。loops[0] 外轮廓，其后为孔。
+
+## 只输出 JSON（不要 markdown）
 {
   "profiles": [
     {
-      "name": "零件名",
-      "loops": [ [[x,y], [x,y], ...], ... ],
-      "depth": 10,
+      "name": "底板",
+      "plane": "top",
+      "origin": [0, 0, 0],
+      "loops": [[[0,0],[50,0],[50,40],[0,40]]],
+      "depth": 4,
+      "op": "extrude"
+    },
+    {
+      "name": "立板",
+      "plane": "front",
+      "origin": [0, 0, 0],
+      "loops": [[[0,0],[40,0],[40,60],[0,60]]],
+      "depth": 4,
       "op": "extrude"
     }
-  ]
-}
-坐标系：原点在图像中心，X 向右，Y 向上，单位 mm。
-loops[0] 为外轮廓（逆时针优先），其后为孔。
-depth 为拉伸高度 mm（实心零件常见 5~30）。
-只输出 JSON。`;
+  ],
+  "notes": "L形钣金，T=4，略述读到的尺寸"
+}`;
 
-function buildUserPrompt({ widthPx, heightPx, spanMm, depthHintMm }) {
-  return `画布约 ${widthPx}×${heightPx} 像素，映射到约 ${spanMm} mm（较长边）。
-请按毫米给出封闭轮廓；若看不清尺寸，外轮廓包络大约落在 ±${(spanMm / 2).toFixed(0)} mm 内，深度可用 ${depthHintMm} mm。`;
+function buildUserPrompt({ widthPx, heightPx, spanMm, depthHintMm, geomStrokeCount, dimStrokeCount, geomColor, dimColor }) {
+  return `画布约 ${widthPx}×${heightPx} px。
+外形笔颜色 ${geomColor || "#1e293b"}（约 ${geomStrokeCount ?? "?"} 笔），尺寸/注释笔 ${dimColor || "#dc2626"}（约 ${dimStrokeCount ?? "?"} 笔）。
+面板深度备选 ${depthHintMm} mm（仅当图上没有 T=/厚度时使用）。
+请按工程图意图重建零件；尺寸数字与红笔不是外形。若是 L 形钣金立体示意，输出两块互相垂直的板，不要挤成一张怪平板。`;
+}
+
+function parsePlane(raw) {
+  const s = String(raw || "").toLowerCase();
+  if (s === "top" || s === "上视" || s === "xz") return "top";
+  if (s === "front" || s === "前视") return "front";
+  if (s === "right" || s === "右视") return "right";
+  return "top";
+}
+
+function parseOrigin(raw) {
+  if (!Array.isArray(raw) || raw.length < 3) return undefined;
+  const x = Number(raw[0]);
+  const y = Number(raw[1]);
+  const z = Number(raw[2]);
+  if (![x, y, z].every(Number.isFinite)) return undefined;
+  return [x, y, z];
 }
 
 function parseProfilesFromText(text, extractJson) {
@@ -74,16 +122,15 @@ function parseProfilesFromText(text, extractJson) {
     profiles.push({
       name: typeof item.name === "string" ? item.name : undefined,
       loops,
-      depth: Math.max(0.5, Math.min(500, Number(item.depth) || 10)),
+      depth: Math.max(0.5, Math.min(500, Number(item.depth) || Number(item.thickness) || 10)),
       op: item.op === "revolve" ? "revolve" : "extrude",
+      plane: parsePlane(item.plane),
+      origin: parseOrigin(item.origin),
     });
   }
   return profiles;
 }
 
-/**
- * @returns {Promise<{ handled: boolean }>}
- */
 export async function handleFeudal3dSketchTo3d(req, res, json) {
   if (req.method !== "POST") {
     json(res, 405, { ok: false, error: "只用 POST" });
@@ -119,11 +166,19 @@ export async function handleFeudal3dSketchTo3d(req, res, json) {
   const spanMm = Math.max(10, Number(body.spanMm) || 100);
   const depthHintMm = Math.max(0.5, Number(body.depthHintMm) || 10);
   const { url: imageUrl, base64 } = dataUrlToRaw(imageDataUrl);
-  const user = buildUserPrompt({ widthPx, heightPx, spanMm, depthHintMm });
+  const user = buildUserPrompt({
+    widthPx,
+    heightPx,
+    spanMm,
+    depthHintMm,
+    geomStrokeCount: body.geomStrokeCount,
+    dimStrokeCount: body.dimStrokeCount,
+    geomColor: body.geomColor,
+    dimColor: body.dimColor,
+  });
 
   const errors = [];
 
-  // 1) 模型设置里钉的 Ollama（可为 VL）；文本模型会失败，继续回退
   try {
     const { resolveSelection, getOllamaBase, ollamaChatUrl } = await importTs("modelSettings.mjs");
     const { extractJson } = await importTs("kaoyanQuiz.mjs");
@@ -148,8 +203,8 @@ export async function handleFeudal3dSketchTo3d(req, res, json) {
                 ],
               },
             ],
-            temperature: 0.2,
-            max_tokens: 4000,
+            temperature: 0.15,
+            max_tokens: 5000,
             stream: false,
           }),
         });
@@ -164,7 +219,7 @@ export async function handleFeudal3dSketchTo3d(req, res, json) {
           ok: true,
           profiles,
           model: `ollama:${sel.model}`,
-          message: `已用本地 Ollama（${sel.model}）识别 ${profiles.length} 个轮廓`,
+          message: `已用本地 Ollama（${sel.model}）识别 ${profiles.length} 个板/实体`,
         });
         return true;
       } catch (e) {
@@ -175,7 +230,6 @@ export async function handleFeudal3dSketchTo3d(req, res, json) {
     errors.push(`modelSettings: ${e?.message || e}`);
   }
 
-  // 2) 出题视觉链 / chatWithFallback（带图）
   try {
     const { chatWithFallback, extractJson } = await importTs("kaoyanQuiz.mjs");
     const { resolveSelection } = await importTs("modelSettings.mjs");
@@ -185,7 +239,7 @@ export async function handleFeudal3dSketchTo3d(req, res, json) {
       user,
       images: [imageUrl],
       modelSel,
-      extraBody: { temperature: 0.2, max_tokens: 4000 },
+      extraBody: { temperature: 0.15, max_tokens: 5000 },
     });
     const profiles = parseProfilesFromText(content, extractJson);
     if (!profiles.length) throw new Error("视觉链返回无法解析为轮廓");
@@ -193,14 +247,13 @@ export async function handleFeudal3dSketchTo3d(req, res, json) {
       ok: true,
       profiles,
       model: String(model || ""),
-      message: `已用视觉模型识别 ${profiles.length} 个轮廓`,
+      message: `已用视觉模型识别 ${profiles.length} 个板/实体`,
     });
     return true;
   } catch (e) {
     errors.push(`chatWithFallback: ${e?.message || e}`);
   }
 
-  // 3) 智谱 GLM 看图
   try {
     const { glmLookAtImage } = await importTs("glmVision.mjs");
     const { extractJson } = await importTs("kaoyanQuiz.mjs");
@@ -215,7 +268,7 @@ export async function handleFeudal3dSketchTo3d(req, res, json) {
       ok: true,
       profiles,
       model: String(model || "glm"),
-      message: `已用 GLM 识别 ${profiles.length} 个轮廓`,
+      message: `已用 GLM 识别 ${profiles.length} 个板/实体`,
     });
     return true;
   } catch (e) {
@@ -225,7 +278,7 @@ export async function handleFeudal3dSketchTo3d(req, res, json) {
   json(res, 502, {
     ok: false,
     error: `没有可用的视觉模型：${errors.slice(0, 3).join(" | ")}`,
-    message: "请在「模型设置」配置可看图的本地 VL 模型，或配置智谱 GLM Key。前端将尝试按笔画几何拉伸。",
+    message: "请配置可看图的 VL 模型。前端只会用黑色「外形」封闭线做几何回退，不会把尺寸箭头挤成实体。",
   });
   return true;
 }

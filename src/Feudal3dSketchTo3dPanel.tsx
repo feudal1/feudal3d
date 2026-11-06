@@ -10,9 +10,12 @@ import {
 import type { Feudal3dEngine } from "./feudal3dEngine";
 import {
   canvasMetric,
-  profilesFromStrokes,
   requestSketchTo3dAi,
+  SKETCH_DIM_COLOR,
+  SKETCH_GEOM_COLOR,
+  strokeRoleOf,
   type SketchStroke,
+  type SketchStrokeRole,
 } from "./feudal3dSketchTo3d";
 import { miniBtnStyle, miniPrimaryBtnStyle, miniDangerBtnStyle } from "./feudal3dPanelStyles";
 
@@ -87,8 +90,9 @@ export default function Feudal3dSketchTo3dPanel({
 }) {
   const [width, setWidth] = useState(initialWidth);
   const [tool, setTool] = useState<Tool>("pen");
+  const [penRole, setPenRole] = useState<SketchStrokeRole>("geom");
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState("在白板上画封闭外形，再点「生成 3D」");
+  const [status, setStatus] = useState("黑笔「外形」画零件线；红笔「尺寸」标数字/箭头，再点生成 3D");
   const [depthMm, setDepthMm] = useState(10);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const strokesRef = useRef<SketchStroke[]>([]);
@@ -156,8 +160,9 @@ export default function Feudal3dSketchTo3dPanel({
         ctx.lineWidth = 18;
       } else {
         ctx.globalCompositeOperation = "source-over";
-        ctx.strokeStyle = "#1e293b";
-        ctx.lineWidth = 2.4;
+        const role = strokeRoleOf(s);
+        ctx.strokeStyle = s.color || (role === "dim" ? SKETCH_DIM_COLOR : SKETCH_GEOM_COLOR);
+        ctx.lineWidth = role === "dim" ? 1.8 : 2.4;
       }
       ctx.moveTo(s.pts[0][0], s.pts[0][1]);
       for (let i = 1; i < s.pts.length; i++) ctx.lineTo(s.pts[i][0], s.pts[i][1]);
@@ -182,7 +187,7 @@ export default function Feudal3dSketchTo3dPanel({
   }, []);
 
   const pushUndo = () => {
-    undoStackRef.current.push(strokesRef.current.map((s) => ({ ...s, pts: s.pts.map((p) => [...p]) })));
+    undoStackRef.current.push(strokesRef.current.map((s) => ({ ...s, pts: s.pts.map((p) => [...p] as number[]) })));
     if (undoStackRef.current.length > 40) undoStackRef.current.shift();
   };
 
@@ -195,7 +200,8 @@ export default function Feudal3dSketchTo3dPanel({
     if (busy) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const [x, y] = localPoint(e);
-    drawingRef.current = { tool, pts: [[x, y]] };
+    const color = penRole === "dim" ? SKETCH_DIM_COLOR : SKETCH_GEOM_COLOR;
+    drawingRef.current = { tool, pts: [[x, y]], color, role: tool === "pen" ? penRole : "geom" };
     setTick((t) => t + 1);
   };
 
@@ -252,12 +258,13 @@ export default function Feudal3dSketchTo3dPanel({
       const b = bgBoxRef.current;
       ctx.drawImage(bgImageRef.current, b.ox, b.oy, b.dw, b.dh);
     }
-    ctx.strokeStyle = "#1e293b";
-    ctx.lineWidth = 2.4;
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     for (const s of strokesRef.current) {
       if (s.tool !== "pen" || s.pts.length < 2) continue;
+      const role = strokeRoleOf(s);
+      ctx.strokeStyle = s.color || (role === "dim" ? SKETCH_DIM_COLOR : SKETCH_GEOM_COLOR);
+      ctx.lineWidth = role === "dim" ? 1.8 : 2.4;
       ctx.beginPath();
       ctx.moveTo(s.pts[0][0], s.pts[0][1]);
       for (let i = 1; i < s.pts.length; i++) ctx.lineTo(s.pts[i][0], s.pts[i][1]);
@@ -327,7 +334,7 @@ export default function Feudal3dSketchTo3dPanel({
           const cy = edge.reduce((s, p) => s + p[1], 0) / edge.length;
           edge.sort((a, b) => Math.atan2(a[1] - cy, a[0] - cx) - Math.atan2(b[1] - cy, b[0] - cx));
           pushUndo();
-          strokesRef.current = [...strokesRef.current, { tool: "pen", pts: edge }];
+          strokesRef.current = [...strokesRef.current, { tool: "pen", pts: edge, color: SKETCH_GEOM_COLOR, role: "geom" }];
         }
       }
       setStatus(`已导入「${file.name}」。可再描一笔修正，然后点「生成 3D」`);
@@ -366,15 +373,7 @@ export default function Feudal3dSketchTo3dPanel({
         depthHintMm: depthMm,
       });
       if (!result.ok || !result.profiles.length) {
-        // 再试一次纯几何
-        const fb = profilesFromStrokes(penStrokes, metric, depthMm);
-        if (!fb.length) {
-          setStatus(result.message || "没有识别到封闭轮廓");
-          return;
-        }
-        const n = engine.addExtrudeFromProfiles(fb.map((p) => ({ ...p, depth: depthMm })));
-        setStatus(`几何回退：已拉伸 ${n} 个实体（未走 AI）`);
-        if (n > 0) onGenerated?.();
+        setStatus(result.message || "没有识别到可用外形。请用黑色「外形」笔封闭画零件，尺寸用红色「尺寸」笔。");
         return;
       }
       const profiles = result.profiles.map((p) => ({
@@ -433,10 +432,21 @@ export default function Feudal3dSketchTo3dPanel({
       <div style={toolRowStyle}>
         <button
           type="button"
-          style={tool === "pen" ? miniPrimaryBtnStyle : miniBtnStyle}
-          onClick={() => setTool("pen")}
+          style={tool === "pen" && penRole === "geom" ? miniPrimaryBtnStyle : miniBtnStyle}
+          title="黑色：零件外形/轮廓（会被拉伸）"
+          onClick={() => { setTool("pen"); setPenRole("geom"); }}
         >
-          笔
+          <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: 99, background: SKETCH_GEOM_COLOR, marginRight: 4 }} />
+          外形
+        </button>
+        <button
+          type="button"
+          style={tool === "pen" && penRole === "dim" ? { ...miniPrimaryBtnStyle, background: "#dc2626", borderColor: "#dc2626" } : miniBtnStyle}
+          title="红色：尺寸数字、箭头、T=厚度、标题（不当外形）"
+          onClick={() => { setTool("pen"); setPenRole("dim"); }}
+        >
+          <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: 99, background: SKETCH_DIM_COLOR, marginRight: 4 }} />
+          尺寸
         </button>
         <button
           type="button"
@@ -461,7 +471,7 @@ export default function Feudal3dSketchTo3dPanel({
           hidden
           onChange={(e) => void onUpload(e)}
         />
-        <label style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, color: "#475569" }}>
+        <label style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, color: "#475569" }} title="图上没写 T=/厚度时才用这个备选深度">
           深度
           <input
             type="number"
@@ -504,7 +514,9 @@ export default function Feudal3dSketchTo3dPanel({
         />
         <div style={{ fontSize: 12, color: "#64748b", lineHeight: 1.45 }}>{status}</div>
         <div style={{ fontSize: 11, color: "#94a3b8", lineHeight: 1.4 }}>
-          画布中心 = 原点，网格仅作参考。优先用可看图的视觉模型（「模型设置」里配 Ollama VL 或智谱 GLM）；没有视觉模型时会按笔画自动闭合拉伸。
+          <b style={{ color: SKETCH_GEOM_COLOR }}>外形</b>（黑）画零件线；
+          <b style={{ color: SKETCH_DIM_COLOR }}>尺寸</b>（红）标 60/50/40、箭头、T=4mm、标题。
+          轴测钣金靠视觉模型拆成多块板；无视觉模型时只拉伸黑色封闭外形，不会把红笔尺寸挤成实体。
         </div>
       </div>
     </aside>
