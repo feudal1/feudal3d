@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
 import { casWrite } from "./revStore.mjs";
 import { handleFeudalExact } from "./feudal-exact-proxy.mjs";
+import { handleFeudal3dSketchTo3d } from "./feudal3dSketchTo3d.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const execFileAsync = promisify(execFile);
@@ -890,6 +891,9 @@ export async function handleFeudal3dApi(req, res) {
     }
     if (feudal3dPath === "/api/feudal3d-sketch-log") {
       return await handleFeudal3dSketchLog(req, res);
+    }
+    if (feudal3dPath === "/api/feudal3d-sketch-to-3d") {
+      return await handleFeudal3dSketchTo3d(req, res, json);
     }
     if (feudal3dUrl.pathname.startsWith("/api/sw-command-bridge")) {
       return await handleSwCommandBridge(req, res, feudal3dUrl);

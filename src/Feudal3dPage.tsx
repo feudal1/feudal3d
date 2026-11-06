@@ -42,6 +42,7 @@ import {
   openRefSitePopup,
 } from "./Feudal3dReferencePanel";
 import Feudal3dDailyPracticePanel from "./Feudal3dDailyPracticePanel";
+import Feudal3dSketchTo3dPanel from "./Feudal3dSketchTo3dPanel";
 import {
   buildFeudal3dClipboardProject,
   copyFeudal3dModelText,
@@ -1227,6 +1228,8 @@ export default function Feudal3dPage() {
   const [moreSub, setMoreSub] = useState<null | "edit" | "create" | "export" | "sites">(null);
   /** 右侧每日练习面板（参考图 + 分步计时） */
   const [practiceOpen, setPracticeOpen] = useState(false);
+  /** 右侧手绘转 3D 面板 */
+  const [sketchTo3dOpen, setSketchTo3dOpen] = useState(false);
   /** 关闭/打开面板时持久化，刷新后保持状态 */
   useEffect(() => {
     try {
@@ -1740,12 +1743,13 @@ export default function Feudal3dPage() {
       if (showDrawing) { setShowDrawing(false); return true; }
       if (showLog) { setShowLog(false); return true; }
       if (shotActive) { setShotActive(false); return true; }
+      if (sketchTo3dOpen) { setSketchTo3dOpen(false); return true; }
       if (practiceOpen) { setPracticeOpen(false); return true; }
       if (refPanelOpen) { setRefPanelOpen(false); return true; }
       if (topMoreOpen) { setTopMoreOpen(false); return true; }
       return false;
     });
-  }, [assemblyOpen, showStep, showDrawing, showLog, shotActive, practiceOpen, refPanelOpen, topMoreOpen]);
+  }, [assemblyOpen, showStep, showDrawing, showLog, shotActive, sketchTo3dOpen, practiceOpen, refPanelOpen, topMoreOpen]);
 
   useEffect(() => {
     if (assemblyOpen || nativePart) return;
@@ -2109,7 +2113,8 @@ export default function Feudal3dPage() {
       { id: "more-step", label: showStep ? "关闭 STEP 预览" : "STEP 预览", group: "文件", run: () => { setTopMoreOpen(false); setShowStep((open) => !open); } },
       { id: "more-draw", label: showDrawing ? "关闭工程图" : "工程图", group: "文件", run: () => { setTopMoreOpen(false); setShowDrawing((open) => !open); } },
       { id: "more-shot", label: "框选截图", group: "文件", run: () => { setTopMoreOpen(false); setShotActive(true); } },
-      { id: "more-practice", label: practiceOpen ? "关闭每日练习" : "每日练习", group: "文件", run: () => { setTopMoreOpen(false); setPracticeOpen((open) => { if (!open) setRefPanelOpen(false); return !open; }); } },
+      { id: "more-sketch-to-3d", label: sketchTo3dOpen ? "关闭手绘转 3D" : "手绘转 3D", group: "文件", run: () => { setTopMoreOpen(false); setSketchTo3dOpen((open) => { if (!open) { setPracticeOpen(false); setRefPanelOpen(false); } return !open; }); } },
+      { id: "more-practice", label: practiceOpen ? "关闭每日练习" : "每日练习", group: "文件", run: () => { setTopMoreOpen(false); setPracticeOpen((open) => { if (!open) { setRefPanelOpen(false); setSketchTo3dOpen(false); } return !open; }); } },
       { id: "more-log", label: showLog ? "关闭日志" : "日志", group: "文件", run: () => { setTopMoreOpen(false); setShowLog((open) => !open); } },
       { id: "more-ref-close", label: "关闭参考面板", group: "文件", disabled: !refPanelOpen, run: () => setRefPanelOpen(false) },
     );
@@ -2186,6 +2191,7 @@ export default function Feudal3dPage() {
     showStep,
     showDrawing,
     showLog,
+    sketchTo3dOpen,
     practiceOpen,
     refPanelOpen,
     refSiteId,
@@ -2361,7 +2367,7 @@ export default function Feudal3dPage() {
       />
       {!assemblyOpen && (
         <Feudal3dViewOrientation
-          suspended={showDrawing || showLog || showStep || shotActive || practiceOpen}
+          suspended={showDrawing || showLog || showStep || shotActive || practiceOpen || sketchTo3dOpen}
           onPick={id => engineRef.current?.alignView(id) ?? false}
         />
       )}
@@ -2609,13 +2615,29 @@ export default function Feudal3dPage() {
                   <button
                     type="button"
                     role="menuitem"
+                    style={sketchTo3dOpen ? topMoreItemPrimaryStyle : topMoreItemStyle}
+                    title="手绘转 3D：在白板画封闭外形，AI（或几何回退）拉伸成实体放进当前模型"
+                    onClick={() => {
+                      setTopMoreOpen(false);
+                      setSketchTo3dOpen((v) => {
+                        const next = !v;
+                        if (next) { setPracticeOpen(false); setRefPanelOpen(false); }
+                        return next;
+                      });
+                    }}
+                  >
+                    手绘转 3D{sketchTo3dOpen ? " ✓" : ""}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
                     style={practiceOpen ? topMoreItemPrimaryStyle : topMoreItemStyle}
                     title="每日练习：右侧参考图 + 分步计时，对照图纸手动建模"
                     onClick={() => {
                       setTopMoreOpen(false);
                       setPracticeOpen((v) => {
                         const next = !v;
-                        if (next) setRefPanelOpen(false);
+                        if (next) { setRefPanelOpen(false); setSketchTo3dOpen(false); }
                         return next;
                       });
                     }}
@@ -3240,6 +3262,12 @@ export default function Feudal3dPage() {
         featureVersion={st.featureVersion}
         features={st.features}
         onClose={() => setPracticeOpen(false)}
+      />
+    ) : null}
+    {sketchTo3dOpen ? (
+      <Feudal3dSketchTo3dPanel
+        engine={engineRef.current}
+        onClose={() => setSketchTo3dOpen(false)}
       />
     ) : null}
     </div>

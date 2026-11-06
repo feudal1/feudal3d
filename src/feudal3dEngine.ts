@@ -5946,6 +5946,124 @@ export class Feudal3dEngine {
     });
   }
 
+
+  /**
+   * 手绘转 3D：按草图平面 mm 轮廓在「上视基准面」上追加拉伸实体。
+   * loops[0]=外轮廓，其后为孔；不覆盖现有模型。
+   */
+  addExtrudeFromProfiles(
+    profiles: Array<{
+      name?: string;
+      loops: Array<Array<{ x: number; y: number } | [number, number]>>;
+      depth: number;
+    }>,
+  ): number {
+    if (!profiles.length) {
+      this.msg("没有可拉伸的轮廓");
+      return 0;
+    }
+    if (this.mode !== "select") this.backToSelectHard();
+    const planeDef = ORIGIN_PLANES[0];
+    const origin = new THREE.Vector3(0, 0, 0);
+    const xAxis = planeDef.x.clone();
+    const yAxis = planeDef.y.clone();
+    const normal = planeDef.n.clone();
+    let added = 0;
+    for (const profile of profiles) {
+      const depth = clampSize(Number(profile.depth) || 10);
+      const loopsVec: THREE.Vector2[][] = [];
+      for (const loop of profile.loops || []) {
+        const pts: THREE.Vector2[] = [];
+        for (const p of loop) {
+          const x = Array.isArray(p) ? Number(p[0]) : Number((p as { x: number }).x);
+          const y = Array.isArray(p) ? Number(p[1]) : Number((p as { y: number }).y);
+          if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+          pts.push(new THREE.Vector2(x, y));
+        }
+        if (pts.length >= 3) {
+          const first = pts[0];
+          const last = pts[pts.length - 1];
+          if (first.distanceTo(last) > 1e-3) pts.push(first.clone());
+          loopsVec.push(pts);
+        }
+      }
+      if (!loopsVec.length) continue;
+      const outer = loopsVec[0];
+      const holes = loopsVec.slice(1);
+      const zAxis = normal.clone();
+      const prism: Prism = {
+        origin: origin.clone().addScaledVector(zAxis, -PRISM_EMBED),
+        xAxis: xAxis.clone(),
+        yAxis: yAxis.clone(),
+        zAxis,
+        depth: depth + PRISM_EMBED,
+      };
+      let geo: THREE.BufferGeometry;
+      try {
+        geo =
+          holes.length || loopsVec.length > 1
+            ? bodyGeometry({
+                type: "extrusion",
+                name: profile.name || "手绘拉伸",
+                origin: prism.origin.toArray(),
+                x: prism.xAxis.toArray(),
+                y: prism.yAxis.toArray(),
+                axis: prism.zAxis.toArray(),
+                depth: prism.depth,
+                loops: loopsVec.map((l) => l.map((p) => [p.x, p.y])),
+              })
+            : extrudePrismGeometry(outer, prism);
+      } catch (err) {
+        this.msg(`轮廓拉伸失败：${err instanceof Error ? err.message : String(err)}`);
+        continue;
+      }
+      const solid = this.addSolid(geo);
+      this.extrudeCount++;
+      const featName = profile.name?.trim() || `手绘拉伸${this.extrudeCount}`;
+      this.features.push({
+        id: this.nextFeatureId++,
+        name: featName,
+        type: "extrude",
+        solid,
+        bbox: this.solidBBox(solid),
+        prism,
+        contourBase: outer.map((v) => v.clone()),
+        contourInner: holes[0] ? holes[0].map((v) => v.clone()) : null,
+        sketchLoops: loopsVec.length > 1 ? loopsVec.map((l) => l.map((v) => v.clone())) : null,
+        fillets: [],
+        sketchOn: {
+          hostName: "上视基准面",
+          plane: {
+            origin: origin.clone(),
+            xAxis: xAxis.clone(),
+            yAxis: yAxis.clone(),
+            normal: normal.clone(),
+            plane: new THREE.Plane().setFromNormalAndCoplanarPoint(normal, origin),
+          },
+          faceBBox: this.solidBBox(solid),
+        },
+        sketchPrim: null,
+        sketchPolygon: outer.map((v) => v.clone()),
+        depth,
+        dir: 1,
+      });
+      added++;
+    }
+    if (!added) {
+      this.msg("没有成功生成实体（轮廓可能自交或太小）");
+      return 0;
+    }
+    this.refreshFeatureHighlight();
+    this.noteFeatureChange();
+    this.updateDims();
+    this.updateSketchObjects();
+    this.fitView();
+    this.msg(`手绘转 3D：已生成 ${added} 个实体`);
+    appendFeudal3dLog("ok", "手绘转 3D", `追加 ${added} 个拉伸特征`);
+    this.emit();
+    return added;
+  }
+
   // ===== 倒圆角（选中面 → 点选边线 → 设半径） =====
 
   /** 进入测量：点选两个平面，显示沿法向的垂直距离 */
