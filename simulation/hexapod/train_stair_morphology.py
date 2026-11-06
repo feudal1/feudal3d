@@ -33,10 +33,15 @@ def score_candidate(env, candidate, record_path=None, warm=None):
         apply_morphology(env, morph)
         score, info = env.rollout(gait, terrain=True)
     else:
-        warm_params, warm_morph, switch_x = warm
-        apply_morphology(env, warm_morph)
-        score, info = env.rollout(gait, terrain=True, warm=(warm_params, switch_x),
-                                  handoff=lambda: apply_morphology(env, morph, refresh_const=False))
+        segments = warm if isinstance(warm, list) else [warm]
+        morphs = [segment[1] for segment in segments] + [morph]
+        apply_morphology(env, morphs[0])
+        chain = [(segment[0], segment[2]) for segment in segments]
+
+        def handoff(index):
+            apply_morphology(env, morphs[index], refresh_const=False)
+
+        score, info = env.rollout(gait, terrain=True, warm=chain, handoff=handoff)
     env.record_path = old_path
     return score, info
 
@@ -78,8 +83,7 @@ def train(args):
     seed_result, mean = load_seed(args.resume)
     warm = None
     if args.warm_policy:
-        warm_params, warm_morph = load_warm(args.warm_policy)
-        warm = (warm_params, warm_morph, args.warm_x)
+        warm = [(*load_warm(path), x) for path, x in zip(args.warm_policy, args.warm_x)]
     low = np.concatenate((STAGE_LOW, [.035, .025, .14, .22, -.22, -.9, -.8]))
     high = np.concatenate((STAGE_HIGH, [.14, .19, .40, .58, .22, .9, .8]))
     sigma = np.concatenate((STAGE_SCALE*.65, [.025, .035, .045, .06, .075, .25, .25]))*args.sigma_scale
@@ -220,8 +224,8 @@ def train(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--warm-policy', help='champion policy JSON that climbs the approach; the candidate takes over past --warm-x')
-    parser.add_argument('--warm-x', type=float, default=.3, help='base x position where the candidate policy takes over')
+    parser.add_argument('--warm-policy', action='append', help='champion policy JSON that climbs the approach prefix; repeat to chain relays, the candidate takes over past the last --warm-x')
+    parser.add_argument('--warm-x', type=float, nargs='+', default=None, help='base x handoff positions, one per --warm-policy (default 0.3)')
     parser.add_argument('--resume', default=str(DEFAULT_POLICY))
     parser.add_argument('--counterweight-mass', type=float, default=.5)
     parser.add_argument('--horizontal-scale', type=float, default=1.)
@@ -250,6 +254,13 @@ def main():
     parser.add_argument('--output', default=str(ROOT/'runs'/'spider-11step-eightleg-morphology-trained.json'))
     parser.add_argument('--video')
     args = parser.parse_args()
+    if args.warm_policy:
+        if args.warm_x is None:
+            if len(args.warm_policy) > 1:
+                parser.error('multiple --warm-policy need explicit --warm-x positions')
+            args.warm_x = [.3]
+        elif len(args.warm_x) != len(args.warm_policy):
+            parser.error('expected one --warm-x per --warm-policy')
     if args.counterweight_mass < 0 or args.generations < 0 or args.population < 4 or args.trials < 1 or not .6 <= args.horizontal_scale <= 1.1 or args.sigma_scale <= 0:
         parser.error('mass must be nonnegative, generations nonnegative, trials positive, population at least 4, and horizontal scale within 0.6-1.1')
     train(args)

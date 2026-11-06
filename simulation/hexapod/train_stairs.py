@@ -279,12 +279,15 @@ class StairEnv:
         expected = (len(STAGE_NAMES) if len(params) == len(STAGE_NAMES) else len(TERRAIN_NAMES)) if terrain else 11
         if params.shape != (expected,) or not np.isfinite(params).all():
             raise ValueError(f'Expected {expected} finite gait parameters')
-        warm_params = switch_x = None
+        warm_segments = []
         if terrain and warm is not None:
-            warm_params, switch_x = warm
-            warm_params = np.asarray(warm_params, dtype=float)
-            if warm_params.shape != params.shape:
-                raise ValueError('warm and candidate policies must have the same parameter count')
+            entries = warm if isinstance(warm, list) else [warm]
+            for entry in entries:
+                warm_params = np.asarray(entry[0], dtype=float)
+                if warm_params.shape != params.shape:
+                    raise ValueError('warm and candidate policies must have the same parameter count')
+                warm_segments.append((warm_params, float(entry[1])))
+            warm_segments.sort(key=lambda seg: seg[1])
         self.model.jnt_range[:] = self.initial_joint_ranges
         self.model.actuator_ctrlrange[:] = self.initial_control_ranges
         self.contact_gait = self.configured_contact_gait
@@ -306,10 +309,10 @@ class StairEnv:
         for _ in range(settle_steps):
             mujoco.mj_step(self.model, self.data)
         start_x = float(self.data.qpos[self.base])
-        warm_gait = ((StagedTerrainGait if len(warm_params) == len(STAGE_NAMES) else TerrainGait)(self, warm_params, self.gait_legs)
-                     if warm_params is not None else None)
-        gait = warm_gait if warm_gait is not None else ((StagedTerrainGait if len(params) == len(STAGE_NAMES) else TerrainGait)(self, params, self.gait_legs) if terrain else None)
-        switched = warm_gait is None
+        chain = [warm_p for warm_p, _ in warm_segments] + [params]
+        active = 0
+        gait = ((StagedTerrainGait if len(chain[0]) == len(STAGE_NAMES) else TerrainGait)(self, chain[0], self.gait_legs)
+                if terrain else None)
         if terrain and self.leg_count == 8 and not self.arm_gait:
             # Keep the two hands extended while the six feet execute the crawl.
             for i in (6, 7):
@@ -342,21 +345,23 @@ class StairEnv:
         for k in range(self.nstep):
             t = k * self.model.opt.timestep
             if terrain:
-                if warm_gait is not None and not switched and self.data.qpos[self.base] > switch_x:
-                    switched = True
+                if warm_segments and active < len(warm_segments) and self.data.qpos[self.base] > warm_segments[active][1]:
+                    active += 1
                     if handoff is not None:
-                        handoff()
-                    fresh = (StagedTerrainGait if len(params) == len(STAGE_NAMES) else TerrainGait)(self, params, self.gait_legs)
+                        handoff(active)
+                    next_params = chain[active]
+                    prev_params = chain[active-1]
+                    fresh = (StagedTerrainGait if len(next_params) == len(STAGE_NAMES) else TerrainGait)(self, next_params, self.gait_legs)
                     for attr in ('reference_x', 'reference_y', 'reference_z', 'pitch',
                                  'slot', 'start', 'target', 'placed_levels', 'active', 'parked', 'feet',
                                  'virtual_time', 'physical_time', 'phase_wait', 'initial_home', 'last_t'):
-                        if hasattr(warm_gait, attr):
-                            setattr(fresh, attr, getattr(warm_gait, attr))
+                        if hasattr(gait, attr):
+                            setattr(fresh, attr, getattr(gait, attr))
                     # home must stay the nominal stance offset from spawn; the
                     # fresh gait would otherwise adopt mid-climb foot offsets.
-                    fresh.home = warm_gait.home.copy()
-                    if warm_params[4]:
-                        fresh.home[:, 1] *= params[4]/warm_params[4]
+                    fresh.home = gait.home.copy()
+                    if prev_params[4]:
+                        fresh.home[:, 1] *= next_params[4]/prev_params[4]
                     # The warm gait mutates env.travel/low_reach_cap/contact_gait
                     # every control step; a fresh staged gait must re-capture the
                     # configured values or it inherits the warm blend offsets.
@@ -364,7 +369,7 @@ class StairEnv:
                         fresh.initial_reach_cap = self.configured_low_reach_cap
                         fresh.maximum_travel = self.configured_travel
                         fresh.stage_contact = self.configured_contact_gait
-                    fresh.last_t = warm_gait.last_t
+                    fresh.last_t = gait.last_t
                     gait = fresh
                 if k % 5 == 0:
                     commands = gait.control(t)
