@@ -55,7 +55,7 @@ def train(args):
     rng = np.random.default_rng(args.seed)
     history = []
     env = StairEnv(.18, .25, 11, args.seconds, landing=.6,
-                   efforts=(6, 15, 15), travel=(.9, .8), low_reach_cap=.65,
+                   efforts=(6, 20, 20), travel=(1.1, 1.0), low_reach_cap=.65,
                    pitch_limit=1.05, open_risers=True, leg_count=8,
                    tread_gap=.02, counterweight_mass=args.counterweight_mass,
                    horizontal_scale=args.horizontal_scale,
@@ -116,7 +116,7 @@ def train(args):
         })
         output.write_text(json.dumps(result, indent=2), encoding='utf-8')
         eval_env = StairEnv(.18, .25, 11, args.eval_seconds, landing=.6,
-                            efforts=(6, 15, 15), travel=(.9, .8), low_reach_cap=.65,
+                            efforts=(6, 20, 20), travel=(1.1, 1.0), low_reach_cap=.65,
                             pitch_limit=1.05, open_risers=True, leg_count=8,
                             tread_gap=.02, counterweight_mass=args.counterweight_mass,
                             horizontal_scale=args.horizontal_scale,
@@ -147,7 +147,7 @@ def train(args):
         video = Path(args.video) if args.video else output.with_suffix('.mp4')
         video.parent.mkdir(parents=True, exist_ok=True)
         video_env = StairEnv(.18, .25, 11, args.video_seconds, record_path=str(video),
-                             landing=.6, efforts=(6, 15, 15), travel=(.9, .8),
+                             landing=.6, efforts=(6, 20, 20), travel=(1.1, 1.0),
                              low_reach_cap=.65, pitch_limit=1.05, open_risers=True,
                              leg_count=8, tread_gap=.02,
                              counterweight_mass=args.counterweight_mass,
