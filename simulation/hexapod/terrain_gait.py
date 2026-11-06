@@ -66,7 +66,7 @@ class TerrainGait:
 
     def order(self):
         if getattr(self.env, 'arm_gait', False):
-            return ARM_SCHEDULE
+            return ARM_ORDER
         return self.order_for(self.env.leg_count)
 
     def __init__(self, env, params, legs):
