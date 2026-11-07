@@ -44,6 +44,23 @@ BODY_Z = 0.245
 START_X = -0.45
 
 
+def _capsule_frame(p0, p1, radius):
+    """geom_pos/quat/size placing a MuJoCo capsule along p0->p1 in body frame."""
+    p0, p1 = np.asarray(p0, float), np.asarray(p1, float)
+    d = p1 - p0
+    half = float(np.linalg.norm(d)) / 2
+    direction = d / max(2 * half, 1e-9)
+    axis = np.cross([0., 0., 1.], direction)
+    norm = float(np.linalg.norm(axis))
+    if norm < 1e-9:
+        quat = np.array([1., 0., 0., 0.])
+    else:
+        angle = math.acos(float(np.clip(direction[2], -1., 1.)))
+        quat = np.empty(4)
+        mujoco.mju_axisAngle2Quat(quat, axis / norm, angle)
+    return (p0 + p1) / 2, quat, np.array([radius, half, 0.])
+
+
 def xml_model(tread: float, rise: float, steps: int, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), mass_scale: float = 1., open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False, upper_length: float = .175, lower_length: float = LOWER, summit_gait: bool = False, contact_gait: bool = False, rear_home_scale: float = .7, slope_home: bool = False, horizontal_scale: float = 1., foot_forward: float = 0., legs_config=None, tread_gap: float = 0., counterweight_mass: float = 0., pitch_servo: bool = False) -> str:
     if legs_config is None:
         legs_config = leg_layout(6)
@@ -65,18 +82,39 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
         leg_lower_horizontal = LOWER_HORIZONTAL * leg_lower / LOWER * horizontal_scale
         leg_lower_vertical = LOWER_VERTICAL * leg_lower / LOWER
         contact_name = f'hand{i}' if i >= 6 else f'foot{i}'
+        arm_strut = arm_vis_upper = arm_vis_lower = ''
+        if i >= 6:
+            s_pos, s_quat, s_size = _capsule_frame((.015, 0., .025),
+                                                 (.060*horizontal_scale-.015, 0., .050), .02)
+            sp = ' '.join(f'{v:.5f}' for v in s_pos)
+            sq = ' '.join(f'{v:.5f}' for v in s_quat)
+            ss = ' '.join(f'{v:.5f}' for v in s_size)
+            arm_strut = (f'<geom name="arm_strut{i}" type="capsule" pos="{sp}" quat="{sq}" '
+                         f'size="{ss}" mass="0" contype="0" conaffinity="0" rgba=".45 .45 .48 1"/>')
+            vu_pos, vu_quat, vu_size = _capsule_frame(
+                (0., 0., 0.), (leg_upper*horizontal_scale, 0., .041), .022)
+            vl_pos, vl_quat, vl_size = _capsule_frame(
+                (0., 0., 0.), (leg_lower_horizontal, 0., leg_lower_vertical), .018)
+            def _vis(tag, pos, quat, size, rgba):
+                p = ' '.join(f'{v:.5f}' for v in pos)
+                q = ' '.join(f'{v:.5f}' for v in quat)
+                s = ' '.join(f'{v:.5f}' for v in size)
+                return (f'<geom name="{tag}" type="capsule" pos="{p}" quat="{q}" size="{s}" '
+                        f'mass="0" contype="0" conaffinity="0" rgba="{rgba}"/>')
+            arm_vis_upper = _vis(f'arm_vis_upper{i}', vu_pos, vu_quat, vu_size, '.25 .31 .36 1')
+            arm_vis_lower = _vis(f'arm_vis_lower{i}', vl_pos, vl_quat, vl_size, '.32 .38 .42 1')
         legs.append(f'''
         <body name="leg{i}_yaw" pos="{x} {y} {-.051+z_offset:.5f}" euler="0 0 {yaw_home:.5f}">
           <joint name="leg{i}_yaw_j" type="hinge" axis="0 0 1" range="-.9 .9" damping=".35"/>
-          <geom type="box" size=".024 .018 .023" mass=".07" rgba=".82 .36 .13 1"/>
+          <geom type="box" size=".024 .018 .023" mass=".07" rgba=".82 .36 .13 1"/>{arm_strut}
           <body name="leg{i}_upper" pos="{.060*horizontal_scale:.5f} 0 .056">
             <joint name="leg{i}_hip_j" type="hinge" axis="0 1 0" range="{-travel[0]} {travel[0]}" damping=".55"/>
             <geom type="box" size=".024 .018 .023" mass=".07" rgba=".82 .36 .13 1"/>
-            <geom type="capsule" fromto="0 0 0 {leg_upper*horizontal_scale:.5f} 0 .04100" size=".022" mass=".18" rgba=".25 .31 .36 1"/>
+            <geom type="capsule" fromto="0 0 0 {leg_upper*horizontal_scale:.5f} 0 .04100" size=".022" mass=".18" rgba="{'.25 .31 .36 0' if i >= 6 else '.25 .31 .36 1'}"/>{arm_vis_upper}
             <body name="leg{i}_lower" pos="{leg_upper*horizontal_scale:.5f} 0 .04100">
               <joint name="leg{i}_knee_j" type="hinge" axis="0 1 0" range="{-travel[1]} {travel[1]}" damping=".5"/>
               <geom type="box" size=".024 .018 .023" mass=".07" rgba=".82 .36 .13 1"/>
-              <geom type="capsule" fromto="0 0 0 {leg_lower_horizontal:.5f} 0 {leg_lower_vertical:.5f}" size=".018" mass=".23" rgba=".32 .38 .42 1"/>
+              <geom type="capsule" fromto="0 0 0 {leg_lower_horizontal:.5f} 0 {leg_lower_vertical:.5f}" size=".018" mass=".23" rgba="{'.32 .38 .42 0' if i >= 6 else '.32 .38 .42 1'}"/>{arm_vis_lower}
               <geom name="{contact_name}" type="sphere" pos="{leg_lower_horizontal:.5f} 0 {leg_lower_vertical:.5f}" size="{'.038' if i >= 6 else '.032'}" mass=".05" friction="{foot_friction:.3g} .02 .002" rgba="{'.89 .60 .18 1' if i >= 6 else '.18 .22 .21 1'}"/>{f'<geom name="foot_pad{i}" type="capsule" fromto="{leg_lower_horizontal:.5f} 0 {leg_lower_vertical:.5f} {leg_lower_horizontal+foot_forward:.5f} 0 {leg_lower_vertical:.5f}" size=".022" mass=".02" friction="{foot_friction:.3g} .02 .002" rgba=".18 .22 .21 1"/>' if foot_forward > 0 and i < 6 else ''}{'<geom name="toe%d" type="sphere" pos="%.5f 0 %.5f" size=".012" mass=".01" friction="%s .02 .002" rgba=".30 .30 .32 1"/>' % (i, leg_lower_horizontal+.026, leg_lower_vertical-.040, '%.3g' % foot_friction) if hook_feet and i < 6 else ''}
             </body>
           </body>
@@ -253,20 +291,47 @@ class StairEnv:
                     lower_body = self.model.body(f'leg{leg_index}_lower').id
                     self.model.body_pos[upper_body, 0] = self.arm_upper_length*self.horizontal_scale
                     self.model.body_pos[lower_body, 0] = self.arm_upper_length*self.horizontal_scale
+                    hs = self.horizontal_scale
                     for geom_id in range(self.model.ngeom):
                         if (self.model.geom_bodyid[geom_id] == upper_body and
                                 self.model.geom_type[geom_id] == mujoco.mjtGeom.mjGEOM_CAPSULE):
                             self.model.geom_size[geom_id, 1] = math.hypot(self.arm_upper_length*self.horizontal_scale, .041)/2
                             break
+                    vis_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM,
+                                              f'arm_vis_upper{leg_index}')
+                    if vis_id >= 0:
+                        vp, vq, vs = _capsule_frame((0., 0., 0.),
+                                                    (self.arm_upper_length*hs, 0., .041), .022)
+                        self.model.geom_pos[vis_id] = vp
+                        self.model.geom_quat[vis_id] = vq
+                        self.model.geom_size[vis_id] = vs
                     lower_length_scale = self.arm_lower_length/LOWER
                     hand = self.model.geom(f'hand{leg_index}').id
-                    self.model.geom_pos[hand, 0] = LOWER_HORIZONTAL*lower_length_scale*self.horizontal_scale
+                    self.model.geom_pos[hand, 0] = LOWER_HORIZONTAL*lower_length_scale*hs
                     self.model.geom_pos[hand, 2] = LOWER_VERTICAL*lower_length_scale
                     for geom_id in range(self.model.ngeom):
                         if (self.model.geom_bodyid[geom_id] == lower_body and
                                 self.model.geom_type[geom_id] == mujoco.mjtGeom.mjGEOM_CAPSULE):
                             self.model.geom_size[geom_id, 1] = self.arm_lower_length/2
                             break
+                    vis_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM,
+                                              f'arm_vis_lower{leg_index}')
+                    if vis_id >= 0:
+                        vp, vq, vs = _capsule_frame(
+                            (0., 0., 0.),
+                            (LOWER_HORIZONTAL*lower_length_scale*hs, 0., LOWER_VERTICAL*lower_length_scale), .018)
+                        self.model.geom_pos[vis_id] = vp
+                        self.model.geom_quat[vis_id] = vq
+                        self.model.geom_size[vis_id] = vs
+                    strut_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM,
+                                                 f'arm_strut{leg_index}')
+                    if strut_id >= 0:
+                        sp, sq, ss = _capsule_frame(
+                            (.015, 0., .025),
+                            (self.arm_upper_length*hs-.015, 0., .050), .02)
+                        self.model.geom_pos[strut_id] = sp
+                        self.model.geom_quat[strut_id] = sq
+                        self.model.geom_size[strut_id] = ss
                 if refresh_const:
                     # mj_setConst mid-rollout corrupts solver/contact state;
                     # callers switching morphology during a rollout must skip it.
@@ -345,6 +410,7 @@ class StairEnv:
         max_support_potential = 0.
         max_lateral = 0.
         max_base_x = start_x
+        max_gated_x = start_x
         force_sum = np.zeros(len(self.qpos))
         force_peak = np.zeros(len(self.qpos))
         force_steps = 0
@@ -439,7 +505,16 @@ class StairEnv:
                     if sum(v >= level for v in levels) >= support_threshold:
                         max_supported_step = max(max_supported_step, level)
                 max_lateral = max(max_lateral, abs(float(self.data.qpos[self.base+1])))
-                max_base_x = max(max_base_x, float(self.data.qpos[self.base]))
+                cur_x = float(self.data.qpos[self.base])
+                max_base_x = max(max_base_x, cur_x)
+                # Height-gated progress: forward distance only counts while the
+                # body sits near the stair height implied by its x position;
+                # lunging low through a gap or tumbling off the stairs earns
+                # no climb credit.
+                cur_z = float(self.data.qpos[self.base+2])
+                expected_z_t = min(max(cur_x, 0.)/self.step_spacing, self.steps)*self.rise
+                if cur_z >= expected_z_t - .4:
+                    max_gated_x = max(max_gated_x, cur_x)
                 feet_x = self.data.geom_xpos[self.foot_ids, 0]
                 hand_supports = sum(v == self.steps for v in hand_levels)
                 feet_on_top = sum(v == self.steps for v in foot_levels)
@@ -522,7 +597,7 @@ class StairEnv:
         score = (x - start_x) + 6 * climb_reward + .2 * min(z, .5) - 1.5 * pitch - 1.5 * roll - max(0, .30-z) * 4 - (3 if fallen else 0)
         if terrain:
             force_mean = force_sum / max(1, force_steps)
-            score = (self.progress_weight*(max_base_x-start_x) + 1.5*max_supported_step + .15*max_feet_on_steps
+            score = (self.progress_weight*(max_gated_x-start_x) + 1.5*max_supported_step + .15*max_feet_on_steps
                      + .8*max_foot_contacts + .2*max_hand_contacts + 2.*max_foot_proximity
                      + .7*min(max(0., z-BODY_Z), self.steps*self.rise)
                      - .7*max_lateral - .6*pitch - .8*roll - (2 if fallen else 0)
@@ -531,11 +606,11 @@ class StairEnv:
             # Penalize forward falls: peak x implies a stair height the final
             # body z must roughly match, otherwise tumbling off the stairs
             # farms free progress_m without climbing.
-            expected_z = min(max(max_base_x, 0.)/self.step_spacing, self.steps)*self.rise
+            expected_z = min(max(max_gated_x, 0.)/self.step_spacing, self.steps)*self.rise
             score -= 2.*max(0., expected_z - z - .5)
         if terrain and (self.summit_gait or len(params) > len(TERRAIN_NAMES)):
             score += 1.2*max_support_potential + .8*sum(self.top_supports().values())/self.leg_count + self.progress_weight*.5*(x-start_x) - (2 if fallen else 0)
-        info = {"progress_m": round(x-start_x, 3), "peak_progress_m": round(max_base_x-start_x, 3), "base_height_m": round(z, 3), "pitch_rad": round(pitch, 3), "roll_rad": round(roll, 3), "max_supported_step": int(max_supported_step), "max_feet_on_steps": int(max_feet_on_steps), "max_foot_contacts": int(max_foot_contacts), "max_hand_contacts": int(max_hand_contacts), "max_foot_proximity": round(max_foot_proximity, 3), "success": bool(max_success_hold >= 3. and not fallen), "top_support_hold_s": round(max_success_hold, 3), "lateral_m": round(float(self.data.qpos[self.base+1]), 3), "support_potential": round(max_support_potential, 3), "sim_seconds": round(time_used, 2), "fallen": bool(fallen)}
+        info = {"progress_m": round(x-start_x, 3), "peak_progress_m": round(max_base_x-start_x, 3), "peak_climb_m": round(max_gated_x-start_x, 3), "base_height_m": round(z, 3), "pitch_rad": round(pitch, 3), "roll_rad": round(roll, 3), "max_supported_step": int(max_supported_step), "max_feet_on_steps": int(max_feet_on_steps), "max_foot_contacts": int(max_foot_contacts), "max_hand_contacts": int(max_hand_contacts), "max_foot_proximity": round(max_foot_proximity, 3), "success": bool(max_success_hold >= 3. and not fallen), "top_support_hold_s": round(max_success_hold, 3), "lateral_m": round(float(self.data.qpos[self.base+1]), 3), "support_potential": round(max_support_potential, 3), "sim_seconds": round(time_used, 2), "fallen": bool(fallen)}
         if terrain:
             info["force_mean_Nm"] = round(float(force_mean.max()), 2)
             info["force_peak_Nm"] = round(float(force_peak.max()), 2)

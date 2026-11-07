@@ -116,7 +116,7 @@ def train(args):
         mean = np.clip(mean, low, high)
         best, best_info = score_candidate(env, mean, warm=warm)
         best_candidate = mean.copy()
-        best_reach = best_info.get('peak_progress_m', best_info['progress_m'])
+        best_reach = best_info.get('peak_climb_m', best_info.get('peak_progress_m', best_info['progress_m']))
         best_reach_candidate, best_reach_info = mean.copy(), best_info
         for generation in range(args.generations):
             candidates = np.clip(rng.normal(mean, sigma, (args.population, len(mean))), low, high)
@@ -132,8 +132,8 @@ def train(args):
             sigma = np.maximum(sigma*.72, np.std(elites, axis=0)+np.concatenate((STAGE_SCALE*.06, [.003, .004, .008, .01, .008, .04, .04])))
             if scored[0][0] > best:
                 best, best_candidate, best_info = scored[0]
-            reach = max(row[2].get('peak_progress_m', row[2]['progress_m']) for row in scored)
-            reach_row = max(scored, key=lambda row: row[2].get('peak_progress_m', row[2]['progress_m']))
+            reach = max(row[2].get('peak_climb_m', row[2].get('peak_progress_m', row[2]['progress_m'])) for row in scored)
+            reach_row = max(scored, key=lambda row: row[2].get('peak_climb_m', row[2].get('peak_progress_m', row[2]['progress_m'])))
             if reach > best_reach:
                 best_reach, best_reach_candidate, best_reach_info = reach, reach_row[1].copy(), reach_row[2]
             history.append({'generation': generation+1, 'best_score': round(float(scored[0][0]), 4),
@@ -173,7 +173,8 @@ def train(args):
                                      'open_risers': True, 'steps': 11},
                          'caveat': 'Simulation search only; geometry, mass and gap assumptions need hardware measurement.'},
             'history': history, 'best_training_rollout': best_info,
-            'best_reach': {'peak_progress_m': best_reach_info.get('peak_progress_m', best_reach_info['progress_m']),
+            'best_reach': {'peak_climb_m': best_reach_info.get('peak_climb_m', best_reach_info.get('peak_progress_m', best_reach_info['progress_m'])),
+                           'peak_progress_m': best_reach_info.get('peak_progress_m', best_reach_info['progress_m']),
                            'progress_m': best_reach_info['progress_m'],
                            'max_supported_step': best_reach_info['max_supported_step'],
                            'parameters': best_reach_candidate[:len(STAGE_NAMES)].tolist(),
