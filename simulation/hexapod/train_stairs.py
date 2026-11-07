@@ -233,7 +233,7 @@ class StairEnv:
             self.upper_leg_x = self.upper_leg_x if upper_leg_x is None else float(upper_leg_x)
             self.arm_upper_length = self.arm_upper_length if arm_upper_length is None else float(arm_upper_length)
             self.arm_lower_length = self.arm_lower_length if arm_lower_length is None else float(arm_lower_length)
-            if not .1 <= self.arm_upper_length <= .4 or not .15 <= self.arm_lower_length <= .6:
+            if not .1 <= self.arm_upper_length <= .55 or not .15 <= self.arm_lower_length <= .8:
                 raise ValueError('arm lengths are outside the supported model range')
             if self.leg_count == 8:
                 self.leg_config = leg_layout(8, self.upper_leg_z, self.upper_leg_x,

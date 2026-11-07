@@ -84,9 +84,9 @@ def train(args):
     warm = None
     if args.warm_policy:
         warm = [(*load_warm(path), x) for path, x in zip(args.warm_policy, args.warm_x)]
-    low = np.concatenate((STAGE_LOW, [.035, .025, .14, .22, -.22, -.9, -.8]))
-    high = np.concatenate((STAGE_HIGH, [.14, .19, .40, .58, .22, .9, .8]))
-    sigma = np.concatenate((STAGE_SCALE*.65, [.025, .035, .045, .06, .075, .25, .25]))*args.sigma_scale
+    low = np.concatenate((STAGE_LOW, [.02, .0, .14, .22, -.22, -.9, -.8]))
+    high = np.concatenate((STAGE_HIGH, [.22, .25, .55, .80, .22, .9, .8]))
+    sigma = np.concatenate((STAGE_SCALE*.65, [.03, .04, .06, .08, .075, .25, .25]))*args.sigma_scale
     rng = np.random.default_rng(args.seed)
     history = []
     env = StairEnv(.18, .25, 11, args.seconds, landing=.6,
