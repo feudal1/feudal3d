@@ -109,6 +109,8 @@ export default function Feudal3dSketchTo3dPanel({
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("黑笔「外形」画零件线；红笔「尺寸」标数字/箭头，再点生成 3D");
   const [depthMm, setDepthMm] = useState(10);
+  /** 深度输入框原文：允许清空，失焦/合法输入才落成 depthMm */
+  const [depthText, setDepthText] = useState("10");
   const [partKind, setPartKind] = useState<SketchPartKind>(initialPartKind);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const strokesRef = useRef<SketchStroke[]>([]);
@@ -496,19 +498,36 @@ export default function Feudal3dSketchTo3dPanel({
           hidden
           onChange={(e) => void onUpload(e)}
         />
-        <label style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, color: "#475569" }} title="图上没写 T=/厚度时才用这个备选深度">
-          深度
-          <input
-            type="number"
-            min={0.5}
-            max={500}
-            step={0.5}
-            value={depthMm}
-            onChange={(e) => setDepthMm(Math.max(0.5, Number(e.target.value) || 10))}
-            style={{ width: 56, border: "1px solid #c9d2de", borderRadius: 6, padding: "2px 4px" }}
-          />
-          mm
-        </label>
+        {partKind === "sheet" ? (
+          <label style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, color: "#475569" }} title="钣金板厚：图上没写 T=/厚度时才用这个备选深度；机加件不显示（高度看图上标注）">
+            深度
+            <input
+              type="text"
+              inputMode="decimal"
+              value={depthText}
+              onChange={(e) => {
+                const v = e.target.value;
+                setDepthText(v);
+                if (v.trim() !== "") {
+                  const n = Number(v);
+                  if (Number.isFinite(n)) setDepthMm(Math.min(500, Math.max(0.5, n)));
+                }
+              }}
+              onBlur={() => {
+                const n = Number(depthText);
+                if (depthText.trim() === "" || !Number.isFinite(n)) {
+                  setDepthText(String(depthMm));
+                } else {
+                  const c = Math.min(500, Math.max(0.5, n));
+                  setDepthMm(c);
+                  setDepthText(String(c));
+                }
+              }}
+              style={{ width: 56, border: "1px solid #c9d2de", borderRadius: 6, padding: "2px 4px" }}
+            />
+            mm
+          </label>
+        ) : null}
         <span
           role="group"
           aria-label="零件类型"
