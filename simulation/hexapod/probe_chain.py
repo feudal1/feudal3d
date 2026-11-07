@@ -42,12 +42,18 @@ def main():
     ap.add_argument("--rise", type=float, default=.25)
     ap.add_argument("--trace-out", default=None)
     ap.add_argument("--tag", default="probe")
+    ap.add_argument("--warm-extra", nargs="*", default=[],
+                    help="extra warm segments as file.json:x_threshold")
     args = ap.parse_args()
 
     _, mean = load_seed(RUNS / args.policy)
     warm = [(params, morph, x, step_levels)
             for (params, morph, step_levels), x in
             zip([load_warm(RUNS / f) for f in WARM_FILES], WARM_X)]
+    for spec in args.warm_extra:
+        fname, x = spec.rsplit(":", 1)
+        params, morph, step_levels = load_warm(RUNS / fname)
+        warm.append((params, morph, float(x), step_levels))
     segments = warm
     morphs = [s[1] for s in segments] + [mean[-7:]]
     chain = [(s[0], s[2], s[3]) for s in segments]
