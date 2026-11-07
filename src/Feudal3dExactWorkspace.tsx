@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useThree } from "@react-three/fiber";
 import { TrackballControls } from "@react-three/drei";
 import * as THREE from "three";
-import { getChatProxyOrigin } from "./chatProxyUrl";
+import { getChatProxyOrigin, nativeProbeTimeout } from "./chatProxyUrl";
 
 type Component = { id:string; parentId:string; name:string; path:string; configuration:string; assembly:boolean; suppressed:boolean; hidden:boolean; fixed:boolean; transformSI?:number[] };
 type Operation = { type:string; name:string; origin?:number[]; axis?:number[]; diameter?:number; depth?:number; size?:number[]; radius?:number; edges?:number[]; face?:number };
@@ -10,7 +10,7 @@ type PartDefinition = { id:string; key:string; path:string; configuration:string
 type Manifest = { name:string; components:Component[]; mates:any[]; parts:Record<string,PartDefinition>; failures:any[] };
 type PartState = { id:string; revision:number; operations:Operation[]; volumeMm3:number; baseVolumeDifferenceMm3:number; baseVolumeMm3:number; solidCount:number; edgeCount:number; valid:boolean; sourceFeatures:any[]; mesh:{positions:number[];indices:number[];groups:{start:number;count:number;face:number}[];faces:{id:number;type:string;areaMm2:number;center:number[];normal:number[]}[]} };
 const API=`${getChatProxyOrigin()}/api/feudal-exact`;
-async function request<T>(path:string, body?:unknown):Promise<T>{ const r=await fetch(API+path,{method:body===undefined?"GET":"POST",headers:{"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body)}); const d=await r.json();if(!r.ok||d.error)throw new Error(d.error||`HTTP ${r.status}`);return d; }
+async function request<T>(path:string, body?:unknown):Promise<T>{ const r=await fetch(API+path,{method:body===undefined?"GET":"POST",headers:{"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body),...nativeProbeTimeout(90000)}); const d=await r.json();if(!r.ok||d.error)throw new Error(d.error||`HTTP ${r.status}`);return d; }
 function swMatrix(a?:number[]){if(!a)return new THREE.Matrix4();const k=a[12]||1;return new THREE.Matrix4().set(a[0]*k,a[3]*k,a[6]*k,a[9]*1000,a[1]*k,a[4]*k,a[7]*k,a[10]*1000,a[2]*k,a[5]*k,a[8]*k,a[11]*1000,0,0,0,1);}
 
 function Scene({model,fit,onPick}:{model:THREE.Group;fit:number;onPick:(id:string,face:number,point:number[])=>void}){
