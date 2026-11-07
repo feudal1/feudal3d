@@ -60,7 +60,9 @@ def load_warm(path):
                       morphology.get('counterweight_x_m', 0.),
                       morphology.get('hand_hip_rad', -.55),
                       morphology.get('hand_knee_rad', .45)])
-    step_levels = result.get('tail_step_levels') or result.get('step_levels')
+    # Only tail_step_levels is trustworthy: legacy JSONs record a stale
+    # step_levels=3 that does not match the sl2 env they were trained under.
+    step_levels = result.get('tail_step_levels')
     return params, morph, step_levels
 
 
