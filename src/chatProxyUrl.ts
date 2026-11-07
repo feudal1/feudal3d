@@ -156,6 +156,17 @@ export function nativeProbeTimeout(ms = 8000): RequestInit | undefined {
   return isCapacitorNative() ? { signal: AbortSignal.timeout(ms) } : undefined;
 }
 
+/** App 内快速探测电脑接口是否可达：电脑没开时几秒内返回 false，不让长请求干等超时 */
+export async function nativeServerReachable(ms = 4000): Promise<boolean> {
+  if (!isCapacitorNative()) return true;
+  try {
+    await fetchChatApi("/api/feudal3d-projects", { cache: "no-store", ...nativeProbeTimeout(ms) });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function getChatApiUrl(): string {
   return `${getChatProxyOrigin()}/api/chat`;
 }

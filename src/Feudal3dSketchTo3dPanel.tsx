@@ -20,6 +20,8 @@ import {
   type SketchStrokeRole,
 } from "./feudal3dSketchTo3d";
 import { miniBtnStyle, miniPrimaryBtnStyle, miniDangerBtnStyle } from "./feudal3dPanelStyles";
+import { isCapacitorNative } from "./chatProxyUrl";
+import Feudal3dDirectApiSettings from "./Feudal3dDirectApiSettings";
 
 const WIDTH_KEY = "feudal3d.sketchTo3d.width";
 const PART_KIND_KEY = "feudal3d.sketchTo3d.partKind";
@@ -545,6 +547,7 @@ export default function Feudal3dSketchTo3dPanel({
           {busy ? "生成中…" : "生成 3D"}
         </button>
       </div>
+      {isCapacitorNative() && <Feudal3dDirectApiSettings />}
       <div style={{ flex: 1, minHeight: 0, padding: 10, display: "flex", flexDirection: "column", gap: 8 }}>
         <canvas
           ref={canvasRef}

@@ -2,7 +2,8 @@
  * 手绘转 3D：笔画/位图 → 封闭轮廓 → 拉伸参数。
  * 黑/深色 = 外形；红 = 尺寸/文字（不进几何回退）。
  */
-import { getChatProxyOrigin } from "./chatProxyUrl";
+import { getChatProxyOrigin, isCapacitorNative, nativeProbeTimeout, nativeServerReachable } from "./chatProxyUrl";
+import { chatOnceVision, extractJsonLoose, resolveDirectConfigs } from "./feudal3dDirectLlm";
 
 /** 外形笔（默认黑） */
 export const SKETCH_GEOM_COLOR = "#1e293b";
@@ -231,6 +232,127 @@ export function parseAiProfiles(raw: unknown): SketchProfile[] {
   return out;
 }
 
+/* ---------- 直连视觉提示词（与 server/feudal3dSketchTo3d.mjs 同步，改动两边要一起改） ---------- */
+
+function normalizePartKindLocal(raw: unknown): SketchPartKind {
+  const s = String(raw || "").trim().toLowerCase();
+  if (s === "machined" || s === "机加" || s === "机加件" || s === "machine" || s === "milling") return "machined";
+  return "sheet";
+}
+
+function buildDirectSystemPrompt(partKind: SketchPartKind): string {
+  const kind = normalizePartKindLocal(partKind);
+  const kindLabel = kind === "machined" ? "机加件" : "钣金件";
+  const kindRules =
+    kind === "machined"
+      ? `## 用户已指定：机加件
+- 按**机加工零件**理解：方料/圆棒等块状毛坯，拉伸凸台、挖槽、通孔/沉孔、凸台。
+- 尺寸描述的是外形与特征大小；**不要**默认成等厚钣金折弯。
+- 除非图上明确写了板厚/T=，否则「深度」备选表示该实体的拉伸高度或主体厚度。
+- 俯视封闭外形 → 一块轮廓按深度拉伸；有多个封闭区可输出多个 extrude。
+- 不要为了「像钣金」而拆成互相垂直的薄板。`
+      : `## 用户已指定：钣金件
+- 按**钣金**理解：等厚板料、折弯/翻边；L/U/槽形等用**多块互相垂直的板**（不同 plane）表达。
+- 手写 T=/厚度 为板厚（各板 depth）；没有写厚度时才用面板「深度」备选。
+- 例：高 60、底 50、宽 40、T=4 的 L 钣金 → 底板 plane:"top" + 立板 plane:"front"，depth 都为 4。
+- **不要**当成厚实机加块，也不要把轴测线框+尺寸箭头整页挤成一块带怪孔的平板。`;
+
+  return `你是机械 CAD 助手。用户给你一张**工程手绘草图**，并明确这是「${kindLabel}」。不是 logo，也不是要整页涂鸦原样挤出。
+
+## 绝对不要当外形的东西
+- 手写标题（如「1 钣金件」「机加件」）、零件名
+- 尺寸数字（60、50、40…）、尺寸界线、箭头、延伸线
+- 厚度/板厚备注：T=4mm、t=2、厚度 3 等
+- 红色笔迹（约定：红=尺寸/注释；黑/深色=零件外形）。即使全是同色，也要用视觉把文字/箭头与零件轮廓分开。
+
+${kindRules}
+
+## 坐标系（世界 mm，右手，Y 向上）
+- plane "top"（上视）：草图 UV→世界 (u, 0, -v)，法向 +Y，depth 沿 +Y
+- plane "front"（前视）：草图 UV→世界 (u, v, 0)，法向 +Z，depth 沿 +Z
+- plane "right"（右视）：草图 UV→世界 (0, v, -u)，法向 +X，depth 沿 +X
+- origin 为该板/特征草图原点的世界坐标 [x,y,z]；缺省 [0,0,0]
+- loops 坐标是**真实尺寸 mm**（用图上标注），不是像素。loops[0] 外轮廓，其后为孔。
+
+## 只输出 JSON（不要 markdown）
+{
+  "profiles": [
+    {
+      "name": "特征名",
+      "plane": "top",
+      "origin": [0, 0, 0],
+      "loops": [[[0,0],[50,0],[50,40],[0,40]]],
+      "depth": 4,
+      "op": "extrude"
+    }
+  ],
+  "notes": "简述读到的尺寸与零件类型（${kindLabel}）"
+}`;
+}
+
+function buildDirectUserPrompt(args: {
+  widthPx: number;
+  heightPx: number;
+  spanMm: number;
+  depthHintMm: number;
+  geomStrokeCount?: number;
+  dimStrokeCount?: number;
+  geomColor?: string;
+  dimColor?: string;
+  partKind?: SketchPartKind;
+}): string {
+  const kind = normalizePartKindLocal(args.partKind);
+  const kindLabel = kind === "machined" ? "机加件" : "钣金件";
+  const kindHint =
+    kind === "machined"
+      ? "按机加件：块料/拉伸/挖槽/孔，不要拆成钣金折弯薄板。"
+      : "按钣金件：等厚板+折弯；L/U 形拆成多块垂直板，厚度用 T= 或深度备选。";
+  return `画布约 ${args.widthPx}×${args.heightPx} px。
+用户选择的零件类型：**${kindLabel}**（partKind=${kind}）。
+外形笔颜色 ${args.geomColor || "#1e293b"}（约 ${args.geomStrokeCount ?? "?"} 笔），尺寸/注释笔 ${args.dimColor || "#dc2626"}（约 ${args.dimStrokeCount ?? "?"} 笔）。
+面板深度备选 ${args.depthHintMm} mm（钣金：仅当图上没有 T=/厚度时用作板厚；机加：用作主体拉伸高度）。
+${kindHint}
+尺寸数字与红笔不是外形。`;
+}
+
+/** App 直连视觉模型识别（手机「API 设置」的 key，不依赖电脑）；返回 null 表示没配置/全失败由调用方继续走电脑链 */
+async function directSketchTo3d(args: {
+  imageDataUrl: string;
+  strokes: SketchStroke[];
+  metric: CanvasMetric;
+  depthHintMm: number;
+  partKind?: SketchPartKind;
+  geomStrokeCount: number;
+  dimStrokeCount: number;
+}): Promise<SketchTo3dResult | null> {
+  if (!isCapacitorNative() || !resolveDirectConfigs().length) return null;
+  const partKind = normalizePartKindLocal(args.partKind);
+  const { content, config } = await chatOnceVision(
+    buildDirectSystemPrompt(partKind),
+    buildDirectUserPrompt({
+      widthPx: args.metric.widthPx,
+      heightPx: args.metric.heightPx,
+      spanMm: args.metric.spanMm,
+      depthHintMm: args.depthHintMm,
+      geomStrokeCount: args.geomStrokeCount,
+      dimStrokeCount: args.dimStrokeCount,
+      geomColor: SKETCH_GEOM_COLOR,
+      dimColor: SKETCH_DIM_COLOR,
+      partKind,
+    }),
+    [args.imageDataUrl],
+  );
+  const profiles = parseAiProfiles(extractJsonLoose(content));
+  if (!profiles.length) throw new Error("直连模型返回无法解析为轮廓");
+  return {
+    ok: true,
+    source: "ai",
+    profiles,
+    message: `已用直连视觉模型识别 ${profiles.length} 个板/实体`,
+    model: config.model,
+  };
+}
+
 export async function requestSketchTo3dAi(args: {
   imageDataUrl: string;
   strokes: SketchStroke[];
@@ -243,7 +365,27 @@ export async function requestSketchTo3dAi(args: {
   const partKind: SketchPartKind = args.partKind === "machined" ? "machined" : "sheet";
   const geomStrokes = args.strokes.filter((s) => s.tool === "pen" && strokeRoleOf(s) === "geom");
   const dimStrokes = args.strokes.filter((s) => s.tool === "pen" && strokeRoleOf(s) === "dim");
+  const errors: string[] = [];
   try {
+    // 1) App 直连视觉 API（手机配的 key，不依赖电脑）
+    const direct = await directSketchTo3d({
+      imageDataUrl: args.imageDataUrl,
+      strokes: args.strokes,
+      metric: args.metric,
+      depthHintMm: depthHint,
+      partKind,
+      geomStrokeCount: geomStrokes.length,
+      dimStrokeCount: dimStrokes.length,
+    });
+    if (direct) return direct;
+  } catch (e) {
+    errors.push(`直连: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  try {
+    // 2) 电脑接口（App 内先探活，电脑没开就别干等）
+    if (isCapacitorNative() && !(await nativeServerReachable(4000))) {
+      throw new Error("电脑接口不可达");
+    }
     const res = await fetch(`${getChatProxyOrigin()}/api/feudal3d-sketch-to-3d`, {
       method: "POST",
       headers: { "Content-Type": "application/json; charset=utf-8" },
@@ -285,23 +427,26 @@ export async function requestSketchTo3dAi(args: {
       model: data.model,
     };
   } catch (err) {
-    const fallback = profilesFromStrokes(args.strokes, args.metric, depthHint);
-    if (fallback.length) {
-      return {
-        ok: true,
-        source: "fallback",
-        profiles: fallback,
-        message: `视觉不可用（${err instanceof Error ? err.message : String(err)}），已仅用「外形」笔封闭轮廓拉伸（尺寸笔已忽略）`,
-      };
-    }
-    const tip = dimStrokes.length
-      ? "尺寸请用红色「尺寸」笔；外形用黑色「外形」笔画封闭线。立体/轴测钣金需视觉模型才能折成 L 形。"
-      : "请用黑色「外形」笔画封闭轮廓；尺寸数字/箭头请换红色「尺寸」笔，避免被当成外形。";
+    errors.push(`电脑接口: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  // 3) 几何回退：只用「外形」色笔画封闭轮廓，不把尺寸箭头当实体
+  const lastErr = errors[errors.length - 1] || "视觉不可用";
+  const fallback = profilesFromStrokes(args.strokes, args.metric, depthHint);
+  if (fallback.length) {
     return {
-      ok: false,
+      ok: true,
       source: "fallback",
-      profiles: [],
-      message: `生成失败：${err instanceof Error ? err.message : String(err)}。${tip}`,
+      profiles: fallback,
+      message: `视觉不可用（${errors.join("；") || lastErr}），已仅用「外形」笔封闭轮廓拉伸（尺寸笔已忽略）`,
     };
   }
+  const tip = dimStrokes.length
+    ? "尺寸请用红色「尺寸」笔；外形用黑色「外形」笔画封闭线。立体/轴测钣金需视觉模型才能折成 L 形。"
+    : "请用黑色「外形」笔画封闭轮廓；尺寸数字/箭头请换红色「尺寸」笔，避免被当成外形。";
+  return {
+    ok: false,
+    source: "fallback",
+    profiles: [],
+    message: `生成失败：${errors.join("；") || lastErr}。${tip}`,
+  };
 }
