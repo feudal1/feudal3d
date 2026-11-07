@@ -36,7 +36,8 @@ def score_candidate(env, candidate, record_path=None, warm=None):
         segments = warm if isinstance(warm, list) else [warm]
         morphs = [segment[1] for segment in segments] + [morph]
         apply_morphology(env, morphs[0])
-        chain = [(segment[0], segment[2]) for segment in segments]
+        chain = [(segment[0], segment[2], segment[3] if len(segment) > 3 else None)
+                 for segment in segments]
 
         def handoff(index):
             apply_morphology(env, morphs[index], refresh_const=False)
@@ -59,7 +60,8 @@ def load_warm(path):
                       morphology.get('counterweight_x_m', 0.),
                       morphology.get('hand_hip_rad', -.55),
                       morphology.get('hand_knee_rad', .45)])
-    return params, morph
+    step_levels = result.get('tail_step_levels') or result.get('step_levels')
+    return params, morph, step_levels
 
 
 def load_seed(path):
@@ -83,7 +85,9 @@ def train(args):
     seed_result, mean = load_seed(args.resume)
     warm = None
     if args.warm_policy:
-        warm = [(*load_warm(path), x) for path, x in zip(args.warm_policy, args.warm_x)]
+        warm = [(params, morph, x, step_levels)
+                for (params, morph, step_levels), x in
+                zip([load_warm(path) for path in args.warm_policy], args.warm_x)]
     low = np.concatenate((STAGE_LOW, [.02, .0, .14, .22, -.22, -.9, -.8]))
     high = np.concatenate((STAGE_HIGH, [.22, .25, .55, .80, .22, .9, .8]))
     sigma = np.concatenate((STAGE_SCALE*.65, [.03, .04, .06, .08, .075, .25, .25]))*args.sigma_scale
@@ -149,6 +153,7 @@ def train(args):
             'arm_gait': args.arm_gait,
             'pitch_limit_rad': args.pitch_limit,
             'progress_weight': args.progress_weight,
+            'tail_step_levels': args.tail_step_levels,
             'warm_policy': args.warm_policy,
             'warm_x_m': args.warm_x if args.warm_policy else None,
             'morphology': {'arm_mount_z_m': float(best_candidate[-7]),

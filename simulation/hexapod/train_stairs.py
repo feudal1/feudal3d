@@ -289,7 +289,8 @@ class StairEnv:
                 warm_params = np.asarray(entry[0], dtype=float)
                 if warm_params.shape != params.shape:
                     raise ValueError('warm and candidate policies must have the same parameter count')
-                warm_segments.append((warm_params, float(entry[1])))
+                warm_segments.append((warm_params, float(entry[1]),
+                                      int(entry[2]) if len(entry) > 2 and entry[2] else None))
             warm_segments.sort(key=lambda seg: seg[1])
         self.model.jnt_range[:] = self.initial_joint_ranges
         self.model.actuator_ctrlrange[:] = self.initial_control_ranges
@@ -312,11 +313,12 @@ class StairEnv:
         for _ in range(settle_steps):
             mujoco.mj_step(self.model, self.data)
         start_x = float(self.data.qpos[self.base])
-        chain = [warm_p for warm_p, _ in warm_segments] + [params]
+        chain = [warm_p for warm_p, _, _ in warm_segments] + [params]
+        chain_levels = [seg[2] or self.base_step_levels for seg in warm_segments] + [self.tail_step_levels]
         active = 0
         gait = ((StagedTerrainGait if len(chain[0]) == len(STAGE_NAMES) else TerrainGait)(self, chain[0], self.gait_legs)
                 if terrain else None)
-        self.step_levels = self.tail_step_levels if active == len(chain)-1 else self.base_step_levels
+        self.step_levels = chain_levels[active]
         if terrain and self.leg_count == 8 and not self.arm_gait:
             # Keep the two hands extended while the six feet execute the crawl.
             for i in (6, 7):
@@ -375,7 +377,7 @@ class StairEnv:
                         fresh.stage_contact = self.configured_contact_gait
                     fresh.last_t = gait.last_t
                     gait = fresh
-                    self.step_levels = self.tail_step_levels if active == len(chain)-1 else self.base_step_levels
+                    self.step_levels = chain_levels[active]
                 if k % 5 == 0:
                     commands = gait.control(t)
                     self.data.ctrl[:len(commands)] = commands

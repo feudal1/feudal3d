@@ -45,10 +45,12 @@ def main():
     args = ap.parse_args()
 
     _, mean = load_seed(RUNS / args.policy)
-    warm = [(*load_warm(RUNS / f), x) for f, x in zip(WARM_FILES, WARM_X)]
+    warm = [(params, morph, x, step_levels)
+            for (params, morph, step_levels), x in
+            zip([load_warm(RUNS / f) for f in WARM_FILES], WARM_X)]
     segments = warm
     morphs = [s[1] for s in segments] + [mean[-7:]]
-    chain = [(s[0], s[2]) for s in segments]
+    chain = [(s[0], s[2], s[3]) for s in segments]
 
     env = StairEnv(args.tread, args.rise, 11, args.seconds, landing=.6,
                    efforts=(6, 20, 20), travel=(1.1, 1.0), low_reach_cap=.80,
