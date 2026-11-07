@@ -1,4 +1,4 @@
-import { getChatProxyDefaultOrigin } from "./chatProxyUrl";
+import { fetchChatApi, getChatProxyDefaultOrigin, nativeProbeTimeout } from "./chatProxyUrl";
 
 /** 一个窗口当前打开的装配和其中的零件。各窗口各记各的，列表用来切到别人的项目。 */
 export type Feudal3dOpenPart = { id: string; name: string; partKey: string };
@@ -113,10 +113,12 @@ function parseOpenIndex(data: {
 }
 
 async function putOpen(body: Record<string, unknown>): Promise<Feudal3dOpenIndex & { message?: string; ok: boolean }> {
-  const res = await fetch(feudal3dOpenApiUrl(), {
+  // App 里加短超时：电脑没开时心跳/开记录不能把打开项目流程卡住
+  const res = await fetchChatApi("/api/feudal3d-open", {
     method: "PUT",
     headers: { "Content-Type": "application/json; charset=utf-8" },
     body: JSON.stringify(body),
+    ...nativeProbeTimeout(4000),
   });
   const data = (await res.json().catch(() => ({}))) as {
     session?: Feudal3dOpenSession;
@@ -131,7 +133,7 @@ async function putOpen(body: Record<string, unknown>): Promise<Feudal3dOpenIndex
 }
 
 export async function loadFeudal3dOpenSession(): Promise<Feudal3dOpenSession | null> {
-  const res = await fetch(feudal3dOpenApiUrl(), { cache: "no-store", signal: AbortSignal.timeout(8000) });
+  const res = await fetchChatApi("/api/feudal3d-open", { cache: "no-store", ...nativeProbeTimeout(8000) });
   if (!res.ok) return null;
   const data = (await res.json()) as { session?: Feudal3dOpenSession };
   return data.session?.path ? data.session : null;
@@ -153,11 +155,12 @@ export async function claimFeudal3dOpenPending(instance: string, requestId: stri
 
 export function leaveFeudal3dOpenWindow(instance: string): void {
   try {
-    void fetch(feudal3dOpenApiUrl(), {
+    void fetchChatApi("/api/feudal3d-open", {
       method: "PUT",
       headers: { "Content-Type": "application/json; charset=utf-8" },
       body: JSON.stringify({ instance, leave: true }),
       keepalive: true,
+      ...nativeProbeTimeout(4000),
     });
   } catch {
     /* 页关了就不必再报 */

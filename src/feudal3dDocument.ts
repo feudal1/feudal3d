@@ -1,4 +1,4 @@
-import { getChatProxyDefaultOrigin } from "./chatProxyUrl";
+import { fetchChatApi, getChatProxyDefaultOrigin, nativeProbeTimeout } from "./chatProxyUrl";
 import { knownDocRev, rememberDocRev } from "./docCasClient";
 import { notifyDocChanged } from "./docBus";
 import type { SheetFlangeSpec } from "./feudal3dSheet";
@@ -157,10 +157,6 @@ export function isFeudal3dDocument(raw: unknown): raw is Feudal3dDocument {
   return d.v === 1 && (d.workspace === "sheet" || d.workspace === "solid");
 }
 
-function documentApiUrl(): string {
-  return `${getChatProxyDefaultOrigin()}/api/feudal3d-document`;
-}
-
 /** ZCode 等外部工具「打开装配项目」接口：POST 快照进来，GET 由 Feudal3D 页轮询弹出 */
 export function feudal3dAssemblyOpenApiUrl(): string {
   return `${getChatProxyDefaultOrigin()}/api/feudal3d-assembly-open`;
@@ -168,7 +164,7 @@ export function feudal3dAssemblyOpenApiUrl(): string {
 
 export async function loadLastFeudal3dDocument(): Promise<{ doc: Feudal3dDocument; fromServer: boolean } | null> {
   try {
-    const res = await fetch(documentApiUrl());
+    const res = await fetchChatApi("/api/feudal3d-document", nativeProbeTimeout(4000));
     const data = (await res.json()) as { document?: unknown; rev?: number };
     if (isFeudal3dDocument(data.document)) {
       rememberDocRev("feudal3d_last", data.rev ?? (data.document as { rev?: number }).rev);
@@ -199,10 +195,11 @@ export async function saveLastFeudal3dDocument(
   }
   try {
     const baseRev = knownDocRev("feudal3d_last");
-    const res = await fetch(documentApiUrl(), {
+    const res = await fetchChatApi("/api/feudal3d-document", {
       method: "PUT",
       headers: { "Content-Type": "application/json; charset=utf-8" },
       body: JSON.stringify(baseRev === undefined ? { document: payload } : { document: payload, baseRev }),
+      ...nativeProbeTimeout(4000),
     });
     const data = (await res.json().catch(() => ({}))) as {
       rev?: number;

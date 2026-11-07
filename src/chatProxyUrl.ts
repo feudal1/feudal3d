@@ -147,6 +147,15 @@ export async function fetchChatApi(path: string, init?: RequestInit): Promise<Re
   throw lastErr instanceof Error ? lastErr : new Error(String(lastErr ?? "所有接口源都连不上"));
 }
 
+/**
+ * App 内「自动加载/兜底探测」类请求的超时 init：电脑完全没开时，
+ * 不让文档/会话心跳这类请求在死源上空等（Tailscale/Gist 都可能长 TCP 超时）。
+ * 只用于后台自动请求；用户主动操作的长请求不要加。
+ */
+export function nativeProbeTimeout(ms = 8000): RequestInit | undefined {
+  return isCapacitorNative() ? { signal: AbortSignal.timeout(ms) } : undefined;
+}
+
 export function getChatApiUrl(): string {
   return `${getChatProxyOrigin()}/api/chat`;
 }

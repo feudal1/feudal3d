@@ -4,7 +4,7 @@
  */
 import { readAppCache, writeAppCache } from "./appLocalCache";
 import { getElectronApi } from "./electronApi";
-import { getChatProxyOrigin } from "./chatProxyUrl";
+import { getChatProxyOrigin, nativeProbeTimeout } from "./chatProxyUrl";
 
 export type PracticeStep = {
   id: string;
@@ -142,6 +142,7 @@ async function persistDayFile(day: PracticeDayLog): Promise<void> {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(day),
+      ...nativeProbeTimeout(4000),
     });
     if (res.ok) return;
   } catch {
@@ -165,6 +166,7 @@ export async function loadPracticeDay(date = todayDateKey()): Promise<PracticeDa
   try {
     const res = await fetch(
       `${getChatProxyOrigin()}/api/feudal3d-practice?date=${encodeURIComponent(date)}`,
+      nativeProbeTimeout(4000),
     );
     if (res.ok) {
       const j = (await res.json()) as { success?: boolean; day?: PracticeDayLog };
