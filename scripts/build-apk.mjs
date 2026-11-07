@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const mode = process.argv[2] === "release" ? "release" : "debug";
 const SERVER_FILE = path.join(repoRoot, "android", "default-server.txt");
+const API_PORT = 8794;
 
 function detectLanOrigin() {
   const nets = os.networkInterfaces();
@@ -24,9 +25,24 @@ function detectLanOrigin() {
     for (const net of list ?? []) {
       if (net.family !== "IPv4" || net.internal) continue;
       if (/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(net.address)) {
-        return `http://${net.address}:8794`;
+        return `http://${net.address}:${API_PORT}`;
       }
     }
+  }
+  return "";
+}
+
+/** Tailscale 直连源：本机 tailnet IP（稳定不漂移），手机装 Tailscale 登录同账号时可用 */
+function detectTailnetOrigin() {
+  try {
+    const res = spawnSync("tailscale", ["ip", "-4"], { encoding: "utf8", shell: process.platform === "win32" });
+    const ip = (res.stdout || "").trim().split(/\s+/)[0] || "";
+    if (/^100\./.test(ip)) {
+      console.log(`[apk:${mode}] Tailscale 直连：http://${ip}:${API_PORT}`);
+      return `http://${ip}:${API_PORT}`;
+    }
+  } catch {
+    /* 没有 tailscale CLI 或不在 tailnet */
   }
   return "";
 }
@@ -59,9 +75,16 @@ function run(cmd, args, extraEnv = {}, cwd = repoRoot) {
 }
 
 const serverUrl = resolveServerUrl();
+const tailnetOrigin = detectTailnetOrigin();
 console.log(`[apk:${mode}] 接口默认地址：${serverUrl || "（未探测到，App 内用「接口电脑」切换器填）"}`);
 
-run("npx", ["vite", "build"], { VITE_CHAT_API_URL: serverUrl });
+run("npx", ["vite", "build"], {
+  VITE_CHAT_API_URL: serverUrl,
+  // Tailscale 直连源（fetchChatApi 第二候选）：手机 tailnet 内直连这台电脑，不依赖局域网
+  ...(tailnetOrigin ? { VITE_CHAT_TAILNET_ORIGIN: tailnetOrigin } : {}),
+  // 兜底源发现：LAN IP 漂移时自动改走 Gist 里的当前隧道地址（与考研 APK 同一套机制）
+  VITE_SERVER_GIST_ID: "23062ac03eb13fccda5fdf845ec27258",
+});
 run("npx", ["cap", "sync", "android"]);
 
 // gradlew 需要含 javac 的完整 JDK（机器上的 JAVA_HOME 可能指向纯 JRE）：

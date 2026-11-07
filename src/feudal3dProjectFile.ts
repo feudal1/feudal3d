@@ -1,7 +1,7 @@
-import { getChatProxyDefaultOrigin, isCapacitorNative } from "./chatProxyUrl";
+import { fetchChatApi, getChatProxyDefaultOrigin, isCapacitorNative } from "./chatProxyUrl";
 import { notifyDocChanged } from "./docBus";
 import { getElectronApi, getFilePathFromDrag } from "./electronApi";
-import { getLocalProject, listLocalProjects, putLocalProject } from "./feudal3dLocalStore";
+import { getLocalProject, isLocalOnlyProjectPath, listLocalProjects, putLocalProject } from "./feudal3dLocalStore";
 import { readLegacyLocal, readOwnLocal, removeScopedLocal, writeScopedLocal } from "./instanceScope";
 
 const LS_KEY = "feudal3d-project-file-path";
@@ -195,10 +195,11 @@ export function rememberFeudal3dRecentProject(filePath: string, openedAt = Date.
   } catch {
     /* quota */
   }
-  void fetch(`${getChatProxyDefaultOrigin()}/api/feudal3d-projects`, {
+  void fetchChatApi("/api/feudal3d-projects", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ path, openedAt }),
+    ...(isCapacitorNative() ? { signal: AbortSignal.timeout(2500) } : {}),
   }).catch(() => {
     /* chat-proxy 未启动时仍保留本机记录 */
   });
@@ -229,8 +230,8 @@ export async function loadFeudal3dProjectPicks(): Promise<Feudal3dProjectPick[]>
   const api = getElectronApi();
   let listedFromRecord = false;
   try {
-    const res = await fetch(
-      `${getChatProxyDefaultOrigin()}/api/feudal3d-projects`,
+    const res = await fetchChatApi(
+      "/api/feudal3d-projects",
       isCapacitorNative() ? { signal: AbortSignal.timeout(2500) } : undefined,
     );
     const data = (await res.json()) as {
@@ -326,7 +327,10 @@ export async function loadFeudal3dProjectPicks(): Promise<Feudal3dProjectPick[]>
 
 async function probeFeudal3dFileViaProxy(filePath: string): Promise<{ mtimeMs: number; size: number } | null> {
   try {
-    const res = await fetch(`${getChatProxyDefaultOrigin()}/api/chat-artifact?probe=1&path=${encodeURIComponent(filePath)}`);
+    const res = await fetchChatApi(
+      `/api/chat-artifact?probe=1&path=${encodeURIComponent(filePath)}`,
+      isCapacitorNative() ? { signal: AbortSignal.timeout(2500) } : undefined,
+    );
     if (!res.ok) return null;
     const data = (await res.json()) as { ok?: boolean; mtimeMs?: number; size?: number };
     if (!data.ok) return null;
@@ -470,11 +474,11 @@ export async function savePastedFeudal3dProject(project: unknown, name: string, 
     return { path: filePath, via: "disk", message: `已粘贴并保存 ${filePath}` };
   }
   try {
-    const res = await fetch(`${getChatProxyDefaultOrigin()}/api/feudal3d-project-save`, {
+    const res = await fetchChatApi("/api/feudal3d-project-save", {
       method: "POST",
       headers: { "Content-Type": "application/json; charset=utf-8" },
       body: JSON.stringify({ name: stem, document: project, thumbnailDataUrl: thumbDataUrl }),
-      signal: isCapacitorNative() ? AbortSignal.timeout(4000) : undefined,
+      ...(isCapacitorNative() ? { signal: AbortSignal.timeout(4000) } : {}),
     });
     const data = (await res.json()) as { success?: boolean; path?: string; message?: string };
     if (res.ok && data.success && data.path) {
@@ -506,13 +510,19 @@ export async function readFeudal3dProjectText(filePath: string): Promise<string>
   const api = getElectronApi();
   if (api?.readTextFile) return api.readTextFile(filePath);
   if (isCapacitorNative()) {
+    // browser-feudal3d/ 是手机本地项目（电脑上不存在），直接读本地库，不浪费一次远程探测
+    if (isLocalOnlyProjectPath(filePath)) {
+      const row = await getLocalProject(filePath);
+      if (row) return row.text;
+      throw new Error("手机上没有这份项目的本地副本");
+    }
     // App：手机上有没同步到电脑的改动就以手机为准；否则联网读电脑最新（短超时）并顺手缓存，
     // 断网/超时回退本地缓存副本，做到不依赖电脑也能打开
     const cachedRow = await getLocalProject(filePath);
     if (!cachedRow?.dirtyLocal) {
       try {
-        const res = await fetch(
-          `${getChatProxyDefaultOrigin()}/api/chat-artifact?path=${encodeURIComponent(filePath)}`,
+        const res = await fetchChatApi(
+          `/api/chat-artifact?path=${encodeURIComponent(filePath)}`,
           { signal: AbortSignal.timeout(2500) },
         );
         if (res.ok) {
@@ -576,7 +586,7 @@ export async function writeOpenFeudal3dProject(filePath: string, project: unknow
   }
   if (isCapacitorNative()) {
     try {
-      const res = await fetch(`${getChatProxyDefaultOrigin()}/api/feudal3d-project-write`, {
+      const res = await fetchChatApi("/api/feudal3d-project-write", {
         method: "POST",
         headers: { "Content-Type": "application/json; charset=utf-8" },
         body: JSON.stringify({ path, document: project }),
@@ -596,7 +606,7 @@ export async function writeOpenFeudal3dProject(filePath: string, project: unknow
       return { synced: false };
     }
   }
-  const res = await fetch(`${getChatProxyDefaultOrigin()}/api/feudal3d-project-write`, {
+  const res = await fetchChatApi("/api/feudal3d-project-write", {
     method: "POST",
     headers: { "Content-Type": "application/json; charset=utf-8" },
     body: JSON.stringify({ path, document: project }),

@@ -77,13 +77,17 @@ export function getChatProxyDefaultOrigin(): string {
   const fromEnv = import.meta.env.VITE_CHAT_API_URL?.trim() ?? "";
   if (typeof window !== "undefined") {
     const { protocol } = window.location;
+    // Capacitor APK：webview 同源无 /api；Gist 地址由 fetchChatApi 作为兜底源逐个试，
+    // 不在这里直接返回（隧道死了也不能让烘进包的局域网地址失效）。
     if ((protocol === "http:" || protocol === "https:") && !Capacitor.isNativePlatform()) {
       return window.location.origin;
     }
-    const fromGist = normalizeServerOrigin(
-      window.sessionStorage.getItem(SERVER_URL_STORAGE_KEY) ?? "",
-    );
-    if (fromGist) return fromGist;
+    if (!Capacitor.isNativePlatform()) {
+      const fromGist = normalizeServerOrigin(
+        window.sessionStorage.getItem(SERVER_URL_STORAGE_KEY) ?? "",
+      );
+      if (fromGist) return fromGist;
+    }
   }
   if (fromEnv) {
     try {
@@ -94,6 +98,53 @@ export function getChatProxyDefaultOrigin(): string {
     }
   }
   return "http://127.0.0.1:8787";
+}
+
+/* ---------- 原生端多源回退（Capacitor APK）：电脑 LAN IP 会因 DHCP 漂移 ----------
+ * 主源 = 打包烘的局域网地址；备源 = Tailscale 直连（家里这台，手机装 Tailscale 可用）、
+ * Gist 隧道地址。fetchChatApi 网络层失败自动换下一个源，谁通就记住谁（pinnedOrigin）。 */
+
+let pinnedOrigin = "";
+let gistHydrateKicked = false;
+
+/** Tailscale 直连源：打包时探测烘入的 tailnet IP:8794 */
+const TAILNET_ORIGIN = import.meta.env.VITE_CHAT_TAILNET_ORIGIN?.trim() ?? "";
+
+function nativeGistOrigin(): string {
+  if (!isCapacitorNative()) return "";
+  if (!gistHydrateKicked) {
+    gistHydrateKicked = true;
+    void hydrateChatProxyOriginFromGist();
+  }
+  return normalizeServerOrigin(
+    typeof window !== "undefined" ? window.sessionStorage.getItem(SERVER_URL_STORAGE_KEY) ?? "" : "",
+  );
+}
+
+/**
+ * App 内数据请求统一走这里：主源连不上时依次改试 Tailscale 直连、Gist 隧道源，
+ * 通了的源记住给后续请求用。HTTP 4xx/5xx 不算源失效（那是业务错误），原样返回。
+ * 桌面/浏览器只有同源一个候选，行为与直接 fetch 一致。
+ */
+export async function fetchChatApi(path: string, init?: RequestInit): Promise<Response> {
+  const candidates: string[] = [];
+  const primary = getChatProxyOrigin();
+  if (pinnedOrigin) candidates.push(pinnedOrigin);
+  for (const o of [primary, isCapacitorNative() ? TAILNET_ORIGIN : "", nativeGistOrigin()]) {
+    if (o && !candidates.includes(o)) candidates.push(o);
+  }
+  let lastErr: unknown = null;
+  for (const origin of candidates) {
+    try {
+      const res = await fetch(`${origin}${path}`, init);
+      pinnedOrigin = origin;
+      return res;
+    } catch (e) {
+      lastErr = e;
+      if (pinnedOrigin === origin) pinnedOrigin = "";
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr ?? "所有接口源都连不上"));
 }
 
 export function getChatApiUrl(): string {
