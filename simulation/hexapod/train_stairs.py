@@ -115,7 +115,7 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
 
 
 class StairEnv:
-    def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), low_reach_cap: float = .40, torque_weight: float = 1., mass_scale: float = 1., pitch_limit: float = .72, open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False, upper_length: float = .175, lower_length: float = LOWER, summit_gait: bool = False, contact_gait: bool = False, rear_home_scale: float = .7, slope_home: bool = False, horizontal_scale: float = 1., step_levels: int = 1, simultaneous_levels: bool = False, foot_forward: float = 0., leg_count: int = 6, tread_gap: float = 0., counterweight_mass: float = 0., counterweight_x: float = 0., upper_leg_z: float = .08, upper_leg_x: float = .118, arm_upper_length: float = .22, arm_lower_length: float = .42, level_gate: bool = True, arm_gait: bool = False, pitch_servo: bool = False, progress_weight: float = 1.):
+    def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), low_reach_cap: float = .40, torque_weight: float = 1., mass_scale: float = 1., pitch_limit: float = .72, open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False, upper_length: float = .175, lower_length: float = LOWER, summit_gait: bool = False, contact_gait: bool = False, rear_home_scale: float = .7, slope_home: bool = False, horizontal_scale: float = 1., step_levels: int = 1, simultaneous_levels: bool = False, foot_forward: float = 0., leg_count: int = 6, tread_gap: float = 0., counterweight_mass: float = 0., counterweight_x: float = 0., upper_leg_z: float = .08, upper_leg_x: float = .118, arm_upper_length: float = .22, arm_lower_length: float = .42, level_gate: bool = True, arm_gait: bool = False, pitch_servo: bool = False, progress_weight: float = 1., tail_step_levels: int = 0):
         if leg_count not in (6, 8):
             raise ValueError('leg_count must be 6 or 8')
         self.leg_count = leg_count
@@ -132,6 +132,8 @@ class StairEnv:
         self.upper_length, self.lower_length = upper_length, lower_length
         self.horizontal_scale = horizontal_scale
         self.step_levels = max(1, int(step_levels))
+        self.base_step_levels = self.step_levels
+        self.tail_step_levels = max(1, int(tail_step_levels)) if tail_step_levels else self.step_levels
         self.level_gate = bool(level_gate)
         self.arm_gait = bool(arm_gait) and leg_count == 8
         self.simultaneous_levels = bool(simultaneous_levels)
@@ -274,7 +276,7 @@ class StairEnv:
                 raise ValueError('counterweight x must be within +/-0.14 m')
             self.counterweight_target = float(counterweight_x)
 
-    def rollout(self, params: np.ndarray, terrain=False, warm=None, handoff=None) -> tuple[float, dict]:
+    def rollout(self, params: np.ndarray, terrain=False, warm=None, handoff=None, trace=None) -> tuple[float, dict]:
         if terrain and len(TERRAIN_NAMES) < len(params) < len(STAGE_NAMES):
             params = np.concatenate((params, STAGE_DEFAULT[len(params)-len(TERRAIN_NAMES):]))
         expected = (len(STAGE_NAMES) if len(params) == len(STAGE_NAMES) else len(TERRAIN_NAMES)) if terrain else 11
@@ -314,6 +316,7 @@ class StairEnv:
         active = 0
         gait = ((StagedTerrainGait if len(chain[0]) == len(STAGE_NAMES) else TerrainGait)(self, chain[0], self.gait_legs)
                 if terrain else None)
+        self.step_levels = self.tail_step_levels if active == len(chain)-1 else self.base_step_levels
         if terrain and self.leg_count == 8 and not self.arm_gait:
             # Keep the two hands extended while the six feet execute the crawl.
             for i in (6, 7):
@@ -372,6 +375,7 @@ class StairEnv:
                         fresh.stage_contact = self.configured_contact_gait
                     fresh.last_t = gait.last_t
                     gait = fresh
+                    self.step_levels = self.tail_step_levels if active == len(chain)-1 else self.base_step_levels
                 if k % 5 == 0:
                     commands = gait.control(t)
                     self.data.ctrl[:len(commands)] = commands
@@ -448,6 +452,20 @@ class StairEnv:
                     max_success_hold = max(max_success_hold, success_hold)
                 else:
                     success_hold = 0.
+            if trace is not None and terrain and k % 334 == 0:
+                frame_rotation = np.empty(9)
+                mujoco.mju_quat2Mat(frame_rotation, self.data.qpos[self.base+3:self.base+7])
+                trace({'t': round(t, 2),
+                       'x': round(float(self.data.qpos[self.base]), 4),
+                       'y': round(float(self.data.qpos[self.base+1]), 4),
+                       'z': round(float(self.data.qpos[self.base+2]), 4),
+                       'pitch': round(float(math.asin(float(np.clip(-frame_rotation[6], -1, 1)))), 4),
+                       'roll': round(float(math.atan2(float(frame_rotation[7]), float(frame_rotation[8]))), 4),
+                       'feet': np.round(self.data.geom_xpos[self.gait_feet_ids], 4).tolist(),
+                       'support': {str(key): val for key, val in self.top_supports().items()},
+                       'active': getattr(gait, 'active', None),
+                       'target': (np.round(np.asarray(gait.target, dtype=float), 4).tolist()
+                                  if getattr(gait, 'target', None) is not None else None)})
             if writer and (k % frame_period == 0 or k == self.nstep - 1):
                 self.renderer.update_scene(self.data, camera="overview")
                 frame = self.renderer.render()

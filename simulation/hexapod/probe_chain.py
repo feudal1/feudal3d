@@ -28,6 +28,7 @@ def main():
     ap.add_argument("--policy", required=True)
     ap.add_argument("--seconds", type=float, default=600.)
     ap.add_argument("--step-levels", type=int, default=2)
+    ap.add_argument("--tail-step-levels", type=int, default=0)
     ap.add_argument("--horizontal-scale", type=float, default=.75)
     ap.add_argument("--pitch-limit", type=float, default=1.5)
     ap.add_argument("--progress-weight", type=float, default=4.)
@@ -39,6 +40,7 @@ def main():
     ap.add_argument("--counterweight-mass", type=float, default=.5)
     ap.add_argument("--tread", type=float, default=.18)
     ap.add_argument("--rise", type=float, default=.25)
+    ap.add_argument("--trace-out", default=None)
     ap.add_argument("--tag", default="probe")
     args = ap.parse_args()
 
@@ -57,6 +59,7 @@ def main():
                    level_gate=False, contact_gait=True, arm_gait=True,
                    mass_scale=args.mass_scale, servo_kp=args.servo_kp,
                    step_levels=args.step_levels,
+                   tail_step_levels=args.tail_step_levels,
                    upper_length=args.leg_upper, lower_length=args.leg_lower,
                    progress_weight=args.progress_weight)
     try:
@@ -65,8 +68,15 @@ def main():
         def handoff(index):
             apply_morphology(env, morphs[index], refresh_const=False)
 
+        trace_fn = None
+        trace_file = None
+        if args.trace_out:
+            trace_file = open(args.trace_out, "w", encoding="utf-8")
+            trace_fn = lambda row: trace_file.write(json.dumps(row) + "\n")
         score, info = env.rollout(mean[:len(STAGE_NAMES)], terrain=True,
-                                  warm=chain, handoff=handoff)
+                                  warm=chain, handoff=handoff, trace=trace_fn)
+        if trace_file:
+            trace_file.close()
         print(json.dumps({"tag": args.tag, "policy": args.policy,
                           "seconds": args.seconds,
                           "step_levels": args.step_levels,

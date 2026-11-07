@@ -104,7 +104,8 @@ def train(args):
                    hook_feet=args.hook_feet, foot_friction=args.foot_friction,
                    foot_forward=args.foot_forward,
                    upper_length=args.leg_upper, lower_length=args.leg_lower,
-                   progress_weight=args.progress_weight)
+                   progress_weight=args.progress_weight,
+                   tail_step_levels=args.tail_step_levels)
     try:
         mean = np.clip(mean, low, high)
         best, best_info = score_candidate(env, mean, warm=warm)
@@ -193,7 +194,8 @@ def train(args):
                    hook_feet=args.hook_feet, foot_friction=args.foot_friction,
                    foot_forward=args.foot_forward,
                             upper_length=args.leg_upper, lower_length=args.leg_lower,
-                            progress_weight=args.progress_weight)
+                            progress_weight=args.progress_weight,
+                   tail_step_levels=args.tail_step_levels)
         try:
             trials = [score_candidate(eval_env, best_candidate, warm=warm)[1]
                       for _ in range(args.trials)]
@@ -228,7 +230,8 @@ def train(args):
                    hook_feet=args.hook_feet, foot_friction=args.foot_friction,
                    foot_forward=args.foot_forward,
                              upper_length=args.leg_upper, lower_length=args.leg_lower,
-                             progress_weight=args.progress_weight)
+                             progress_weight=args.progress_weight,
+                   tail_step_levels=args.tail_step_levels)
         try:
             score, info = score_candidate(video_env, best_candidate, str(video), warm=warm)
         finally:
@@ -256,6 +259,7 @@ def main():
     parser.add_argument('--mass-scale', type=float, default=1.)
     parser.add_argument('--servo-kp', type=float, default=30.)
     parser.add_argument('--step-levels', type=int, default=1)
+    parser.add_argument('--tail-step-levels', type=int, default=0, help='override step_levels only while the last (candidate) chain segment is active; warm prefixes keep --step-levels')
     parser.add_argument('--pitch-limit', type=float, default=1.05, help='body pitch reference clamp; fall threshold is pitch_limit+0.15 rad')
     parser.add_argument('--slope-home', action='store_true', help='shift foot home targets with body pitch')
     parser.add_argument('--pitch-servo', action='store_true', help='articulated chassis pitch joint with PD stabilizer')
