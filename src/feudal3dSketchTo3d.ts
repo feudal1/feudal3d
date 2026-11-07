@@ -2,7 +2,7 @@
  * 手绘转 3D：笔画/位图 → 封闭轮廓 → 拉伸参数。
  * 黑/深色 = 外形；红 = 尺寸/文字（不进几何回退）。
  */
-import { getChatProxyOrigin, isCapacitorNative, nativeProbeTimeout, nativeServerReachable } from "./chatProxyUrl";
+import { getChatProxyOrigin, isCapacitorNative, nativeServerReachable } from "./chatProxyUrl";
 import { chatOnceVision, extractJsonLoose, resolveDirectConfigs } from "./feudal3dDirectLlm";
 
 /** 外形笔（默认黑） */

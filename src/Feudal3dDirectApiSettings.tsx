@@ -17,8 +17,6 @@ const inputStyle = {
   fontSize: 12,
 };
 
-const labelStyle = { fontSize: 11, color: "#64748b", display: "block", marginBottom: 2 } as const;
-
 /**
  * 手绘转 3D 面板里的直连 API 设置：OpenAI 兼容三件套，可多个按顺序回退。
  * 只在 Capacitor App 内显示；配置存手机 localStorage，覆盖升级保留。
