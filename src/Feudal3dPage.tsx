@@ -2392,7 +2392,7 @@ export default function Feudal3dPage() {
               <button
                 type="button"
                 style={topMoreOpen ? miniPrimaryBtnStyle : miniBtnStyle}
-                title="更多：说明 / 编辑 / 创建 / 导出 / 特征树 / 复刻SW / 装配 / 最近项目 / 工程图 / 日志"
+                title="更多：说明 / 测量 / 编辑 / 创建 / 导出 / 特征树 / 复刻SW / 装配 / 最近项目 / 工程图 / 日志"
                 aria-haspopup="menu"
                 aria-expanded={topMoreOpen}
                 onClick={() => setTopMoreOpen((v) => !v)}
@@ -2524,7 +2524,6 @@ export default function Feudal3dPage() {
                       ) : (
                         <button type="button" role="menuitem" style={topMoreItemStyle} title="点选侧边倒圆角" disabled={!st.hasSelection} onClick={() => { setTopMoreOpen(false); eng()?.enterEdgeFillet(); }}>倒圆角</button>
                       )}
-                      <button type="button" role="menuitem" style={topMoreItemStyle} title="点选两个平面，测量垂直距离（快捷键 K，再按退出）" onClick={() => { setTopMoreOpen(false); eng()?.enterMeasure(); }}>测量</button>
                     </div>
                   ) : null}
                   <button type="button" role="menuitem" style={moreSub === "export" ? topMoreItemPrimaryStyle : topMoreItemStyle} aria-expanded={moreSub === "export"} onClick={() => setMoreSub(moreSub === "export" ? null : "export")}>导出{moreSub === "export" ? "▴" : "▸"}</button>
@@ -2536,6 +2535,7 @@ export default function Feudal3dPage() {
                   ) : null}
                   <button type="button" role="menuitem" style={treeOpen ? topMoreItemPrimaryStyle : topMoreItemStyle} title="展开/收起特征树（快捷键 F9）" onClick={() => { setTopMoreOpen(false); setTreeOpen((v) => !v); }}>特征树（{nativeSnap ? nativeSnap.nodes.length : st.features.length + st.sketchNodes.length}）</button>
                   <button type="button" role="menuitem" style={topMoreItemStyle} title="打开草图工具/视图菜单栏（适应窗口/正交/移动/透明/绘制工具/导入到模型空间都在里面；手柄可用 LT）" onClick={() => { setTopMoreOpen(false); toggleFeudal3dGamepadLtMenu(); }}>草图菜单 / 工具</button>
+                  <button type="button" role="menuitem" style={st.mode === "measure" ? topMoreItemPrimaryStyle : topMoreItemStyle} title="点选两个平面，测量垂直距离（快捷键 K，再按退出）" onClick={() => { setTopMoreOpen(false); eng()?.enterMeasure(); }}>测量{st.mode === "measure" ? " ✓" : ""}</button>
                   <div style={{ height: 1, background: "#e5eaf1", margin: "2px 0" }} />
                   <div style={menuSectionStyle}>项目</div>
                   {nativePart ? <button type="button" role="menuitem" style={topMoreItemPrimaryStyle} title="把当前零件写回项目" disabled={nativeSnap?.blocked} onClick={() => { setTopMoreOpen(false); nativeActions.current?.persist(); }}>保存到项目</button> : null}
