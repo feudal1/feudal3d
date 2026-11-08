@@ -30,6 +30,7 @@ import { clearFeudal3dMeshHandoff, FEUDAL3D_EDIT_EVENT, peekFeudal3dMesh, takeFe
 import { getFeudal3dLog, subscribeFeudal3dLog, appendFeudal3dLog, copyFeudal3dText, feudal3dPartNameOf } from "./feudal3dLog";
 import { FEUDAL3D_VIEW_EVENT, setAgentPageState, type Feudal3dView } from "./agentPageApi";
 import { FEUDAL3D_DEMO_DOCUMENT, loadLastFeudal3dDocument, saveLastFeudal3dDocument } from "./feudal3dDocument";
+import { checkFeudal3dUpdate, openFeudal3dUpdateDownload, type Feudal3dUpdate } from "./feudal3dUpdateCheck";
 import { claimFeudal3dOpenPending, feudal3dWindowMenuLabel, leaveFeudal3dOpenWindow, openSessionProjectSig, saveFeudal3dOpenSession, touchFeudal3dOpenWindow, type Feudal3dLiveWindow, type Feudal3dOpenSession } from "./feudal3dOpenSession";
 import { anotherFeudal3dWindowUrl, consumeFreshWindowFlag, getInstanceId, openAnotherFeudal3dWindow } from "./instanceScope";
 import { onDocChanged } from "./docBus";
@@ -1233,6 +1234,11 @@ export default function Feudal3dPage() {
   const [sketchTo3dOpen, setSketchTo3dOpen] = useState(false);
   /** 右侧 AI 对话改模型面板 */
   const [aiChatOpen, setAiChatOpen] = useState(false);
+  /** App 内新版提示（Gitee 发行版 apks.json 对比 versionCode） */
+  const [apkUpdate, setApkUpdate] = useState<Feudal3dUpdate | null>(null);
+  useEffect(() => {
+    void checkFeudal3dUpdate().then(setApkUpdate);
+  }, []);
   /** 关闭/打开面板时持久化，刷新后保持状态 */
   useEffect(() => {
     try {
@@ -2684,6 +2690,23 @@ export default function Feudal3dPage() {
             </div>
           ) : null}
         </div>
+
+        {apkUpdate ? (
+          <div style={{ ...cardStyle, display: "flex", alignItems: "center", gap: 8, padding: "6px 10px" }}>
+            <span style={{ fontSize: 12, color: "#b45309", fontWeight: 600 }}>
+              新版本 {apkUpdate.versionName ? `v${apkUpdate.versionName}` : `#${apkUpdate.versionCode}`} 可下载{apkUpdate.sizeBytes ? `（${(apkUpdate.sizeBytes / 1048576).toFixed(0)}MB）` : ""}
+            </span>
+            <button
+              type="button"
+              style={miniPrimaryBtnStyle}
+              title="系统浏览器打开 Gitee 发行版直链下载，下载完安装即可覆盖升级"
+              onClick={() => void openFeudal3dUpdateDownload(apkUpdate.url)}
+            >
+              下载
+            </button>
+            <button type="button" style={miniBtnStyle} title="这次不提醒" onClick={() => setApkUpdate(null)}>✕</button>
+          </div>
+        ) : null}
 
         {treeOpen ? (
           <div style={treePanelStyle}>
