@@ -43,6 +43,7 @@ import {
 } from "./Feudal3dReferencePanel";
 import Feudal3dDailyPracticePanel from "./Feudal3dDailyPracticePanel";
 import Feudal3dSketchTo3dPanel from "./Feudal3dSketchTo3dPanel";
+import Feudal3dAiChatPanel from "./Feudal3dAiChatPanel";
 import {
   buildFeudal3dClipboardProject,
   copyFeudal3dModelText,
@@ -1230,6 +1231,8 @@ export default function Feudal3dPage() {
   const [practiceOpen, setPracticeOpen] = useState(false);
   /** 右侧手绘转 3D 面板 */
   const [sketchTo3dOpen, setSketchTo3dOpen] = useState(false);
+  /** 右侧 AI 对话改模型面板 */
+  const [aiChatOpen, setAiChatOpen] = useState(false);
   /** 关闭/打开面板时持久化，刷新后保持状态 */
   useEffect(() => {
     try {
@@ -1744,12 +1747,13 @@ export default function Feudal3dPage() {
       if (showLog) { setShowLog(false); return true; }
       if (shotActive) { setShotActive(false); return true; }
       if (sketchTo3dOpen) { setSketchTo3dOpen(false); return true; }
+      if (aiChatOpen) { setAiChatOpen(false); return true; }
       if (practiceOpen) { setPracticeOpen(false); return true; }
       if (refPanelOpen) { setRefPanelOpen(false); return true; }
       if (topMoreOpen) { setTopMoreOpen(false); return true; }
       return false;
     });
-  }, [assemblyOpen, showStep, showDrawing, showLog, shotActive, sketchTo3dOpen, practiceOpen, refPanelOpen, topMoreOpen]);
+  }, [assemblyOpen, showStep, showDrawing, showLog, shotActive, sketchTo3dOpen, aiChatOpen, practiceOpen, refPanelOpen, topMoreOpen]);
 
   useEffect(() => {
     if (assemblyOpen || nativePart) return;
@@ -2659,6 +2663,14 @@ export default function Feudal3dPage() {
                 </div>
               ) : null}
             </div>
+            <button
+              type="button"
+              style={aiChatOpen ? miniPrimaryBtnStyle : miniBtnStyle}
+              title="AI 对话改模型：右侧弹出对话窗，连续对话让 AI 改当前模型（可查网）"
+              onClick={() => setAiChatOpen((v) => !v)}
+            >
+              AI 改模型{aiChatOpen ? " ✓" : ""}
+            </button>
           </div>
           {swResult ? (
             <div
@@ -3278,6 +3290,21 @@ export default function Feudal3dPage() {
         onClose={() => setSketchTo3dOpen(false)}
         onGenerated={() => {
           // 装配盖住建模视图：生成后关掉装配，才能看到新实体
+          if (assemblyOpen) {
+            setRecentOnAssembly(false);
+            setPurchasedOnAssembly(false);
+            setAssemblyOpen(false);
+          }
+        }}
+      />
+    ) : null}
+    {aiChatOpen ? (
+      <Feudal3dAiChatPanel
+        engine={engineRef.current}
+        busyHint={nativePart ? "正在编辑装配里的零件：AI 对话改的是建模页文档，不会落到这个零件" : ""}
+        onClose={() => setAiChatOpen(false)}
+        onApplied={() => {
+          // AI 改了文档：关掉装配盖层，露出重建后的模型
           if (assemblyOpen) {
             setRecentOnAssembly(false);
             setPurchasedOnAssembly(false);
