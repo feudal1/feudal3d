@@ -10,7 +10,8 @@
     "preview": "vite preview --port 5183 --strictPort --host",
     "build": "vite build",
     "apk:debug": "node scripts/build-apk.mjs debug",
-    "apk:release": "node scripts/build-apk.mjs release"
+    "apk:release": "node scripts/build-apk.mjs release",
+    "apk:publish": "node ../scripts/publish-apks-gitee.mjs feudal3d"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.0",

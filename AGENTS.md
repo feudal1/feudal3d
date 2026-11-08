@@ -5,7 +5,7 @@
 - 启动：`start-dev.bat` 或 `npm run dev`。页面 5183，接口 8794。不要占用工作助手的 5173 / 8787。
 - 源码在 `src/`。`ts-assistant/src` 里同名文件只是再导出，改功能改这里。
 - 项目读写、截图、参考图接口在 `server/feudalApi.mjs`。工作助手的 chat-proxy 启动时加载这份文件。
-- 安卓打包走 Capacitor：`android/` 原生工程入库，`npm run apk:debug / apk:release` 出包（需 JDK 21 + Android SDK，见 README「安卓 APK 打包」）；`src/chatProxyUrl.ts` 里 Capacitor 原生环境不取 webview 同源，接口走「接口电脑」。
+- 安卓打包走 Capacitor：`android/` 原生工程入库，`npm run apk:debug / apk:release` 出包（需 JDK 21 + Android SDK，见 README「安卓 APK 打包」）；`src/chatProxyUrl.ts` 里 Capacitor 原生环境不取 webview 同源，接口走「接口电脑」。发布 = `npm run apk:publish`（主仓库 `scripts/publish-apks-gitee.mjs`，和考研 APK 一起挂 `feudal_1/code` 的 `apks` 发行版，不再传 InfinityFree）。
 - **APK 离线建模**：建模引擎全在 webview 本地跑；项目存取手机本地库 `src/feudal3dLocalStore.ts`（IndexedDB `feudal3d-local`）为真相源兜底——新建项目用 `browser-feudal3d/` 虚拟路径纯本地，电脑项目联网读写电脑最新、断网回退缓存（`dirtyLocal` 标记手机新改动未同步）。App 内接口请求统一走 `fetchChatApi`：烘的 LAN :8794 → Tailscale :8794（`VITE_CHAT_TAILNET_ORIGIN`，build-apk.mjs 探测 `tailscale ip -4`）→ Gist 隧道（`VITE_SERVER_GIST_ID`），谁通记住谁；项目读写另有 2.5–4s 短超时保证断网不卡 UI。
 - 装配出图约定仍见 `feudal3d-assembly-build-notes.md`，钣金改造见 `feudal3d-extrude-to-sheet-notes.md`。
 - 草图中点临时选中的行为在 `src/feudal3dEngine.ts`（`refreshCenterHover` / `centerArm` / `centerHover`）。
