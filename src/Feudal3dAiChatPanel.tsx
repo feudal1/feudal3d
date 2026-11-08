@@ -229,7 +229,7 @@ export default function Feudal3dAiChatPanel({
       <div style={dragHandleStyle} onPointerDown={onDragStart} title="拖动调整宽度" />
       <div style={headerStyle}>
         <span style={{ fontWeight: 700, fontSize: 14 }}>AI 改模型</span>
-        <span style={{ fontSize: 11, color: "#86909c" }}>gpt-6.1-sol</span>
+        <span style={{ fontSize: 11, color: "#86909c" }}>OpenRouter 免费模型</span>
         <span style={{ flex: 1 }} />
         <button type="button" style={miniBtnStyle} onClick={clearAll} title="清空这轮对话">
           清空

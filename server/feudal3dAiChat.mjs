@@ -1,10 +1,10 @@
 /**
  * POST /api/feudal3d-ai-chat
  * 「AI 改模型」对话：多轮聊天 + 代理循环，模型可调用工具改当前 Feudal3D 文档。
- * 默认 gpt-6.1-sol（wawazz 网关优先，OpenRouter/ rabbitapi 兜底），
- * 可用 FEUDAL3D_AI_MODEL 覆盖模型名。
+ * 走 OpenRouter 免费模型链（:free 后缀，运行时实时拉列表逐个降级）；
+ * FEUDAL3D_AI_MODEL 可钉死某个模型。
  *
- * 工具（OpenAI function calling；网关不支持时降级为文本围栏协议）：
+ * 工具（OpenAI function calling；模型不会/网关不支持时靠文本围栏协议兜底）：
  * - get_document      返回当前模型文档 JSON
  * - set_document      全量替换模型文档（前端校验后 applyDocument 重放）
  * - web_search        DuckDuckGo 搜索，返回标题/链接/摘要
@@ -15,43 +15,80 @@ import path from "node:path";
 import { readFileSync } from "node:fs";
 
 const PROVIDER_CFG_PATH = path.join(os.homedir(), ".zcode", "v2", "provider_config.json");
-const DEFAULT_MODEL = (process.env.FEUDAL3D_AI_MODEL || "gpt-6.1-sol").trim() || "gpt-6.1-sol";
+const PINNED_MODEL = (process.env.FEUDAL3D_AI_MODEL || "").trim();
 const MAX_TOOL_ROUNDS = 8;
 const CHAT_TIMEOUT_MS = 180000;
 
-/* ---------- 供应商：provider_config.json 里挑出能跑 gpt-6.1-sol 的候选 ---------- */
+/** 免费模型偏好序：适合改 JSON 文档的工具型对话排前面；列表拉不到时也用它兜底 */
+const FREE_MODEL_PREFERENCE = [
+  "nvidia/nemotron-3-ultra-550b-a55b:free",
+  "nvidia/nemotron-3.5-super-vl:free",
+  "nvidia/nemotron-3.5-lightning:free",
+  "google/gemma-4-31b-it:free",
+  "google/gemma-4-26b-a4b-it:free",
+  "dots-studio/dots-3-note-preview:free",
+  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+  "xingchen-agi/xing4.0-29b-a4b:free",
+];
+const FREE_CHAIN_LEN = 6;
 
-function loadProviderCandidates() {
-  let cfg;
-  try {
-    cfg = JSON.parse(readFileSync(PROVIDER_CFG_PATH, "utf8"));
-  } catch {
-    return [];
+/* ---------- OpenRouter 免费模型链：实时拉 :free 列表，10min 缓存 ---------- */
+
+let freeModelsCache = { at: 0, list: [] };
+
+async function openRouterFreeModels() {
+  if (Date.now() - freeModelsCache.at < 10 * 60 * 1000 && freeModelsCache.list.length) {
+    return freeModelsCache.list;
   }
-  const rules = cfg?.config?.providerConfigRules?.providerRules ?? [];
-  const norm = (u) => String(u || "").replace(/\/+$/, "").replace(/\/v1$/i, "");
-  const openai = rules.filter((r) => r?.config?.api?.type === "openai-chat-completions"
-    && r?.config?.api?.baseUrl && r?.config?.access?.apiKey);
-  const rank = (r) => {
-    const b = norm(r.config.api.baseUrl);
-    if (b.includes("wawazz")) return 0;          // 模型列表实测有 gpt-6.1-sol
-    if (b.includes("openrouter")) return 1;      // openai/gpt-6.1-sol
-    if (b.includes("rabbitapi")) return 2;       // 可能没有 sol 系，兜底试
-    return 3;
-  };
-  return openai
-    .slice()
-    .sort((a, b) => rank(a) - rank(b))
-    .map((r) => {
-      const base = norm(r.config.api.baseUrl);
-      const isOpenRouter = base.includes("openrouter");
-      return {
-        name: String(r.providerName || base),
-        chatUrl: `${base}/v1/chat/completions`,
-        apiKey: String(r.config.access.apiKey),
-        model: isOpenRouter && !DEFAULT_MODEL.includes("/") ? `openai/${DEFAULT_MODEL}` : DEFAULT_MODEL,
-      };
+  try {
+    const res = await fetch("https://openrouter.ai/api/v1/models", {
+      signal: AbortSignal.timeout(15000),
     });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const ids = (Array.isArray(data?.data) ? data.data : [])
+      .map((m) => String(m?.id || ""))
+      .filter((id) => id.endsWith(":free"));
+    if (ids.length) {
+      const pref = FREE_MODEL_PREFERENCE.filter((m) => ids.includes(m));
+      const rest = ids.filter((m) => !pref.includes(m));
+      freeModelsCache = { at: Date.now(), list: [...pref, ...rest] };
+      return freeModelsCache.list;
+    }
+  } catch {
+    /* 拉不到用旧缓存/静态兜底 */
+  }
+  return freeModelsCache.list.length ? freeModelsCache.list : FREE_MODEL_PREFERENCE;
+}
+
+function openRouterKey() {
+  try {
+    const cfg = JSON.parse(readFileSync(PROVIDER_CFG_PATH, "utf8"));
+    const rules = cfg?.config?.providerConfigRules?.providerRules ?? [];
+    const op = rules.find(
+      (r) => r?.config?.api?.type === "openai-chat-completions"
+        && String(r?.config?.api?.baseUrl || "").includes("openrouter")
+        && r?.config?.access?.apiKey,
+    );
+    return op ? String(op.config.access.apiKey) : "";
+  } catch {
+    return "";
+  }
+}
+
+/** 候选 = OpenRouter 免费链逐个降级；FEUDAL3D_AI_MODEL 钉死时只剩一个 */
+async function loadProviderCandidates() {
+  const apiKey = openRouterKey();
+  if (!apiKey) return [];
+  const chatUrl = "https://openrouter.ai/api/v1/chat/completions";
+  if (PINNED_MODEL) return [{ name: "op", chatUrl, apiKey, model: PINNED_MODEL }];
+  const free = await openRouterFreeModels();
+  return free.slice(0, FREE_CHAIN_LEN).map((model) => ({
+    name: "op",
+    chatUrl,
+    apiKey,
+    model,
+  }));
 }
 
 /* ---------- 文档校验（与 src/feudal3dDocument.ts isFeudal3dDocument 对齐 + 结构抽查） ---------- */
@@ -187,25 +224,23 @@ const DOC_SCHEMA = `## Feudal3D 文档结构（Feudal3dDocument，单位 mm，�
 - 特征 id 必须唯一；改尺寸只改数字字段，不要删 id/name 对应关系；新增特征用没用过的大 id。
 - set_document 是全量替换：先 get_document 拿现状，改完整体提交。`;
 
-function buildSystemPrompt(textMode) {
-  const toolPart = textMode
-    ? `## 你可以用的技能（文本协议，本网关不支持 function calling）
-- 改模型：回复里放 \`\`\`feudal3d-doc 围栏，内容是完整 Feudal3dDocument JSON（全量替换）。
-- 上网搜索：回复里只放 \`\`\`feudal3d-tool 围栏，内容 {"tool":"web_search","query":"关键词"}，系统执行后把结果发你，你再继续答。
-- 抓网页：\`\`\`feudal3d-tool 围栏 {"tool":"web_fetch","url":"https://..."}。
-- 一次回复只调一个工具；围栏之外的文字会展示给用户。`
-    : `## 你可以调用的工具
-- get_document：随时重取当前模型文档。
-- set_document：全量替换模型文档，用户界面立即重建成型。
-- web_search / web_fetch：上网查资料（标准件尺寸、材料规格等）。
-- 需要先查资料再改模型时先调用 web_search/web_fetch，拿到结果再 set_document。`;
-
+function buildSystemPrompt() {
   return `你是 Feudal3D 建模器里的 AI 建模助手，和用户用中文对话。
 用户可以连续对话让你反复修改当前 3D 模型；你也只是个助手——不确定改哪里就先问，别乱改。
 
 ${DOC_SCHEMA}
 
-${toolPart}
+## 你可以用的技能
+- get_document：随时重取当前模型文档。
+- set_document：全量替换模型文档，用户界面立即重建成型。
+- web_search / web_fetch：上网查资料（标准件尺寸、材料规格等）。
+- 需要先查资料再改模型时先调用 web_search/web_fetch，拿到结果再 set_document。
+
+## 动作输出（二选一，会 function calling 就用它）
+1) 工具调用：直接发 tool_calls。
+2) 文本围栏（不会 function calling 时用）：
+   - 改模型：\`\`\`feudal3d-doc 围栏，内容是完整 Feudal3dDocument JSON（全量替换）。
+   - 上网：\`\`\`feudal3d-tool 围栏，内容 {"tool":"web_search","query":"关键词"} 或 {"tool":"web_fetch","url":"https://..."}；系统执行后把结果发你，你再继续答。一次回复只调一个。
 
 ## 规则
 - 改模型前先想清楚：改哪个特征、改哪些字段；只动相关的，其余原样保留。
@@ -363,18 +398,17 @@ function summarizeArgs(args) {
 }
 
 async function agentRound(clientMessages, document) {
-  const providers = loadProviderCandidates();
+  const providers = await loadProviderCandidates();
   if (!providers.length) {
-    throw new Error("读不到模型供应商配置（~/.zcode/v2/provider_config.json 没有可用的 openai-chat-completions 供应商）");
+    throw new Error("读不到 OpenRouter key（~/.zcode/v2/provider_config.json 里 openrouter 供应商没配 apiKey）");
   }
   const ctx = { currentDoc: document ?? null, pendingDoc: null };
   const toolLog = [];
   const errors = [];
-  let lastProviderErr = null;
 
   for (const provider of providers) {
     const working = [
-      { role: "system", content: buildSystemPrompt(false) },
+      { role: "system", content: buildSystemPrompt() },
       {
         role: "system",
         content: `当前模型文档（发送时的快照；用 get_document 可随时重取最新）：\n${JSON.stringify(ctx.currentDoc ?? null)}`,
@@ -382,17 +416,22 @@ async function agentRound(clientMessages, document) {
       ...clientMessages,
     ];
     let useTools = true;
-    let textMode = false;
     try {
       for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-        const msg = await callChat(provider, working, useTools);
+        let msg;
+        try {
+          msg = await callChat(provider, working, useTools);
+        } catch (e) {
+          if (useTools && toolsUnsupported(e)) {
+            useTools = false; // 这个模型不吃 tools 参数，后面纯文本围栏
+            msg = await callChat(provider, working, false);
+          } else {
+            throw e;
+          }
+        }
         const toolCalls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
         if (toolCalls.length) {
-          working.push({
-            role: "assistant",
-            content: msg.content || "",
-            tool_calls: toolCalls,
-          });
+          working.push({ role: "assistant", content: msg.content || "", tool_calls: toolCalls });
           for (const tc of toolCalls) {
             const name = tc?.function?.name || "";
             let args = {};
@@ -414,17 +453,9 @@ async function agentRound(clientMessages, document) {
           }
           continue;
         }
-        if (!textMode) {
-          // 正常完成
-          return {
-            reply: String(msg.content || "").trim() || "（无回复内容）",
-            document: ctx.pendingDoc,
-            model: `${provider.name}:${provider.model}`,
-            toolLog,
-          };
-        }
-        // 文本协议：解析围栏动作
-        const parsed = parseTextActions(String(msg.content || ""));
+        // 无 tool_calls：解析文本围栏动作；空回复算失败换下一家
+        const content = String(msg.content || "");
+        const parsed = parseTextActions(content);
         if (parsed.doc) {
           ctx.currentDoc = parsed.doc;
           ctx.pendingDoc = parsed.doc;
@@ -438,12 +469,13 @@ async function agentRound(clientMessages, document) {
           } catch (e) {
             result = { ok: false, error: e instanceof Error ? e.message : String(e) };
           }
-          working.push({ role: "assistant", content: String(msg.content || "") });
+          working.push({ role: "assistant", content });
           working.push({ role: "user", content: `工具 ${parsed.toolCall.name} 结果：\n${JSON.stringify(result).slice(0, 12000)}` });
           continue;
         }
+        if (!content.trim() && !parsed.doc) throw new Error("空回复");
         return {
-          reply: parsed.reply || "（无回复内容）",
+          reply: parsed.reply || (parsed.doc ? "已应用修改。" : "（无回复内容）"),
           document: ctx.pendingDoc,
           model: `${provider.name}:${provider.model}`,
           toolLog,
@@ -456,56 +488,10 @@ async function agentRound(clientMessages, document) {
         toolLog,
       };
     } catch (e) {
-      if (useTools && toolsUnsupported(e)) {
-        // 网关不吃 tools 参数：降级文本协议重试同一供应商
-        useTools = false;
-        textMode = true;
-        working[0] = { role: "system", content: buildSystemPrompt(true) };
-        try {
-          for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-            const msg = await callChat(provider, working, false);
-            const parsed = parseTextActions(String(msg.content || ""));
-            if (parsed.doc) {
-              ctx.currentDoc = parsed.doc;
-              ctx.pendingDoc = parsed.doc;
-              toolLog.push({ name: "set_document", args: "（文本围栏）" });
-            }
-            if (parsed.toolCall) {
-              toolLog.push({ name: parsed.toolCall.name, args: summarizeArgs(parsed.toolCall.args) });
-              let result;
-              try {
-                result = await runTool(parsed.toolCall.name, parsed.toolCall.args, ctx);
-              } catch (te) {
-                result = { ok: false, error: te instanceof Error ? te.message : String(te) };
-              }
-              working.push({ role: "assistant", content: String(msg.content || "") });
-              working.push({ role: "user", content: `工具 ${parsed.toolCall.name} 结果：\n${JSON.stringify(result).slice(0, 12000)}` });
-              continue;
-            }
-            return {
-              reply: parsed.reply || "（无回复内容）",
-              document: ctx.pendingDoc,
-              model: `${provider.name}:${provider.model}`,
-              toolLog,
-            };
-          }
-          return {
-            reply: "工具调用轮次到上限了。",
-            document: ctx.pendingDoc,
-            model: `${provider.name}:${provider.model}`,
-            toolLog,
-          };
-        } catch (e2) {
-          lastProviderErr = e2;
-          errors.push(`${provider.name}: ${e2 instanceof Error ? e2.message : String(e2)}`);
-          continue;
-        }
-      }
-      lastProviderErr = e;
-      errors.push(`${provider.name}: ${e instanceof Error ? e.message : String(e)}`);
+      errors.push(`${provider.model}: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
-  throw new Error(`所有供应商都失败：${errors.join("；") || (lastProviderErr?.message ?? "未知错误")}`);
+  throw new Error(`免费模型都失败：${errors.join("；")}`);
 }
 
 /* ---------- HTTP 入口 ---------- */
