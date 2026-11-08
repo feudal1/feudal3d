@@ -1,5 +1,5 @@
 // 机械水枪（3D 打印）→ Feudal3D 装配 + 分件 STL
-// 目标：徒手一握，连贯水柱大约 2 m。缸径 Ø20、行程 26 mm、喷口 Ø2.2。
+// 目标：徒手一握，连贯水柱大约 2 m。缸径 Ø20、行程 30 mm、喷口 Ø2.2（收敛锥进口，水柱更聚）。
 // 用法：npx tsx scripts/build-water-pistol.mts <输出.f3d.json>
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -14,7 +14,7 @@ const r3 = (v: number) => +v.toFixed(3);
 
 // —— 性能与配合（mm）——
 const BORE = 20;
-const STROKE = 26;
+const STROKE = 30;
 const FACE = 16; // 待发时活塞前端的世界 x
 const BORE_END = 56;
 const BARREL_R = 13.5;
@@ -23,7 +23,7 @@ const INLET_X = 50;
 const NOZZLE_Y = 8.5;
 const MUZZLE = 106;
 const PIVOT = { x: -30, y: -28 };
-const PIN = { x: FACE - 64, y: 0 }; // 活塞销，待发
+const PIN = { x: FACE - 68, y: 0 }; // 活塞销，待发（后移 4 mm 换 30 mm 行程）
 const BAND_A = { x: FACE - 76, y: -8, z: 0 };
 const BAND_B = { x: -86, y: -28, z: 6 };
 
@@ -168,7 +168,7 @@ const pistonOps: NativeOperation[] = [
   cylOp("groove", "密封槽底", -6.5, 0, 0, X, 3.2, 16.8),
   boxX("tang", "扁榫", -73, 0, 0, 34, 12, 4.6),
   cylOp("knob", "拉环", -90, 0, 0, X, 14, 14),
-  cylOp("pin-hole", "活塞销孔", -64, 0, -6, Z, 12, 3.6, "cutCylinder"),
+  cylOp("pin-hole", "活塞销孔", PIN.x - FACE, 0, -6, Z, 12, 3.6, "cutCylinder"),
   cylOp("band-hole", "皮筋孔", BAND_A.x - FACE, -7, 0, Y, 14, 3.5, "cutCylinder"),
 ];
 const piston: NativeBody = {
@@ -185,7 +185,8 @@ const nozzle: NativeBody = {
   loops: [circleLoop(0, 0, 4.075)],
   operations: [
     cylOp("flange", "喷嘴凸缘", 106.15, NOZZLE_Y, 0, X, 3, 12),
-    cylOp("orifice", "喷口 Ø2.2", 97.4, NOZZLE_Y, 0, X, 12, 2.2, "cutCylinder"),
+    cylOp("orifice", "喷口喉部 Ø2.2", 97.4, NOZZLE_Y, 0, X, 12, 2.2, "cutCylinder"),
+    revCut("funnel", "收敛锥", 97.6, NOZZLE_Y, 0, X, Y, [[1.08, 0.4], [1.08, 5.8], [2.32, 0.4]]),
   ],
 };
 
@@ -213,7 +214,7 @@ const trigger: NativeBody = {
     boxZ("pad", "指托", 2, -58, 0, 18, 18, 14),
     boxZ("arm-l", "左叉", 0, 14, 5.8, 8, 48, 3.2),
     boxZ("arm-r", "右叉", 0, 14, -5.8, 8, 48, 3.2),
-    boxZ("slot", "销槽", 0, 31.5, 0, 3.8, 11, 16, "cutBox"),
+    boxZ("slot", "销槽", 0, 31.5, 0, 3.8, 12.5, 16, "cutBox"),
     cylOp("pivot", "枢轴孔", 0, 0, -10, Z, 20, 3.5, "cutCylinder"),
   ],
 };
@@ -465,11 +466,13 @@ const pistonN = 40;
 const pressurePa = (pistonN / (area * 1e-6));
 const vIdeal = Math.sqrt((2 * pressurePa) / 1000);
 const vReal = vIdeal * 0.62;
+const firedPinX = PIN.x + STROKE;
+const swingDeg = (Math.atan2(pinDy, pinDx) - Math.atan2(pinDy, firedPinX - PIVOT.x)) * 180 / Math.PI;
 console.log(`\n行程 ${STROKE} mm  单发 ${volumeMl.toFixed(1)} ml`);
 console.log(`指力约 20 N → 活塞约 ${pistonN.toFixed(0)} N → ${ (pressurePa / 1e5).toFixed(2) } bar`);
 console.log(`理想射速 ${vIdeal.toFixed(1)} m/s，计入阀和喷口损失后约 ${vReal.toFixed(1)} m/s`);
 console.log(`真空弹道（枪口高 1 m）：15° ${vacuumRange(vReal, 15).toFixed(1)} m，25° ${vacuumRange(vReal, 25).toFixed(1)} m`);
-console.log(`水柱会散，稳定淋湿距离按 2–3.5 m 估计。活塞销距枢轴 ${pinLen.toFixed(1)} mm，转角 ${(phi * 180 / Math.PI).toFixed(1)}°`);
+console.log(`水柱会散，稳定淋湿距离按 2–3.5 m 估计。活塞销距枢轴 ${pinLen.toFixed(1)} mm，待发转角 ${(phi * 180 / Math.PI).toFixed(1)}°，满扣行程转角约 ${swingDeg.toFixed(0)}°`);
 
 const snapshot = {
   format: "feudal3d-assembly-2",
@@ -498,12 +501,12 @@ for (const row of printable) {
 writeBinarySTL(join(dirname(out), "机械水枪-装配.stl"), positions, indices);
 
 const note = `机械水枪  打印与装配
-目标：连贯水柱大约 2 米。材料优先 PETG，PLA 也可以当玩具。层高 0.2，泵体/活塞/喷嘴/阀盖 4 层壁、填充 40% 以上；活塞和喷嘴建议 100%。
+目标：连贯水柱大约 2 米。缸径 Ø20、行程 30 mm、单发约 9 ml。材料优先 PETG，PLA 也可以当玩具。层高 0.2，泵体/活塞/喷嘴/阀盖 4 层壁、填充 40% 以上；活塞和喷嘴建议 100%。
 
 打印摆放（STL 已转到推荐方向，底面在 Z=0）：
 - 泵体：缸孔竖直。支撑打在进水嘴和阀块悬空处，缸孔里不要留支撑。
 - 活塞：头部贴床，杆朝上。
-- 喷嘴：喷孔竖直。若 Ø2.2 糊住，用 2.0–2.2 mm 钻头通一下，不要大于 2.8。
+- 喷嘴：喷孔竖直。内腔是收敛锥 + Ø2.2 喉部，水柱比直孔更聚。若糊住用 2.0–2.2 mm 钻头从出口侧轻轻通，别磨到锥面，不要大于 2.8。
 - 水箱：开口朝上。水箱盖：吸管朝上。加水塞：孔竖直。
 - 握把、扳机、阀盖、两根销：已放平。
 
@@ -526,7 +529,7 @@ const note = `机械水枪  打印与装配
 6. 水箱盖密封圈放进端面槽，盖子用两颗 M3 拧到泵体底面。水箱套上止口，再从盖子上面向下拧两颗 M3。
 7. 加水不要灌满，盖子上的小孔是通气孔，淹没了会漏，而且吸水会越来越费劲。
 
-试射：先在水桶上方抽几下直到喷出连续水柱。平举略向上 15°，正常一握应在 2 米外打湿目标。
+试射：先在水桶上方抽几下直到喷出连续水柱。平举略向上 15°，一握到底约 9 ml，应在 2 米外打湿目标。
 想再远：喷口维持 2.2 或收到 1.8，握得更干脆。想更湿、近一点：钻到 2.5。超过 2.8 水柱会散、够不到 2 米。
 若活塞发紧，只打磨台肩，不要动密封槽。若打不远，先查钢珠有没有垫正、喷口有没有毛刺、皮筋有没有把活塞拉不回去。
 `;
