@@ -1,0 +1,304 @@
+"""Joint gait and morphology search for a six-foot, two-hand stair climber."""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import time
+
+import numpy as np
+
+from terrain_gait import STAGE_DEFAULT, STAGE_HIGH, STAGE_LOW, STAGE_NAMES, STAGE_SCALE
+from train_stairs import LOWER, StairEnv
+
+
+ROOT = Path(__file__).resolve().parent
+DEFAULT_POLICY = ROOT / "runs" / "spider-11step-eightleg-gap20-train-1801.json"
+
+
+def apply_morphology(env, morph, refresh_const=True):
+    env.set_morphology(upper_leg_z=morph[0], upper_leg_x=morph[1],
+                       arm_upper_length=morph[2], arm_lower_length=morph[3],
+                       counterweight_x=morph[4], hand_pose=(morph[5], morph[6]),
+                       refresh_const=refresh_const)
+
+
+def score_candidate(env, candidate, record_path=None, warm=None):
+    gait = candidate[:len(STAGE_NAMES)]
+    morph = candidate[-7:]
+    old_path = env.record_path
+    if record_path is not None:
+        env.record_path = record_path
+    if warm is None:
+        apply_morphology(env, morph)
+        score, info = env.rollout(gait, terrain=True)
+    else:
+        segments = warm if isinstance(warm, list) else [warm]
+        morphs = [segment[1] for segment in segments] + [morph]
+        apply_morphology(env, morphs[0])
+        chain = [(segment[0], segment[2], segment[3] if len(segment) > 3 else None)
+                 for segment in segments]
+
+        def handoff(index):
+            apply_morphology(env, morphs[index], refresh_const=False)
+
+        score, info = env.rollout(gait, terrain=True, warm=chain, handoff=handoff)
+    env.record_path = old_path
+    return score, info
+
+
+def load_warm(path):
+    result = json.loads(Path(path).read_text(encoding='utf-8'))
+    params = np.asarray(result['parameters'], dtype=float)
+    if params.shape != (len(STAGE_NAMES),):
+        raise ValueError(f"Warm policy must have {len(STAGE_NAMES)} staged gait parameters")
+    morphology = result.get('morphology', {})
+    morph = np.array([morphology.get('arm_mount_z_m', .08),
+                      morphology.get('arm_mount_x_m', .118),
+                      morphology.get('arm_upper_length_m', .22),
+                      morphology.get('arm_lower_length_m', .42),
+                      morphology.get('counterweight_x_m', 0.),
+                      morphology.get('hand_hip_rad', -.55),
+                      morphology.get('hand_knee_rad', .45)])
+    # Only tail_step_levels is trustworthy: legacy JSONs record a stale
+    # step_levels=3 that does not match the sl2 env they were trained under.
+    step_levels = result.get('tail_step_levels')
+    return params, morph, step_levels
+
+
+def load_seed(path):
+    result = json.loads(Path(path).read_text(encoding='utf-8'))
+    gait = np.asarray(result['parameters'], dtype=float)
+    if gait.shape != (len(STAGE_NAMES),):
+        raise ValueError(f"Seed policy must have {len(STAGE_NAMES)} staged gait parameters")
+    morphology = result.get('morphology', {})
+    initial = np.concatenate((gait, [morphology.get('arm_mount_z_m', .08),
+                                     morphology.get('arm_mount_x_m', .118),
+                                     morphology.get('arm_upper_length_m', .22),
+                                     morphology.get('arm_lower_length_m', .42),
+                                     morphology.get('counterweight_x_m', 0.),
+                                     morphology.get('hand_hip_rad', -.55),
+                                     morphology.get('hand_knee_rad', .45)]))
+    return result, initial
+
+
+def train(args):
+    started = time.monotonic()
+    seed_result, mean = load_seed(args.resume)
+    warm = None
+    if args.warm_policy:
+        warm = [(params, morph, x, step_levels)
+                for (params, morph, step_levels), x in
+                zip([load_warm(path) for path in args.warm_policy], args.warm_x)]
+    low = np.concatenate((STAGE_LOW, [.02, .0, .14, .22, -.22, -.9, -.8]))
+    high = np.concatenate((STAGE_HIGH, [.22, .25, .55, .80, .22, .9, .8]))
+    sigma = np.concatenate((STAGE_SCALE*.65, [.03, .04, .06, .08, .075, .25, .25]))*args.sigma_scale
+    rng = np.random.default_rng(args.seed)
+    history = []
+    env = StairEnv(.18, .25, 11, args.seconds, landing=.6,
+                   efforts=(6, 20, 20), travel=(1.1, 1.0), low_reach_cap=.80,
+                   pitch_limit=args.pitch_limit, open_risers=True, leg_count=8,
+                   tread_gap=.02, counterweight_mass=args.counterweight_mass,
+                   horizontal_scale=args.horizontal_scale,
+                   level_gate=not args.no_level_gate,
+                   contact_gait=args.contact_gait,
+                   arm_gait=args.arm_gait,
+                   mass_scale=args.mass_scale, servo_kp=args.servo_kp,
+                   step_levels=args.step_levels,
+                   slope_home=args.slope_home,
+                   pitch_servo=args.pitch_servo,
+                   hook_feet=args.hook_feet, foot_friction=args.foot_friction,
+                   foot_forward=args.foot_forward,
+                   upper_length=args.leg_upper, lower_length=args.leg_lower,
+                   progress_weight=args.progress_weight,
+                   tail_step_levels=args.tail_step_levels)
+    try:
+        mean = np.clip(mean, low, high)
+        best, best_info = score_candidate(env, mean, warm=warm)
+        best_candidate = mean.copy()
+        best_reach = best_info.get('peak_climb_m', best_info.get('peak_progress_m', best_info['progress_m']))
+        best_reach_candidate, best_reach_info = mean.copy(), best_info
+        for generation in range(args.generations):
+            candidates = np.clip(rng.normal(mean, sigma, (args.population, len(mean))), low, high)
+            candidates[0] = best_candidate
+            scored = []
+            for candidate in candidates:
+                value, info = score_candidate(env, candidate, warm=warm)
+                scored.append((value, candidate.copy(), info))
+            scored.sort(key=lambda row: row[0], reverse=True)
+            elite_count = max(2, args.population//4)
+            elites = np.asarray([row[1] for row in scored[:elite_count]])
+            mean = .35*mean + .65*np.mean(elites, axis=0)
+            sigma = np.maximum(sigma*.72, np.std(elites, axis=0)+np.concatenate((STAGE_SCALE*.06, [.003, .004, .008, .01, .008, .04, .04])))
+            if scored[0][0] > best:
+                best, best_candidate, best_info = scored[0]
+            reach = max(row[2].get('peak_climb_m', row[2].get('peak_progress_m', row[2]['progress_m'])) for row in scored)
+            reach_row = max(scored, key=lambda row: row[2].get('peak_climb_m', row[2].get('peak_progress_m', row[2]['progress_m'])))
+            if reach > best_reach:
+                best_reach, best_reach_candidate, best_reach_info = reach, reach_row[1].copy(), reach_row[2]
+            history.append({'generation': generation+1, 'best_score': round(float(scored[0][0]), 4),
+                            'best_info': scored[0][2], 'best_morphology': scored[0][1][-7:].tolist(),
+                            'elite_mean_score': round(float(np.mean([row[0] for row in scored[:elite_count]])), 4)})
+            print(json.dumps(history[-1]), flush=True)
+
+        output = Path(args.output)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        result = dict(seed_result)
+        result.update({
+            'score': round(float(best), 4), 'parameters': best_candidate[:len(STAGE_NAMES)].tolist(),
+            'parameter_names': list(STAGE_NAMES), 'controller': 'terrain', 'staged': True,
+            'leg_count': 8, 'leg_layout': 'six feet and two hands',
+            'counterweight_mass_kg_assumed': args.counterweight_mass,
+            'horizontal_scale': args.horizontal_scale,
+            'level_gate': not args.no_level_gate,
+            'contact_gait': args.contact_gait,
+            'arm_gait': args.arm_gait,
+            'pitch_limit_rad': args.pitch_limit,
+            'progress_weight': args.progress_weight,
+            'tail_step_levels': args.tail_step_levels,
+            'warm_policy': args.warm_policy,
+            'warm_x_m': args.warm_x if args.warm_policy else None,
+            'morphology': {'arm_mount_z_m': float(best_candidate[-7]),
+                           'arm_mount_x_m': float(best_candidate[-6]),
+                           'arm_upper_length_m': float(best_candidate[-5]),
+                           'arm_lower_length_m': float(best_candidate[-4]),
+                           'counterweight_x_m': float(best_candidate[-3]),
+                           'hand_hip_rad': float(best_candidate[-2]),
+                           'hand_knee_rad': float(best_candidate[-1])},
+            'training': {'method': 'joint diagonal CEM gait and morphology search',
+                         'seed': args.seed, 'generations': args.generations,
+                         'population': args.population, 'seconds_per_rollout': args.seconds,
+                         'wall_seconds': round(time.monotonic()-started, 2),
+                         'terrain': {'rise_m': .25, 'tread_m': .18, 'gap_m': .02,
+                                     'open_risers': True, 'steps': 11},
+                         'caveat': 'Simulation search only; geometry, mass and gap assumptions need hardware measurement.'},
+            'history': history, 'best_training_rollout': best_info,
+            'best_reach': {'peak_climb_m': best_reach_info.get('peak_climb_m', best_reach_info.get('peak_progress_m', best_reach_info['progress_m'])),
+                           'peak_progress_m': best_reach_info.get('peak_progress_m', best_reach_info['progress_m']),
+                           'progress_m': best_reach_info['progress_m'],
+                           'max_supported_step': best_reach_info['max_supported_step'],
+                           'parameters': best_reach_candidate[:len(STAGE_NAMES)].tolist(),
+                           'morphology': {'arm_mount_z_m': float(best_reach_candidate[-7]),
+                                          'arm_mount_x_m': float(best_reach_candidate[-6]),
+                                          'arm_upper_length_m': float(best_reach_candidate[-5]),
+                                          'arm_lower_length_m': float(best_reach_candidate[-4]),
+                                          'counterweight_x_m': float(best_reach_candidate[-3]),
+                                          'hand_hip_rad': float(best_reach_candidate[-2]),
+                                          'hand_knee_rad': float(best_reach_candidate[-1])}},
+        })
+        output.write_text(json.dumps(result, indent=2), encoding='utf-8')
+        eval_env = StairEnv(.18, .25, 11, args.eval_seconds, landing=.6,
+                            efforts=(6, 20, 20), travel=(1.1, 1.0), low_reach_cap=.80,
+                            pitch_limit=args.pitch_limit, open_risers=True, leg_count=8,
+                            tread_gap=.02, counterweight_mass=args.counterweight_mass,
+                            horizontal_scale=args.horizontal_scale,
+                            level_gate=not args.no_level_gate,
+                            contact_gait=args.contact_gait,
+                            arm_gait=args.arm_gait,
+                   mass_scale=args.mass_scale, servo_kp=args.servo_kp,
+                   step_levels=args.step_levels,
+                   slope_home=args.slope_home,
+                   pitch_servo=args.pitch_servo,
+                   hook_feet=args.hook_feet, foot_friction=args.foot_friction,
+                   foot_forward=args.foot_forward,
+                            upper_length=args.leg_upper, lower_length=args.leg_lower,
+                            progress_weight=args.progress_weight,
+                   tail_step_levels=args.tail_step_levels)
+        try:
+            trials = [score_candidate(eval_env, best_candidate, warm=warm)[1]
+                      for _ in range(args.trials)]
+        finally:
+            eval_env.close()
+        required_progress = .45 + 10*(.18+.02) + .18 + .15
+        result['evaluation'] = {'seconds': args.eval_seconds, 'trials': trials,
+                                'success_rate': sum(t['success'] for t in trials)/len(trials)}
+        result['repeat_trials'] = trials
+        result['support_success_rate'] = result['evaluation']['success_rate']
+        result['full_traverse_rate'] = sum(
+            t['progress_m'] >= required_progress and not t['fallen'] for t in trials
+        )/len(trials)
+        result['required_progress_m'] = round(required_progress, 3)
+        output.write_text(json.dumps(result, indent=2), encoding='utf-8')
+        video = Path(args.video) if args.video else output.with_suffix('.mp4')
+        video.parent.mkdir(parents=True, exist_ok=True)
+        video_env = StairEnv(.18, .25, 11, args.video_seconds, record_path=str(video),
+                             landing=.6, efforts=(6, 20, 20), travel=(1.1, 1.0),
+                             low_reach_cap=.80, pitch_limit=args.pitch_limit,
+                             open_risers=True,
+                             leg_count=8, tread_gap=.02,
+                             counterweight_mass=args.counterweight_mass,
+                             horizontal_scale=args.horizontal_scale,
+                             level_gate=not args.no_level_gate,
+                             contact_gait=args.contact_gait,
+                             arm_gait=args.arm_gait,
+                   mass_scale=args.mass_scale, servo_kp=args.servo_kp,
+                   step_levels=args.step_levels,
+                   slope_home=args.slope_home,
+                   pitch_servo=args.pitch_servo,
+                   hook_feet=args.hook_feet, foot_friction=args.foot_friction,
+                   foot_forward=args.foot_forward,
+                             upper_length=args.leg_upper, lower_length=args.leg_lower,
+                             progress_weight=args.progress_weight,
+                   tail_step_levels=args.tail_step_levels)
+        try:
+            score, info = score_candidate(video_env, best_candidate, str(video), warm=warm)
+        finally:
+            video_env.close()
+        result['video'] = str(video.resolve())
+        result['video_rollout'] = {'score': round(float(score), 4), **info}
+        output.write_text(json.dumps(result, indent=2), encoding='utf-8')
+        print(json.dumps({'policy': str(output.resolve()), 'video': str(video.resolve()),
+                          'morphology': result['morphology'], 'evaluation': result['evaluation'],
+                          'video_rollout': result['video_rollout']}, indent=2))
+    finally:
+        env.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--warm-policy', action='append', help='champion policy JSON that climbs the approach prefix; repeat to chain relays, the candidate takes over past the last --warm-x')
+    parser.add_argument('--warm-x', type=float, nargs='+', default=None, help='base x handoff positions, one per --warm-policy (default 0.3)')
+    parser.add_argument('--resume', default=str(DEFAULT_POLICY))
+    parser.add_argument('--counterweight-mass', type=float, default=.5)
+    parser.add_argument('--horizontal-scale', type=float, default=1.)
+    parser.add_argument('--no-level-gate', action='store_true', help='disable the follower-pair level gate that deadlocks when rear feet cannot reach the first tread')
+    parser.add_argument('--contact-gait', action='store_true', help='place swing feet from measured positions instead of planned targets')
+    parser.add_argument('--sigma-scale', type=float, default=1., help='multiply the initial CEM exploration sigma')
+    parser.add_argument('--mass-scale', type=float, default=1.)
+    parser.add_argument('--servo-kp', type=float, default=30.)
+    parser.add_argument('--step-levels', type=int, default=1)
+    parser.add_argument('--tail-step-levels', type=int, default=0, help='override step_levels only while the last (candidate) chain segment is active; warm prefixes keep --step-levels')
+    parser.add_argument('--pitch-limit', type=float, default=1.05, help='body pitch reference clamp; fall threshold is pitch_limit+0.15 rad')
+    parser.add_argument('--slope-home', action='store_true', help='shift foot home targets with body pitch')
+    parser.add_argument('--pitch-servo', action='store_true', help='articulated chassis pitch joint with PD stabilizer')
+    parser.add_argument('--hook-feet', action='store_true', help='toe hooks for stair edges')
+    parser.add_argument('--foot-friction', type=float, default=1.1)
+    parser.add_argument('--foot-forward', type=float, default=0.)
+    parser.add_argument('--leg-upper', type=float, default=.22)
+    parser.add_argument('--leg-lower', type=float, default=.42)
+    parser.add_argument('--progress-weight', type=float, default=1., help='scale distance terms in the terrain score so CEM prioritizes forward reach')
+    parser.add_argument('--arm-gait', action='store_true', help='drive the two hands with the terrain gait instead of a fixed pose')
+    parser.add_argument('--seconds', type=float, default=12.)
+    parser.add_argument('--generations', type=int, default=5)
+    parser.add_argument('--population', type=int, default=12)
+    parser.add_argument('--seed', type=int, default=805)
+    parser.add_argument('--eval-seconds', type=float, default=120.)
+    parser.add_argument('--trials', type=int, default=3)
+    parser.add_argument('--video-seconds', type=float, default=60.)
+    parser.add_argument('--output', default=str(ROOT/'runs'/'spider-11step-eightleg-morphology-trained.json'))
+    parser.add_argument('--video')
+    args = parser.parse_args()
+    if args.warm_policy:
+        if args.warm_x is None:
+            if len(args.warm_policy) > 1:
+                parser.error('multiple --warm-policy need explicit --warm-x positions')
+            args.warm_x = [.3]
+        elif len(args.warm_x) != len(args.warm_policy):
+            parser.error('expected one --warm-x per --warm-policy')
+    if args.counterweight_mass < 0 or args.generations < 0 or args.population < 4 or args.trials < 1 or not .6 <= args.horizontal_scale <= 1.1 or args.sigma_scale <= 0:
+        parser.error('mass must be nonnegative, generations nonnegative, trials positive, population at least 4, and horizontal scale within 0.6-1.1')
+    train(args)
+
+
+if __name__ == '__main__':
+    main()
