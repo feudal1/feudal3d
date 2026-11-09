@@ -473,6 +473,7 @@ const partRows: Record<string, { nativeBodies: NativeBody[] }> = {};
 const positions: number[] = [];
 const indices: number[] = [];
 const printable: { name: string; pos: number[]; idx: number[] }[] = [];
+const partDump: { name: string; pos: number[]; idx: number[] }[] = [];
 
 for (const part of parts) {
   const t = transformOf(part);
@@ -480,6 +481,11 @@ for (const part of parts) {
     const mesh = evaluateNativeBody(k, body);
     console.log(`${part.name} / ${body.name}  体积 ${mesh.volumeMm3.toFixed(1)} mm³  三角 ${mesh.indices.length / 3}`);
     const baked = bake(mesh.positions, t);
+    let row = partDump.find((r) => r.name === part.name);
+    if (!row) { row = { name: part.name, pos: [], idx: [] }; partDump.push(row); }
+    const db = row.pos.length / 3;
+    row.pos.push(...baked);
+    for (const n of mesh.indices) row.idx.push(db + n);
     const base = positions.length / 3;
     positions.push(...baked);
     for (const n of mesh.indices) indices.push(base + n);
@@ -533,6 +539,19 @@ const out = process.argv[2] || "C:\\my_data\\feudal3d_projects\\机械水枪.f3d
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, JSON.stringify(snapshot));
 console.log(`已写入 ${out}`);
+
+// 三维渲染层用：每零件世界坐标 OBJ（讲解视频 render3d 读这个）
+const meshDir = join(dirname(out), "机械水枪-打印", "mesh");
+mkdirSync(meshDir, { recursive: true });
+for (const row of partDump) {
+  const lines: string[] = [`# ${row.name}`];
+  for (let i = 0; i < row.pos.length; i += 3)
+    lines.push(`v ${row.pos[i].toFixed(4)} ${row.pos[i + 1].toFixed(4)} ${row.pos[i + 2].toFixed(4)}`);
+  for (let i = 0; i < row.idx.length; i += 3)
+    lines.push(`f ${row.idx[i] + 1} ${row.idx[i + 1] + 1} ${row.idx[i + 2] + 1}`);
+  writeFileSync(join(meshDir, `${row.name}.obj`), lines.join("\n"));
+}
+console.log(`OBJ ${meshDir}`);
 
 const printDir = join(dirname(out), "机械水枪-打印");
 mkdirSync(printDir, { recursive: true });
