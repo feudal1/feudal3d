@@ -1,5 +1,6 @@
 // 机械水枪（3D 打印）→ Feudal3D 装配 + 分件 STL
 // 目标：徒手一握，连贯水柱大约 2 m。缸径 Ø20、行程 30 mm、喷口 Ø2.2（收敛锥进口，水柱更聚）。
+// 互换版：阀腔 Ø6 钢珠或 Ø10 胶片通用（台阶/限位柱/挡销限位），活塞 O 圈槽或胶碗通用，静密封槽或平垫通用。
 // 用法：npx tsx scripts/build-water-pistol.mts <输出.f3d.json>
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -140,13 +141,15 @@ const pumpOps: NativeOperation[] = [
   revCut("chamfer", "缸口倒角", 0, 0, 0, X, Y, [[10, -0.6], [12.4, -0.6], [10, 2.4]]),
   cylOp("transfer", "前移流道", 54, 0, 0, X, 22, 6.5, "cutCylinder"),
   cylOp("out-seat", "出水阀座", OUTLET_X, -1, 0, Y, 6.2, 4.2, "cutCylinder"),
-  cylOp("out-pocket", "出水钢珠腔", OUTLET_X, 5.2, 0, Y, 12, 9, "cutCylinder"),
+  cylOp("out-pocket", "出水胶垫腔", OUTLET_X, 5.2, 0, Y, 5.8, 10.5, "cutCylinder"),
+  cylOp("out-neck", "出水颈", OUTLET_X, 11, 0, Y, 6.2, 9, "cutCylinder"),
   cylOp("gallery", "喷口流道", 72, NOZZLE_Y, 0, X, 28, 4.5, "cutCylinder"),
   cylOp("socket", "喷嘴座", 97.5, NOZZLE_Y, 0, X, 10, 8.35, "cutCylinder"),
   cylOp("in-seat", "进水阀座", INLET_X, -16, 0, [0, -1, 0], 8, 4.2, "cutCylinder"),
-  cylOp("in-pocket", "进水钢珠腔", INLET_X, -16, 0, Y, 8, 9, "cutCylinder"),
+  cylOp("in-pocket", "进水胶垫腔", INLET_X, -16, 0, Y, 3.5, 10.5, "cutCylinder"),
+  cylOp("in-neck", "进水颈", INLET_X, -12.5, 0, Y, 4.5, 9, "cutCylinder"),
   cylOp("in-thru", "进水嘴孔", INLET_X, -18, 0, [0, -1, 0], 22, 5, "cutCylinder"),
-  cylOp("bridge", "进水珠挡销", INLET_X, -8.2, -10, Z, 20, 2.6),
+  cylOp("bridge", "胶垫挡销", INLET_X, -10, -10, Z, 20, 2.6),
   cylOp("tap-a", "握把螺纹A", 14, -20.6, 0, Y, 7, 2.8, "cutCylinder"),
   cylOp("tap-b", "握把螺纹B", 34, -20.6, 0, Y, 7, 2.8, "cutCylinder"),
   cylOp("cap-tap-a", "阀盖螺纹A", 64, 16.6, 10, [0, -1, 0], 10, 2.8, "cutCylinder"),
@@ -163,9 +166,11 @@ const pump: NativeBody = {
 
 // ========== 活塞（局部：前端面 x=0，杆向 -X）==========
 const pistonOps: NativeOperation[] = [
-  cylOp("land-f", "前台肩", -3.6, 0, 0, X, 3.6, 19.1),
-  cylOp("land-r", "后台肩", -14, 0, 0, X, 7.8, 19.1),
-  cylOp("groove", "密封槽底", -6.5, 0, 0, X, 3.2, 16.8),
+  cylOp("nose", "密封柱头", -10.5, 0, 0, X, 10.5, 14),
+  cylOp("land-f", "前台肩", -14, 0, 0, X, 4, 19.1),
+  cylOp("seal-bed", "O圈槽底", -17.5, 0, 0, X, 4, 16.8),
+  cylOp("land-r", "后台肩", -21, 0, 0, X, 4, 19.1),
+  cylOp("seal-tap", "压片螺孔", -5, 0, 0, X, 5.5, 2.8, "cutCylinder"),
   boxX("tang", "扁榫", -73, 0, 0, 34, 12, 4.6),
   cylOp("knob", "拉环", -90, 0, 0, X, 14, 14),
   cylOp("pin-hole", "活塞销孔", PIN.x - FACE, 0, -6, Z, 12, 3.6, "cutCylinder"),
@@ -196,7 +201,7 @@ const cap: NativeBody = {
   origin: [74, 16.35, 0], x: X, y: Z, axis: Y, depth: 6.4,
   loops: [rectLoop(0, 0, 28, 32)],
   operations: [
-    cylOp("stop", "钢珠限位", OUTLET_X, 12.15, 0, Y, 6, 8.2),
+    cylOp("stop", "胶垫限位", OUTLET_X, 13, 0, Y, 4.5, 8.2),
     revCut("oring-g", "阀盖密封槽", OUTLET_X, 16.35, 0, Y, X, [[7, -0.35], [9, -0.35], [9, 1.15], [7, 1.15]]),
     cylOp("cb-a", "沉头A", 64, 23.2, 10, [0, -1, 0], 2.6, 6.2, "cutCylinder"),
     cylOp("cb-b", "沉头B", 64, 23.2, -10, [0, -1, 0], 2.6, 6.2, "cutCylinder"),
@@ -275,7 +280,7 @@ const lid: NativeBody = {
     cylOp("nipple-hole", "进水嘴孔", INLET_X, -24, 0, [0, -1, 0], 10, 10.6, "cutCylinder"),
     cylOp("tube-id", "吸管孔", INLET_X, -33.2, 0, [0, -1, 0], 80, 5, "cutCylinder"),
     revCut("face-g", "端面密封槽", INLET_X, -24.4, 0, [0, -1, 0], X, [[7, -0.3], [9, -0.3], [9, 1.15], [7, 1.15]]),
-    cylOp("fill", "加水口", 72, -24, 0, [0, -1, 0], 8, 16.6, "cutCylinder"),
+    cylOp("fill", "加水口", 72, -23.8, 0, [0, -1, 0], 9, 16.6, "cutCylinder"),
     cylOp("vent", "通气孔", 90, -24, 8, [0, -1, 0], 8, 2, "cutCylinder"),
     cylOp("clr-a", "泵体过孔A", 64, -24, 12, [0, -1, 0], 8, 3.4, "cutCylinder"),
     cylOp("clr-b", "泵体过孔B", 64, -24, -12, [0, -1, 0], 8, 3.4, "cutCylinder"),
@@ -292,22 +297,46 @@ const plug: NativeBody = {
   origin: [72, -32.8, 0], x: X, y: Z, axis: Y, depth: 8.7,
   loops: [circleLoop(0, 0, 7.5)],
   operations: [
-    cylOp("flange", "塞沿", 72, -24.25, 0, Y, 3.4, 24),
+    cylOp("flange", "塞沿", 72, -23.25, 0, Y, 3.4, 24),
     boxY("tab", "提耳", 72, -19.6, 9, 8, 3, 10),
     revCut("plug-g", "塞密封槽", 72, -29.6, 0, Y, X, [[7.15, 0], [8.3, 0], [8.3, 2.2], [7.15, 2.2]]),
     cylOp("vent", "塞通气", 72, -20.6, 0, [0, -1, 0], 14, 2, "cutCylinder"),
   ],
 };
 
-// ========== 销、钢珠、密封圈、皮筋（后三者不打印）==========
+// ========== 销（打印）；胶垫/胶碗/平垫（内胎或气球剪的，不打印）==========
 const pivotPin = extrudeCircle("枢轴销", PIVOT.x, PIVOT.y, -13, Z, 26, 3.15, "#222");
 const pistonPin = extrudeCircle("活塞销", PIN.x, PIN.y, -9, Z, 18, 3.15, "#222");
-const ballOut = sphere("出水钢珠", OUTLET_X, 7.7, 0, 3, "#9aa3ad");
-const ballIn = sphere("进水钢珠", INLET_X, -13.5, 0, 3, "#9aa3ad");
-const oringPiston = ring("活塞密封圈", FACE - 4.9, 0, 0, X, Y, 9.4, 2, "#d64545");
-const oringCap = ring("阀盖密封圈", OUTLET_X, 16.7, 0, Y, X, 8, 1.5, "#d64545");
-const oringLid = ring("水箱密封圈", INLET_X, -24.15, 0, Y, X, 8, 1.5, "#d64545");
-const oringPlug = ring("水塞密封圈", 72, -28.5, 0, Y, X, 7.9, 1.5, "#d64545");
+
+/** 密封压片：打印件，M3×10 把胶碗压到活塞柱头上 */
+const retainer: NativeBody = {
+  type: "extrusion", name: "压片", color: "#d9c8a9",
+  origin: [1.3, 0, 0], x: Y, y: Z, axis: X, depth: 3,
+  loops: [circleLoop(0, 0, 9.75)],
+  operations: [
+    cylOp("hole", "压片过孔", 1.3, 0, 0, X, 3.2, 3.4, "cutCylinder"),
+    cylOp("sink", "沉头窝", 2.5, 0, 0, X, 2, 6.2, "cutCylinder"),
+  ],
+};
+
+/** 薄圆片/圆环（橡胶自制件，仅显示用）：axis 沿盘面法向 */
+function rubberDisc(name: string, cx: number, cy: number, cz: number, axis: number[], od: number, t: number, id = 0): NativeBody {
+  const helper = Math.abs(axis[1]) < 0.9 ? Y : X;
+  const sx = cross(helper, axis);
+  norm(sx);
+  const sy = cross(axis, sx);
+  const ops: NativeOperation[] = id > 0
+    ? [{ id: "center", name: "中心孔", type: "cutCylinder", origin: [cx, cy, cz], axis, depth: t * 1.2, diameter: id, width: 0, height: 0 }]
+    : [];
+  return { type: "extrusion", name, color: "#d64545", origin: [cx, cy, cz], x: sx, y: sy, axis, depth: t, loops: [circleLoop(0, 0, od / 2)], operations: ops };
+}
+
+const cupSeal = rubberDisc("活塞胶碗", 0.3, 0, 0, X, 22, 1, 3.5);         // 套柱头，唇边贴缸
+const flapOut = rubberDisc("出水胶垫", OUTLET_X, 5.65, 0, Y, 10, 1);      // 吸开压关
+const flapIn = rubberDisc("进水胶垫", INLET_X, -15.6, 0, Y, 10, 1);
+const gasketCap = rubberDisc("阀盖密封垫", OUTLET_X, 16.4, 0, Y, 14, 1, 10.5);
+const gasketInlet = rubberDisc("水箱密封垫", INLET_X, -24, 0, Y, 13, 1, 5.5);
+const gasketPlug = rubberDisc("塞密封垫", 72, -23.8, 0, Y, 20, 1, 16.4);
 
 const bandVec = [BAND_B.x - BAND_A.x, BAND_B.y - BAND_A.y, BAND_B.z - BAND_A.z];
 const bandLen = Math.hypot(bandVec[0], bandVec[1], bandVec[2]);
@@ -328,6 +357,7 @@ type PartSpec = {
 const parts: PartSpec[] = [
   { id: "泵体-1", name: "泵体", fixed: true, print: true, printMap: (x, y, z) => [y, z, x], pivot: [0, 0, 0], bodies: [pump] },
   { id: "活塞-1", name: "活塞", fixed: false, print: true, printMap: (x, y, z) => [y, z, -x], pivot: [FACE, 0, 0], bodies: [piston] },
+  { id: "压片-1", name: "密封压片", fixed: false, print: true, printMap: (x, y, z) => [y, z, -x], pivot: [0, 0, 0], bodies: [retainer] },
   { id: "喷嘴-1", name: "喷嘴", fixed: false, print: true, printMap: (x, y, z) => [y, z, -x], pivot: [0, 0, 0], bodies: [nozzle] },
   { id: "阀盖-1", name: "阀盖", fixed: false, print: true, pivot: [0, 0, 0], bodies: [cap] },
   { id: "扳机-1", name: "扳机", fixed: false, print: true, pivot: [PIVOT.x, PIVOT.y, 0], rotateZ: phi, bodies: [trigger] },
@@ -337,12 +367,12 @@ const parts: PartSpec[] = [
   { id: "加水塞-1", name: "加水塞", fixed: false, print: true, printMap: (x, y, z) => [x, z, -y], pivot: [0, 0, 0], bodies: [plug] },
   { id: "枢轴销-1", name: "枢轴销", fixed: false, print: true, printMap: (x, y, z) => [x, y, z], pivot: [0, 0, 0], bodies: [pivotPin] },
   { id: "活塞销-1", name: "活塞销", fixed: false, print: true, printMap: (x, y, z) => [x, y, z], pivot: [0, 0, 0], bodies: [pistonPin] },
-  { id: "出水钢珠-1", name: "出水钢珠", fixed: false, print: false, pivot: [0, 0, 0], bodies: [ballOut] },
-  { id: "进水钢珠-1", name: "进水钢珠", fixed: false, print: false, pivot: [0, 0, 0], bodies: [ballIn] },
-  { id: "活塞密封圈-1", name: "活塞密封圈", fixed: false, print: false, pivot: [0, 0, 0], bodies: [oringPiston] },
-  { id: "阀盖密封圈-1", name: "阀盖密封圈", fixed: false, print: false, pivot: [0, 0, 0], bodies: [oringCap] },
-  { id: "水箱密封圈-1", name: "水箱密封圈", fixed: false, print: false, pivot: [0, 0, 0], bodies: [oringLid] },
-  { id: "水塞密封圈-1", name: "水塞密封圈", fixed: false, print: false, pivot: [0, 0, 0], bodies: [oringPlug] },
+  { id: "活塞胶碗-1", name: "活塞胶碗", fixed: false, print: false, pivot: [0, 0, 0], bodies: [cupSeal] },
+  { id: "出水胶垫-1", name: "出水胶垫", fixed: false, print: false, pivot: [0, 0, 0], bodies: [flapOut] },
+  { id: "进水胶垫-1", name: "进水胶垫", fixed: false, print: false, pivot: [0, 0, 0], bodies: [flapIn] },
+  { id: "阀盖垫-1", name: "阀盖密封垫", fixed: false, print: false, pivot: [0, 0, 0], bodies: [gasketCap] },
+  { id: "水箱垫-1", name: "水箱密封垫", fixed: false, print: false, pivot: [0, 0, 0], bodies: [gasketInlet] },
+  { id: "塞垫-1", name: "塞密封垫", fixed: false, print: false, pivot: [0, 0, 0], bodies: [gasketPlug] },
   { id: "橡皮筋-1", name: "橡皮筋", fixed: false, print: false, pivot: [0, 0, 0], bodies: [band] },
 ];
 
@@ -500,8 +530,8 @@ for (const row of printable) {
 }
 writeBinarySTL(join(dirname(out), "机械水枪-装配.stl"), positions, indices);
 
-const note = `机械水枪  打印与装配
-目标：连贯水柱大约 2 米。缸径 Ø20、行程 30 mm、单发约 9 ml。材料优先 PETG，PLA 也可以当玩具。层高 0.2，泵体/活塞/喷嘴/阀盖 4 层壁、填充 40% 以上；活塞和喷嘴建议 100%。
+const note = `机械水枪（买/剪两用版）  打印与装配
+目标：连贯水柱大约 2 米。缸径 Ø20、行程 30 mm、单发约 9 ml。材料优先 PETG，PLA 也可以当玩具。层高 0.2，泵体/活塞/喷嘴/阀盖/密封压片 4 层壁、填充 40% 以上；活塞、喷嘴和密封压片建议 100%。
 
 打印摆放（STL 已转到推荐方向，底面在 Z=0）：
 - 泵体：缸孔竖直。支撑打在进水嘴和阀块悬空处，缸孔里不要留支撑。
@@ -510,28 +540,28 @@ const note = `机械水枪  打印与装配
 - 水箱：开口朝上。水箱盖：吸管朝上。加水塞：孔竖直。
 - 握把、扳机、阀盖、两根销：已放平。
 
-外购：
-- 密封圈 16×2（线径 2）×1，活塞用
-- 密封圈 14×1.5 ×3，阀盖、水箱盖、加水塞各 1
-- 钢珠 Ø6 ×2
-- 橡皮筋 2 根（或小拉簧），套在活塞尾孔和握把钩之间
-- M3×12 ×4（阀盖 2、水箱盖到泵体 2）
-- M3×16 ×2（握把到泵体）
-- M3×10 ×2（水箱扣到盖上）
-销可以用 M3 螺丝代替。螺纹孔是 Ø2.8，自攻，拧到紧就停。
+密封方案（买的剪的两套都能用，混用也行）：
+A. 买得到（最佳）：O 型圈 16×2 ×1（活塞槽）、O 型圈 14×1.5 ×3（阀盖槽/进水端面槽/塞杆槽）、钢珠 Ø6 ×2（两个单向阀腔）。
+B. 剪的：自行车内胎或厚气球——Ø10 圆片 ×2（阀胶垫，替代钢珠）、Ø22 中孔 Ø3.5 圆片 ×1（活塞胶碗，替代活塞 O 圈）、平垫圈 ×3（Ø14 孔 Ø10.5 / Ø13 孔 Ø5.5 / Ø20 孔 Ø16.4，替代静密封 O 圈）。
+混用规则：单向阀丢钢珠或胶片二选一；活塞装 O 圈或胶碗二选一（都上也行）；三处静密封装 O 圈或垫平垫二选一。
+
+固定件：
+- 螺丝 M3×10 ×9：阀盖 2、水箱盖到泵体 2、水箱扣到盖 2、握把到泵体 2、密封压片 1（只装胶碗才用）。螺纹孔 Ø2.8 自攻，拧到紧就停。
+- 橡皮筋 2 根（或小拉簧），套在活塞尾孔和握把钩之间。
+- 枢轴销、活塞销是打印件；要换 M4 螺丝就把孔铰到 Ø4.2。
 
 装配顺序：
-1. 活塞密封圈装进槽，抹一点硅脂，从缸尾推进去。应能自己滑，不要硬砸。
-2. 两颗钢珠分别放进出水腔（上面）和进水腔（下面）。盖上阀盖，上紧两颗 M3。
-3. 喷嘴压进枪口座，接缝抹一圈 502，既密封也防止被水顶出来。
+1. 活塞二选一：槽里套 16×2 O 圈，或 Ø22 胶碗套柱头 + 密封压片用 M3×10 压住（唇边朝枪口）。整根从缸尾推进去，应能自己滑，不要硬砸。
+2. 单向阀二选一：两腔各丢一颗 Ø6 钢珠，或各丢一片 Ø10 胶片（被 Ø9 台阶卡住）。盖上阀盖（静密封二选一：槽里 O 圈或面上平垫），上紧两颗 M3。
+3. 喷嘴压进枪口座。喷口推力不到半牛，压配就够；真要松了，拔出来缠两圈生料带再压回去。
 4. 扳机放进枢轴耳，穿枢轴销；活塞扁榫放进扳机叉，穿活塞销。
 5. 皮筋从活塞尾孔拉到握把钩上，待发时已经轻轻绷着，松手后活塞要能自己慢慢退回。
-6. 水箱盖密封圈放进端面槽，盖子用两颗 M3 拧到泵体底面。水箱套上止口，再从盖子上面向下拧两颗 M3。
+6. 水箱盖进水端面静密封二选一（槽里 O 圈或 Ø13 平垫），盖子用两颗 M3 拧到泵体底面。水箱套上止口，再从盖子上面向下拧两颗 M3。加水塞：塞杆槽套 O 圈或塞沿下垫 Ø20 平垫，塞回加水口。
 7. 加水不要灌满，盖子上的小孔是通气孔，淹没了会漏，而且吸水会越来越费劲。
 
 试射：先在水桶上方抽几下直到喷出连续水柱。平举略向上 15°，一握到底约 9 ml，应在 2 米外打湿目标。
 想再远：喷口维持 2.2 或收到 1.8，握得更干脆。想更湿、近一点：钻到 2.5。超过 2.8 水柱会散、够不到 2 米。
-若活塞发紧，只打磨台肩，不要动密封槽。若打不远，先查钢珠有没有垫正、喷口有没有毛刺、皮筋有没有把活塞拉不回去。
+若活塞发紧，只打磨台肩，别磨胶碗。若打不远或吸水慢，先查胶垫有没有垫正/被台阶卡死、喷口有没有毛刺、皮筋有没有把活塞拉不回去。
 `;
 writeFileSync(join(printDir, "打印说明.txt"), note, "utf8");
 console.log(`说明 ${join(printDir, "打印说明.txt")}`);
