@@ -17,6 +17,7 @@ import {
   worldRefSurface,
   type RefFace,
 } from "./feudal3dReferenceMeasure";
+import { analyzeReferenceDims, type RefAutoDim } from "./feudal3dAutoDims";
 import {
   loadReferenceModelMeasures,
   saveReferenceModelMeasures,
@@ -40,13 +41,17 @@ type ReferenceMeasure =
 type ReferenceViewApi = {
   confirmDraft: () => void;
   deleteSelected: () => void;
+  refresh: () => void;
 };
 
-/** 打开后的参考模型。左摇杆旋转，右摇杆平移，LB/RB 缩放；鼠标拖动旋转，Shift 上下拖缩放，Ctrl 拖平移，滚轮缩放；点面直接出测量，点「确认保留」留在模型上。 */
+/** 打开后的参考模型。左摇杆旋转，右摇杆平移，LB/RB 缩放；鼠标拖动旋转，Shift 上下拖缩放，Ctrl 拖平移，滚轮缩放；点面直接出测量，点「确认保留」留在模型上。开窗后自动扫面标特征尺寸（青绿色整层，不存档），右上角「自动标注」开关。 */
 export default function Feudal3dReferenceModelView({ object, modelName }: { object: THREE.Object3D; modelName?: string }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [hasDraft, setHasDraft] = useState(false);
   const [hasSelection, setHasSelection] = useState(false);
+  const [autoOn, setAutoOn] = useState(true);
+  const [autoCount, setAutoCount] = useState(0);
+  const autoOnRef = useRef(true);
   const apiRef = useRef<ReferenceViewApi | null>(null);
 
   useEffect(() => {
@@ -84,6 +89,9 @@ export default function Feudal3dReferenceModelView({ object, modelName }: { obje
     let picks: ReferenceFacePick[] = [];
     let draft: ReferenceMeasure[] = [];
     const notes: ReferenceMeasure[] = [];
+    /** 自动标注层：扫全部面得出（不持久化，右上角「自动标注」整层开关） */
+    let autoDims: RefAutoDim[] = [];
+    let disposed = false;
     /** 当前选中的已保留测量（点标签选中，按钮删除）；只跟踪下标，rebuild 里做越界复位 */
     let selectedIndex: number | null = null;
     const highlightMat = new THREE.MeshBasicMaterial({
@@ -112,6 +120,9 @@ export default function Feudal3dReferenceModelView({ object, modelName }: { obje
     const lineMat = new THREE.LineBasicMaterial({ color: "#f59e0b", depthTest: false });
     const draftMarkerMat = new THREE.MeshBasicMaterial({ color: "#0284c7", depthTest: false });
     const draftLineMat = new THREE.LineBasicMaterial({ color: "#0284c7", depthTest: false });
+    // 自动标注层青绿色，和手点草稿（蓝）/已保留（橙）分开
+    const autoMarkerMat = new THREE.MeshBasicMaterial({ color: "#0d9488", depthTest: false });
+    const autoLineMat = new THREE.LineBasicMaterial({ color: "#0d9488", depthTest: false });
     // chip.slot 记住上一次的避让档位（0=锚点高度，正=向上几档，负=向下），转动视角时位置尽量不跳
     const chips: {
       el: HTMLDivElement;
@@ -309,7 +320,7 @@ export default function Feudal3dReferenceModelView({ object, modelName }: { obje
     const addChip = (
       text: string,
       anchor: THREE.Vector3,
-      options?: { draft?: boolean; note?: ReferenceMeasure; selected?: boolean; samples?: THREE.Vector3[] },
+      options?: { draft?: boolean; auto?: boolean; note?: ReferenceMeasure; selected?: boolean; samples?: THREE.Vector3[] },
     ) => {
       const el = document.createElement("div");
       el.textContent = text;
@@ -317,13 +328,15 @@ export default function Feudal3dReferenceModelView({ object, modelName }: { obje
       el.style.transform = "translate(-50%, -50%)";
       el.style.padding = "1px 7px";
       el.style.borderRadius = "999px";
-      el.style.background = options?.draft ? "#0284c7e6" : options?.selected ? "#dc2626e6" : "#0f172ad9";
+      el.style.background = options?.draft ? "#0284c7e6" : options?.selected ? "#dc2626e6" : options?.auto ? "#0d9488e6" : "#0f172ad9";
       el.style.color = "#fff";
       el.style.font = "12px/1.6 system-ui,sans-serif";
       el.style.whiteSpace = "nowrap";
       el.style.display = "none";
       if (options?.draft) {
         el.title = "未确认的测量；点「确认保留」存到模型上";
+      } else if (options?.auto) {
+        el.title = "自动识别的特征尺寸；右上角「自动标注」可整层关掉";
       } else if (options?.note) {
         // 已保留的标注：点击 = 选中/取消选中（高亮对应面），删除走「清除选中测量」按钮
         el.style.pointerEvents = "auto";
@@ -348,13 +361,13 @@ export default function Feudal3dReferenceModelView({ object, modelName }: { obje
       labelLayer.appendChild(el);
       const leader = document.createElementNS("http://www.w3.org/2000/svg", "line");
       leader.style.display = "none";
-      leader.setAttribute("stroke", options?.draft ? "#0284c7" : "#f59e0b");
+      leader.setAttribute("stroke", options?.draft ? "#0284c7" : options?.auto ? "#0d9488" : "#f59e0b");
       leader.setAttribute("stroke-width", "1");
       leader.setAttribute("stroke-dasharray", "3 3");
       leaderSvg.appendChild(leader);
       const dot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
       dot.setAttribute("r", "2.2");
-      dot.setAttribute("fill", options?.draft ? "#0284c7" : "#f59e0b");
+      dot.setAttribute("fill", options?.draft ? "#0284c7" : options?.auto ? "#0d9488" : "#f59e0b");
       leaderSvg.appendChild(dot);
       chips.push({ el, anchor, samples: options?.samples?.length ? options.samples : [anchor], slot: 0, leader, dot });
     };
@@ -431,6 +444,17 @@ export default function Feudal3dReferenceModelView({ object, modelName }: { obje
           selectMat,
         );
       }
+      // 自动标注层放最后：手点的测量避让优先
+      if (autoOnRef.current) {
+        for (const dim of autoDims) {
+          if (dim.kind === "gap") {
+            addLine(dim.line, autoLineMat);
+            addMarker(dim.line[0], autoMarkerMat);
+            addMarker(dim.line[1], autoMarkerMat);
+          }
+          addChip(dim.text, dim.anchor, { auto: true, samples: autoDimSamples(dim) });
+        }
+      }
       setHasDraft(draft.length > 0);
       setHasSelection(selectedIndex != null);
       paint();
@@ -464,6 +488,12 @@ export default function Feudal3dReferenceModelView({ object, modelName }: { obje
       const out: THREE.Vector3[] = [];
       for (const f of faces) out.push(...faceSamplePoints(f.mesh, f.faceId));
       return out;
+    };
+    /** 自动标注的引线端点采样：圆柱/面距贴各自的面，包围盒直接扎锚点。 */
+    const autoDimSamples = (dim: RefAutoDim): THREE.Vector3[] => {
+      if (dim.kind === "cyl") return faceSamplePoints(dim.mesh, dim.faceId);
+      if (dim.kind === "gap") return dim.faces.flatMap((f) => faceSamplePoints(f.mesh, f.faceId));
+      return [dim.anchor];
     };
     const persistMeasures = () => {
       if (!modelName) return;
@@ -549,6 +579,7 @@ export default function Feudal3dReferenceModelView({ object, modelName }: { obje
         persistMeasures();
         rebuild();
       },
+      refresh: () => rebuild(),
     };
 
     const paint = () => {
@@ -687,7 +718,22 @@ export default function Feudal3dReferenceModelView({ object, modelName }: { obje
     canvas.addEventListener("pointercancel", onUp);
     canvas.addEventListener("wheel", onWheel, { passive: false });
 
+    // 首帧画完再扫面做自动标注，大网格别卡住开窗
+    const autoTimer = window.setTimeout(() => {
+      if (disposed) return;
+      try {
+        autoDims = analyzeReferenceDims(object);
+      } catch (err) {
+        console.warn("[Feudal3D 参考模型] 自动标注失败", err);
+        autoDims = [];
+      }
+      setAutoCount(autoDims.length);
+      rebuild();
+    }, 60);
+
     return () => {
+      disposed = true;
+      window.clearTimeout(autoTimer);
       release();
       observer.disconnect();
       canvas.removeEventListener("pointerdown", onDown);
@@ -704,6 +750,8 @@ export default function Feudal3dReferenceModelView({ object, modelName }: { obje
       lineMat.dispose();
       draftMarkerMat.dispose();
       draftLineMat.dispose();
+      autoMarkerMat.dispose();
+      autoLineMat.dispose();
       labelLayer.remove();
       scene.remove(object);
       renderer.dispose();
@@ -713,6 +761,24 @@ export default function Feudal3dReferenceModelView({ object, modelName }: { obje
 
   return (
     <div ref={hostRef} style={{ flex: "1 1 auto", minHeight: 360, background: "#f8fafc", position: "relative" }}>
+      <div style={autoToolbarStyle}>
+        <button
+          type="button"
+          style={autoOn ? autoToggleOnStyle : autoToggleOffStyle}
+          title={
+            autoOn
+              ? "自动识别特征标出的尺寸（包围盒、圆柱⌀/R、相对面距）正在显示；点击整层关闭"
+              : "打开自动标注：扫全部面，能识别的尺寸整层标出"
+          }
+          onClick={() => {
+            autoOnRef.current = !autoOnRef.current;
+            setAutoOn(autoOnRef.current);
+            apiRef.current?.refresh();
+          }}
+        >
+          自动标注{autoCount ? ` ${autoCount}` : ""}
+        </button>
+      </div>
       {hasDraft || hasSelection ? (
         <div style={measureToolbarStyle}>
           {hasDraft ? (
@@ -748,6 +814,37 @@ const measureToolbarStyle: CSSProperties = {
   zIndex: 3,
   display: "flex",
   gap: 8,
+};
+
+const autoToolbarStyle: CSSProperties = {
+  position: "absolute",
+  top: 10,
+  right: 10,
+  zIndex: 3,
+  display: "flex",
+  gap: 8,
+};
+
+const autoToggleOnStyle: CSSProperties = {
+  border: "1px solid #0d9488",
+  background: "#0d9488",
+  borderRadius: 8,
+  padding: "4px 12px",
+  font: "12px system-ui,sans-serif",
+  color: "#fff",
+  cursor: "pointer",
+  boxShadow: "0 4px 14px #0f172a22",
+};
+
+const autoToggleOffStyle: CSSProperties = {
+  border: "1px solid #cbd5e1",
+  background: "#ffffffd9",
+  borderRadius: 8,
+  padding: "4px 12px",
+  font: "12px system-ui,sans-serif",
+  color: "#64748b",
+  cursor: "pointer",
+  boxShadow: "0 4px 14px #0f172a22",
 };
 
 const measureConfirmStyle: CSSProperties = {
