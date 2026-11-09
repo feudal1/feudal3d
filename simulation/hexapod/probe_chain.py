@@ -47,12 +47,15 @@ def main():
     ap.add_argument("--tag", default="probe")
     ap.add_argument("--warm-extra", nargs="*", default=[],
                     help="extra warm segments as file.json:x_threshold")
+    ap.add_argument("--ankle-feet", action="store_true",
+                    help="six legs with four joints each (no hands, no warm chain)")
     args = ap.parse_args()
 
     _, mean = load_seed(RUNS / args.policy)
-    warm = [(params, morph, x, step_levels)
-            for (params, morph, step_levels), x in
-            zip([load_warm(RUNS / f) for f in WARM_FILES], WARM_X)]
+    warm = [] if args.ankle_feet else [
+        (params, morph, x, step_levels)
+        for (params, morph, step_levels), x in
+        zip([load_warm(RUNS / f) for f in WARM_FILES], WARM_X)]
     for spec in args.warm_extra:
         fname, x = spec.rsplit(":", 1)
         params, morph, step_levels = load_warm(RUNS / fname)
@@ -64,11 +67,14 @@ def main():
     env = StairEnv(args.tread, args.rise, 11, args.seconds,
                    record_path=args.record_out, landing=.6,
                    efforts=(6, 20, 20), travel=(1.1, 1.0), low_reach_cap=.80,
-                   pitch_limit=args.pitch_limit, open_risers=True, leg_count=8,
+                   pitch_limit=args.pitch_limit, open_risers=True,
+                   leg_count=6 if args.ankle_feet else 8,
+                   ankle_feet=args.ankle_feet,
                    tread_gap=.02, counterweight_mass=args.counterweight_mass,
                    **({"foot_friction": args.foot_friction} if args.foot_friction is not None else {}),
                    horizontal_scale=args.horizontal_scale,
-                   level_gate=False, contact_gait=True, arm_gait=True,
+                   level_gate=False, contact_gait=True,
+                   arm_gait=not args.ankle_feet,
                    mass_scale=args.mass_scale, servo_kp=args.servo_kp,
                    step_levels=args.step_levels,
                    tail_step_levels=args.tail_step_levels,

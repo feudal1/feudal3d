@@ -61,7 +61,7 @@ def _capsule_frame(p0, p1, radius):
     return (p0 + p1) / 2, quat, np.array([radius, half, 0.])
 
 
-def xml_model(tread: float, rise: float, steps: int, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), mass_scale: float = 1., open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False, upper_length: float = .175, lower_length: float = LOWER, summit_gait: bool = False, contact_gait: bool = False, rear_home_scale: float = .7, slope_home: bool = False, horizontal_scale: float = 1., foot_forward: float = 0., legs_config=None, tread_gap: float = 0., counterweight_mass: float = 0., pitch_servo: bool = False, hand_paddle: bool = False) -> str:
+def xml_model(tread: float, rise: float, steps: int, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), mass_scale: float = 1., open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False, upper_length: float = .175, lower_length: float = LOWER, summit_gait: bool = False, contact_gait: bool = False, rear_home_scale: float = .7, slope_home: bool = False, horizontal_scale: float = 1., foot_forward: float = 0., legs_config=None, tread_gap: float = 0., counterweight_mass: float = 0., pitch_servo: bool = False, hand_paddle: bool = False, ankle_feet: bool = False) -> str:
     if legs_config is None:
         legs_config = leg_layout(6)
     upper = upper_length*horizontal_scale
@@ -103,18 +103,34 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
                         f'mass="0" contype="0" conaffinity="0" rgba="{rgba}"/>')
             arm_vis_upper = _vis(f'arm_vis_upper{i}', vu_pos, vu_quat, vu_size, '.25 .31 .36 1')
             arm_vis_lower = _vis(f'arm_vis_lower{i}', vl_pos, vl_quat, vl_size, '.32 .38 .42 1')
-        hand_pos = f'{leg_lower_horizontal:.5f} 0 {leg_lower_vertical:.5f}'
-        hand_rgba = '.89 .60 .18 1' if i >= 6 else '.18 .22 .21 1'
-        if i >= 6 and hand_paddle:
-            hand_geom = (f'<geom name="{contact_name}" type="box" pos="{hand_pos}" '
-                         f'size=".026 .015 .011" mass=".05" friction="{foot_friction:.3g} .02 .002" '
-                         f'rgba="{hand_rgba}"/>')
+        def _foot_geoms(fx, fy, fz):
+            pos = f'{fx:.5f} {fy:.5f} {fz:.5f}'
+            rgba = '.89 .60 .18 1' if i >= 6 else '.18 .22 .21 1'
+            if i >= 6 and hand_paddle:
+                contact = (f'<geom name="{contact_name}" type="box" pos="{pos}" '
+                           f'size=".026 .015 .011" mass=".05" friction="{foot_friction:.3g} .02 .002" '
+                           f'rgba="{rgba}"/>')
+            else:
+                size = '.038' if i >= 6 else '.032'
+                contact = (f'<geom name="{contact_name}" type="sphere" pos="{pos}" '
+                           f'size="{size}" mass=".05" '
+                           f'friction="{foot_friction:.3g} .02 .002" '
+                           f'rgba="{rgba}"/>')
+            pad = (f'<geom name="foot_pad{i}" type="capsule" fromto="{pos} {fx+foot_forward:.5f} {fy:.5f} {fz:.5f}" size=".022" mass=".02" friction="{foot_friction:.3g} .02 .002" rgba=".18 .22 .21 1"/>'
+                   if foot_forward > 0 and i < 6 else '')
+            toe = ('<geom name="toe%d" type="sphere" pos="%.5f 0 %.5f" size=".012" mass=".01" friction="%s .02 .002" rgba=".30 .30 .32 1"/>'
+                   % (i, fx+.026, fz-.040, '%.3g' % foot_friction) if hook_feet and i < 6 else '')
+            return contact + pad + toe
+        if ankle_feet:
+            # The ankle pivot sits 20 mm behind and 15 mm above the old foot
+            # centre so pitch rotation lever-arms the contact patch.
+            ax, az = leg_lower_horizontal-.02, leg_lower_vertical+.015
+            distal = (f'<body name="leg{i}_ankle" pos="{ax:.5f} 0 {az:.5f}">'
+                      f'<joint name="leg{i}_ankle_j" type="hinge" axis="0 1 0" range="-.6 .6" damping=".4"/>'
+                      f'<geom type="capsule" fromto="0 0 0 .02 0 -.015" size=".012" mass=".03" rgba=".30 .30 .32 1"/>'
+                      + _foot_geoms(.02, 0., -.015) + '</body>')
         else:
-            hand_size = '.038' if i >= 6 else '.032'
-            hand_geom = (f'<geom name="{contact_name}" type="sphere" pos="{hand_pos}" '
-                         f'size="{hand_size}" mass=".05" '
-                         f'friction="{foot_friction:.3g} .02 .002" '
-                         f'rgba="{hand_rgba}"/>')
+            distal = _foot_geoms(leg_lower_horizontal, 0., leg_lower_vertical)
         legs.append(f'''
         <body name="leg{i}_yaw" pos="{x} {y} {-.051+z_offset:.5f}" euler="0 0 {yaw_home:.5f}">
           <joint name="leg{i}_yaw_j" type="hinge" axis="0 0 1" range="-.9 .9" damping=".35"/>
@@ -127,13 +143,16 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
               <joint name="leg{i}_knee_j" type="hinge" axis="0 1 0" range="{-travel[1]} {travel[1]}" damping=".5"/>
               <geom type="box" size=".024 .018 .023" mass=".07" rgba=".82 .36 .13 1"/>
               <geom type="capsule" fromto="0 0 0 {leg_lower_horizontal:.5f} 0 {leg_lower_vertical:.5f}" size=".018" mass=".23" rgba="{'.32 .38 .42 0' if i >= 6 else '.32 .38 .42 1'}"/>{arm_vis_lower}
-              {hand_geom}{f'<geom name="foot_pad{i}" type="capsule" fromto="{leg_lower_horizontal:.5f} 0 {leg_lower_vertical:.5f} {leg_lower_horizontal+foot_forward:.5f} 0 {leg_lower_vertical:.5f}" size=".022" mass=".02" friction="{foot_friction:.3g} .02 .002" rgba=".18 .22 .21 1"/>' if foot_forward > 0 and i < 6 else ''}{'<geom name="toe%d" type="sphere" pos="%.5f 0 %.5f" size=".012" mass=".01" friction="%s .02 .002" rgba=".30 .30 .32 1"/>' % (i, leg_lower_horizontal+.026, leg_lower_vertical-.040, '%.3g' % foot_friction) if hook_feet and i < 6 else ''}
+              {distal}
             </body>
           </body>
         </body>''')
     actuators = []
+    joint_specs = [("yaw", efforts[0], .9), ("hip", efforts[1], travel[0]), ("knee", efforts[2], travel[1])]
+    if ankle_feet:
+        joint_specs.append(("ankle", min(12., .6*efforts[2]), .6))
     for i in range(len(legs_config)):
-        for joint, effort, span in zip(("yaw", "hip", "knee"), efforts, (.9, travel[0], travel[1])):
+        for joint, effort, span in joint_specs:
             actuators.append(f'<position name="leg{i}_{joint}_servo" joint="leg{i}_{joint}_j" kp="{servo_kp:.3g}" kv="2.5" ctrlrange="{-span} {span}" forcerange="{-effort} {effort}"/>')
     counterweight = ''
     if counterweight_mass > 0:
@@ -165,9 +184,15 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
 
 
 class StairEnv:
-    def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), low_reach_cap: float = .40, torque_weight: float = 1., mass_scale: float = 1., pitch_limit: float = .72, open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False, upper_length: float = .175, lower_length: float = LOWER, summit_gait: bool = False, contact_gait: bool = False, rear_home_scale: float = .7, slope_home: bool = False, horizontal_scale: float = 1., step_levels: int = 1, simultaneous_levels: bool = False, foot_forward: float = 0., leg_count: int = 6, tread_gap: float = 0., counterweight_mass: float = 0., counterweight_x: float = 0., upper_leg_z: float = .08, upper_leg_x: float = .118, arm_upper_length: float = .22, arm_lower_length: float = .42, level_gate: bool = True, arm_gait: bool = False, pitch_servo: bool = False, progress_weight: float = 1., tail_step_levels: int = 0, hand_paddle: bool = False, video_fps: float = 30.):
+    def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), low_reach_cap: float = .40, torque_weight: float = 1., mass_scale: float = 1., pitch_limit: float = .72, open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False, upper_length: float = .175, lower_length: float = LOWER, summit_gait: bool = False, contact_gait: bool = False, rear_home_scale: float = .7, slope_home: bool = False, horizontal_scale: float = 1., step_levels: int = 1, simultaneous_levels: bool = False, foot_forward: float = 0., leg_count: int = 6, tread_gap: float = 0., counterweight_mass: float = 0., counterweight_x: float = 0., upper_leg_z: float = .08, upper_leg_x: float = .118, arm_upper_length: float = .22, arm_lower_length: float = .42, level_gate: bool = True, arm_gait: bool = False, pitch_servo: bool = False, progress_weight: float = 1., tail_step_levels: int = 0, hand_paddle: bool = False, video_fps: float = 30., ankle_feet: bool = False):
+        self.ankle_feet = bool(ankle_feet)
+        if self.ankle_feet:
+            leg_count = 6
         if leg_count not in (6, 8):
             raise ValueError('leg_count must be 6 or 8')
+        self.joints_per_leg = 4 if self.ankle_feet else 3
+        self.ankle_bias = 0.
+        self.ankle_pitch_gain = 1.
         self.leg_count = leg_count
         self.upper_leg_z, self.upper_leg_x = float(upper_leg_z), float(upper_leg_x)
         self.arm_upper_length, self.arm_lower_length = float(arm_upper_length), float(arm_lower_length)
@@ -177,7 +202,7 @@ class StairEnv:
             raise ValueError('counterweight mass must be nonnegative and x must be within +/-0.14 m')
         self.counterweight_mass = float(counterweight_mass)
         self.counterweight_target = float(counterweight_x)
-        self.model = mujoco.MjModel.from_xml_string(xml_model(tread, rise, steps, landing, efforts, travel, mass_scale, open_risers, foot_friction, servo_kp, hook_feet, upper_length, lower_length, summit_gait, horizontal_scale=horizontal_scale, foot_forward=foot_forward, legs_config=self.leg_config, tread_gap=tread_gap, counterweight_mass=counterweight_mass, pitch_servo=pitch_servo, hand_paddle=hand_paddle))
+        self.model = mujoco.MjModel.from_xml_string(xml_model(tread, rise, steps, landing, efforts, travel, mass_scale, open_risers, foot_friction, servo_kp, hook_feet, upper_length, lower_length, summit_gait, horizontal_scale=horizontal_scale, foot_forward=foot_forward, legs_config=self.leg_config, tread_gap=tread_gap, counterweight_mass=counterweight_mass, pitch_servo=pitch_servo, hand_paddle=hand_paddle, ankle_feet=self.ankle_feet))
         self.initial_body_z = BODY_Z - (lower_length-LOWER)*LOWER_VERTICAL/LOWER
         self.upper_length, self.lower_length = upper_length, lower_length
         self.horizontal_scale = horizontal_scale
@@ -230,8 +255,9 @@ class StairEnv:
         self.renderer = None
         self.tracking_renderer = None
         self.nstep = max(1, round(seconds / self.model.opt.timestep))
-        self.qpos = [self.model.joint(f"leg{i}_{j}_j").qposadr[0] for i in range(leg_count) for j in ("yaw", "hip", "knee")]
-        self.qvel = [self.model.joint(f"leg{i}_{j}_j").dofadr[0] for i in range(leg_count) for j in ("yaw", "hip", "knee")]
+        leg_joint_names = ("yaw", "hip", "knee") + (("ankle",) if self.ankle_feet else ())
+        self.qpos = [self.model.joint(f"leg{i}_{j}_j").qposadr[0] for i in range(leg_count) for j in leg_joint_names]
+        self.qvel = [self.model.joint(f"leg{i}_{j}_j").dofadr[0] for i in range(leg_count) for j in leg_joint_names]
         self.counterweight_qpos = (self.model.joint('counterweight_slide').qposadr[0]
                                    if counterweight_mass > 0 else None)
         self.counterweight_actuator = (self.model.actuator('counterweight_servo').id
@@ -274,7 +300,11 @@ class StairEnv:
 
     def set_morphology(self, upper_leg_z=None, upper_leg_x=None, counterweight_x=None,
                        arm_upper_length=None, arm_lower_length=None, hand_pose=None,
-                       refresh_const=True):
+                       ankle_bias=None, ankle_pitch_gain=None, refresh_const=True):
+        if ankle_bias is not None:
+            self.ankle_bias = float(np.clip(ankle_bias, -.6, .6))
+        if ankle_pitch_gain is not None:
+            self.ankle_pitch_gain = float(np.clip(ankle_pitch_gain, 0., 2.5))
         if hand_pose is not None:
             hip, knee = map(float, hand_pose)
             if not (-.9 <= hip <= .9 and -.8 <= knee <= .8):

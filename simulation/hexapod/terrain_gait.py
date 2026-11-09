@@ -27,9 +27,9 @@ def smooth(x):
     return x*x*(3.-2.*x)
 
 
-def inverse_kinematics(points, legs, hip_travel=.9, knee_travel=.8, upper_length=.175, lower_length=math.hypot(.147, -.263), horizontal_scale=1.):
+def inverse_kinematics(points, legs, hip_travel=.9, knee_travel=.8, upper_length=.175, lower_length=math.hypot(.147, -.263), horizontal_scale=1., joints_per_leg=3):
     """Feet in torso coordinates -> the CAD's yaw/hip/knee coordinates."""
-    result = np.zeros(3*len(legs))
+    result = np.zeros(joints_per_leg*len(legs))
     lower_scale = lower_length/math.hypot(.147, .263)
     lx, lz = .147*lower_scale*horizontal_scale, -.263*lower_scale
     l1, l2 = math.hypot(upper_length*horizontal_scale, .041), math.hypot(lx, lz)
@@ -49,10 +49,17 @@ def inverse_kinematics(points, legs, hip_travel=.9, knee_travel=.8, upper_length
         cosine = (r*r+z*z-local_l1*local_l1-local_l2*local_l2)/(2*local_l1*local_l2)
         elbow = -math.acos(max(-1., min(1., cosine)))
         alpha = math.atan2(z, r)-math.atan2(local_l2*math.sin(elbow), local_l1+local_l2*math.cos(elbow))
-        result[3*i:3*i+3] = (max(-.9, min(.9, yaw)),
+        result[joints_per_leg*i:joints_per_leg*i+3] = (max(-.9, min(.9, yaw)),
                               max(-hip_travel, min(hip_travel, local_phi1-alpha)),
                               max(-knee_travel, min(knee_travel, local_phi2-local_phi1-elbow)))
     return result
+
+
+def ankle_command(hip, knee, pitch, env):
+    """Pitch servo keeps the foot flat: undo the leg fold, the desired body
+    pitch (scaled by the searched gain) and add the searched bias."""
+    return float(np.clip(-(hip+knee) - pitch*getattr(env, 'ankle_pitch_gain', 1.)
+                          + getattr(env, 'ankle_bias', 0.), -.6, .6))
 
 
 class TerrainGait:
@@ -242,9 +249,13 @@ class TerrainGait:
         rotation = np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
         relative = (self.feet-np.array([self.reference_x, self.reference_y, self.reference_z])) @ rotation
         hip_limit, knee_limit = self.env.travel
-        control = inverse_kinematics(relative, self.legs, hip_limit, knee_limit, self.env.upper_length, self.env.lower_length, self.env.horizontal_scale)
-        control[1::3] = np.clip(control[1::3]+p[9], -hip_limit, hip_limit)
-        control[2::3] = np.clip(control[2::3]+p[10], -knee_limit, knee_limit)
+        jpl = getattr(self.env, 'joints_per_leg', 3)
+        control = inverse_kinematics(relative, self.legs, hip_limit, knee_limit, self.env.upper_length, self.env.lower_length, self.env.horizontal_scale, joints_per_leg=jpl)
+        control[1::jpl] = np.clip(control[1::jpl]+p[9], -hip_limit, hip_limit)
+        control[2::jpl] = np.clip(control[2::jpl]+p[10], -knee_limit, knee_limit)
+        if jpl == 4:
+            control[3::jpl] = [ankle_command(control[jpl*i+1], control[jpl*i+2], self.pitch, self.env)
+                               for i in range(len(self.legs))]
         if self.env.contact_gait and self.active is not None:
             # Place the swinging foot in the measured torso frame. Using the
             # desired frame here can aim below a slab when the body lags pitch.
@@ -253,9 +264,11 @@ class TerrainGait:
             mujoco.mju_quat2Mat(actual_rotation, self.env.data.qpos[3:7])
             actual_relative = (self.feet-self.env.data.qpos[:3]) @ actual_rotation.reshape(3, 3)
             swing_control = inverse_kinematics(actual_relative, self.legs, hip_limit, knee_limit,
-                                              self.env.upper_length, self.env.lower_length, self.env.horizontal_scale)
+                                              self.env.upper_length, self.env.lower_length, self.env.horizontal_scale, joints_per_leg=jpl)
             i = self.active
-            control[3*i:3*i+3] = swing_control[3*i:3*i+3]
+            control[jpl*i:jpl*i+jpl] = swing_control[jpl*i:jpl*i+jpl]
+            if jpl == 4:
+                control[jpl*i+jpl-1] = ankle_command(control[jpl*i+1], control[jpl*i+2], self.pitch, self.env)
         # Compensate the load through the existing position servo's setpoint.
         # This supplies only joint effort, through the existing 6/15 Nm limits.
         import mujoco
@@ -279,10 +292,10 @@ class TerrainGait:
             self.jacobian[:] = 0.
             mujoco.mj_jac(m, d, self.jacobian, None,
                           d.geom_xpos[self.env.gait_feet_ids[i]], int(m.geom_bodyid[self.env.gait_feet_ids[i]]))
-            indices = self.env.qvel[3*i:3*i+3]
+            indices = self.env.qvel[jpl*i:jpl*i+jpl]
             torque = -self.jacobian[:, indices].T @ applied_force
-            control[3*i:3*i+3] += torque/self.env.servo_kp
-        limits = np.tile([.9, hip_limit, knee_limit], len(self.legs))
+            control[jpl*i:jpl*i+jpl] += torque/self.env.servo_kp
+        limits = np.tile([.9, hip_limit, knee_limit] + ([.6] if jpl == 4 else []), len(self.legs))
         control = np.clip(control, -limits, limits)
         return control
 
@@ -310,7 +323,8 @@ class StagedTerrainGait(TerrainGait):
         self.physical_time = 0.
         self.virtual_time = 0.
         self.phase_wait = 0.
-        self.travel_joints = [(env.model.joint(f"leg{i}_{name}_j").id, 3*i+j, j-1) for i in range(env.leg_count) for j,name in ((1,"hip"),(2,"knee"))]
+        jpl = getattr(env, 'joints_per_leg', 3)
+        self.travel_joints = [(env.model.joint(f"leg{i}_{name}_j").id, jpl*i+j, j-1) for i in range(env.leg_count) for j,name in ((1,"hip"),(2,"knee"))]
 
     def control(self, t):
         elapsed = max(0., t-self.physical_time)
