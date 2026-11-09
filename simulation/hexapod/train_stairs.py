@@ -165,7 +165,7 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
 
 
 class StairEnv:
-    def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), low_reach_cap: float = .40, torque_weight: float = 1., mass_scale: float = 1., pitch_limit: float = .72, open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False, upper_length: float = .175, lower_length: float = LOWER, summit_gait: bool = False, contact_gait: bool = False, rear_home_scale: float = .7, slope_home: bool = False, horizontal_scale: float = 1., step_levels: int = 1, simultaneous_levels: bool = False, foot_forward: float = 0., leg_count: int = 6, tread_gap: float = 0., counterweight_mass: float = 0., counterweight_x: float = 0., upper_leg_z: float = .08, upper_leg_x: float = .118, arm_upper_length: float = .22, arm_lower_length: float = .42, level_gate: bool = True, arm_gait: bool = False, pitch_servo: bool = False, progress_weight: float = 1., tail_step_levels: int = 0, hand_paddle: bool = False):
+    def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), low_reach_cap: float = .40, torque_weight: float = 1., mass_scale: float = 1., pitch_limit: float = .72, open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False, upper_length: float = .175, lower_length: float = LOWER, summit_gait: bool = False, contact_gait: bool = False, rear_home_scale: float = .7, slope_home: bool = False, horizontal_scale: float = 1., step_levels: int = 1, simultaneous_levels: bool = False, foot_forward: float = 0., leg_count: int = 6, tread_gap: float = 0., counterweight_mass: float = 0., counterweight_x: float = 0., upper_leg_z: float = .08, upper_leg_x: float = .118, arm_upper_length: float = .22, arm_lower_length: float = .42, level_gate: bool = True, arm_gait: bool = False, pitch_servo: bool = False, progress_weight: float = 1., tail_step_levels: int = 0, hand_paddle: bool = False, video_fps: float = 30.):
         if leg_count not in (6, 8):
             raise ValueError('leg_count must be 6 or 8')
         self.leg_count = leg_count
@@ -188,6 +188,7 @@ class StairEnv:
         self.arm_gait = bool(arm_gait) and leg_count == 8
         self.simultaneous_levels = bool(simultaneous_levels)
         self.foot_forward = float(foot_forward)
+        self.video_fps = float(video_fps)
         self.legs = tuple((x*horizontal_scale, y, yaw, side, .005+z_offset,
                            arm_upper if arm_upper is not None else upper_length,
                            arm_lower if arm_lower is not None else lower_length)
@@ -401,14 +402,14 @@ class StairEnv:
             for i in (6, 7):
                 self.data.ctrl[3*i:3*i+3] = [0., *self.hand_pose]
         writer = None
-        frame_period = max(1, round(1 / (30 * self.model.opt.timestep)))
+        frame_period = max(1, round(1 / (self.video_fps * self.model.opt.timestep)))
         overlay_font = None
         if self.record_path:
             import imageio_ffmpeg
             from PIL import ImageFont
             font_path = Path("C:/Windows/Fonts/msyh.ttc")
             overlay_font = ImageFont.truetype(str(font_path), 20) if font_path.exists() else ImageFont.load_default()
-            writer = imageio_ffmpeg.write_frames(self.record_path, (1280, 720), fps=30, codec="libx264", pix_fmt_in="rgb24", pix_fmt_out="yuv420p", output_params=["-crf", "18", "-movflags", "+faststart"])
+            writer = imageio_ffmpeg.write_frames(self.record_path, (1280, 720), fps=int(round(self.video_fps)), codec="libx264", pix_fmt_in="rgb24", pix_fmt_out="yuv420p", output_params=["-crf", "18", "-movflags", "+faststart"])
             writer.send(None)
         fall_event = False
         max_supported_step = 0

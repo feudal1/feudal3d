@@ -126,7 +126,8 @@ def train(args):
                       upper_length=args.leg_upper, lower_length=args.leg_lower,
                       progress_weight=args.progress_weight,
                       tail_step_levels=args.tail_step_levels,
-                      hand_paddle=args.hand_paddle)
+                      hand_paddle=args.hand_paddle,
+                      video_fps=args.video_fps)
     n_workers = args.workers or max(1, min(10, (os.cpu_count() or 4) - 2))
     pool = None
     if n_workers > 1:
@@ -295,6 +296,7 @@ def main():
     parser.add_argument('--eval-seconds', type=float, default=120.)
     parser.add_argument('--trials', type=int, default=3)
     parser.add_argument('--video-seconds', type=float, default=60.)
+    parser.add_argument('--video-fps', type=float, default=15., help='recorded video frame rate')
     parser.add_argument('--output', default=str(ROOT/'runs'/'spider-11step-eightleg-morphology-trained.json'))
     parser.add_argument('--video')
     args = parser.parse_args()
