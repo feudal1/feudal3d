@@ -38,6 +38,7 @@ def main():
     ap.add_argument("--leg-lower", type=float, default=.55)
     ap.add_argument("--foot-friction", type=float, default=None)
     ap.add_argument("--counterweight-mass", type=float, default=.5)
+    ap.add_argument("--hand-paddle", action="store_true")
     ap.add_argument("--tread", type=float, default=.18)
     ap.add_argument("--rise", type=float, default=.25)
     ap.add_argument("--trace-out", default=None)
@@ -68,6 +69,7 @@ def main():
                    mass_scale=args.mass_scale, servo_kp=args.servo_kp,
                    step_levels=args.step_levels,
                    tail_step_levels=args.tail_step_levels,
+                   hand_paddle=args.hand_paddle,
                    upper_length=args.leg_upper, lower_length=args.leg_lower,
                    progress_weight=args.progress_weight)
     try:

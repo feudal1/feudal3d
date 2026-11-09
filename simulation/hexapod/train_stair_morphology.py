@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing
+import os
 from pathlib import Path
 import time
 
@@ -14,6 +16,17 @@ from train_stairs import LOWER, StairEnv
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_POLICY = ROOT / "runs" / "spider-11step-eightleg-gap20-train-1801.json"
+
+_POOL = {}
+
+
+def _pool_init(kwargs, warm):
+    _POOL['env'] = StairEnv(**kwargs)
+    _POOL['warm'] = warm
+
+
+def _pool_score(candidate):
+    return score_candidate(_POOL['env'], candidate, warm=_POOL['warm'])
 
 
 def apply_morphology(env, morph, refresh_const=True):
@@ -95,23 +108,31 @@ def train(args):
     sigma = np.concatenate((STAGE_SCALE*.65, [.03, .04, .06, .08, .075, .25, .25]))*args.sigma_scale
     rng = np.random.default_rng(args.seed)
     history = []
-    env = StairEnv(.18, .25, 11, args.seconds, landing=.6,
-                   efforts=(6, 20, 20), travel=(1.1, 1.0), low_reach_cap=.80,
-                   pitch_limit=args.pitch_limit, open_risers=True, leg_count=8,
-                   tread_gap=.02, counterweight_mass=args.counterweight_mass,
-                   horizontal_scale=args.horizontal_scale,
-                   level_gate=not args.no_level_gate,
-                   contact_gait=args.contact_gait,
-                   arm_gait=args.arm_gait,
-                   mass_scale=args.mass_scale, servo_kp=args.servo_kp,
-                   step_levels=args.step_levels,
-                   slope_home=args.slope_home,
-                   pitch_servo=args.pitch_servo,
-                   hook_feet=args.hook_feet, foot_friction=args.foot_friction,
-                   foot_forward=args.foot_forward,
-                   upper_length=args.leg_upper, lower_length=args.leg_lower,
-                   progress_weight=args.progress_weight,
-                   tail_step_levels=args.tail_step_levels)
+    env_kwargs = dict(tread=.18, rise=.25, steps=11, seconds=args.seconds,
+                      landing=.6, efforts=(6, 20, 20), travel=(1.1, 1.0),
+                      low_reach_cap=.80, pitch_limit=args.pitch_limit,
+                      open_risers=True, leg_count=8, tread_gap=.02,
+                      counterweight_mass=args.counterweight_mass,
+                      horizontal_scale=args.horizontal_scale,
+                      level_gate=not args.no_level_gate,
+                      contact_gait=args.contact_gait,
+                      arm_gait=args.arm_gait,
+                      mass_scale=args.mass_scale, servo_kp=args.servo_kp,
+                      step_levels=args.step_levels,
+                      slope_home=args.slope_home,
+                      pitch_servo=args.pitch_servo,
+                      hook_feet=args.hook_feet, foot_friction=args.foot_friction,
+                      foot_forward=args.foot_forward,
+                      upper_length=args.leg_upper, lower_length=args.leg_lower,
+                      progress_weight=args.progress_weight,
+                      tail_step_levels=args.tail_step_levels,
+                      hand_paddle=args.hand_paddle)
+    n_workers = args.workers or max(1, min(10, (os.cpu_count() or 4) - 2))
+    pool = None
+    if n_workers > 1:
+        pool = multiprocessing.Pool(n_workers, initializer=_pool_init,
+                                     initargs=(env_kwargs, warm))
+    env = StairEnv(**env_kwargs)
     try:
         mean = np.clip(mean, low, high)
         best, best_info = score_candidate(env, mean, warm=warm)
@@ -121,10 +142,15 @@ def train(args):
         for generation in range(args.generations):
             candidates = np.clip(rng.normal(mean, sigma, (args.population, len(mean))), low, high)
             candidates[0] = best_candidate
-            scored = []
-            for candidate in candidates:
-                value, info = score_candidate(env, candidate, warm=warm)
-                scored.append((value, candidate.copy(), info))
+            if pool is not None:
+                results = pool.map(_pool_score, [c.copy() for c in candidates])
+                scored = [(value, c.copy(), info)
+                          for c, (value, info) in zip(candidates, results)]
+            else:
+                scored = []
+                for candidate in candidates:
+                    value, info = score_candidate(env, candidate, warm=warm)
+                    scored.append((value, candidate.copy(), info))
             scored.sort(key=lambda row: row[0], reverse=True)
             elite_count = max(2, args.population//4)
             elites = np.asarray([row[1] for row in scored[:elite_count]])
@@ -203,7 +229,8 @@ def train(args):
                    foot_forward=args.foot_forward,
                             upper_length=args.leg_upper, lower_length=args.leg_lower,
                             progress_weight=args.progress_weight,
-                   tail_step_levels=args.tail_step_levels)
+                   tail_step_levels=args.tail_step_levels,
+                   hand_paddle=args.hand_paddle)
         try:
             trials = [score_candidate(eval_env, best_candidate, warm=warm)[1]
                       for _ in range(args.trials)]
@@ -239,7 +266,8 @@ def train(args):
                    foot_forward=args.foot_forward,
                              upper_length=args.leg_upper, lower_length=args.leg_lower,
                              progress_weight=args.progress_weight,
-                   tail_step_levels=args.tail_step_levels)
+                   tail_step_levels=args.tail_step_levels,
+                   hand_paddle=args.hand_paddle)
         try:
             score, info = score_candidate(video_env, best_candidate, str(video), warm=warm)
         finally:
@@ -251,6 +279,9 @@ def train(args):
                           'morphology': result['morphology'], 'evaluation': result['evaluation'],
                           'video_rollout': result['video_rollout']}, indent=2))
     finally:
+        if pool is not None:
+            pool.terminate()
+            pool.join()
         env.close()
 
 
@@ -272,6 +303,7 @@ def main():
     parser.add_argument('--slope-home', action='store_true', help='shift foot home targets with body pitch')
     parser.add_argument('--pitch-servo', action='store_true', help='articulated chassis pitch joint with PD stabilizer')
     parser.add_argument('--hook-feet', action='store_true', help='toe hooks for stair edges')
+    parser.add_argument('--hand-paddle', action='store_true', help='flat paddle hand geom instead of sphere (less stair clipping)')
     parser.add_argument('--foot-friction', type=float, default=1.1)
     parser.add_argument('--foot-forward', type=float, default=0.)
     parser.add_argument('--leg-upper', type=float, default=.22)
@@ -281,6 +313,7 @@ def main():
     parser.add_argument('--seconds', type=float, default=12.)
     parser.add_argument('--generations', type=int, default=5)
     parser.add_argument('--population', type=int, default=12)
+    parser.add_argument('--workers', type=int, default=0, help='parallel candidate eval processes (0 = auto, up to 10)')
     parser.add_argument('--seed', type=int, default=805)
     parser.add_argument('--eval-seconds', type=float, default=120.)
     parser.add_argument('--trials', type=int, default=3)
