@@ -305,6 +305,18 @@ const plug: NativeBody = {
 };
 
 // ========== 销（打印）；胶垫/胶碗/平垫（内胎或气球剪的，不打印）==========
+// ========== 细长头（可换喷口备件，摆在 z+38 展示；同 Ø8.15 插口压配互换）==========
+const nozzleLong: NativeBody = {
+  type: "revolve", name: "细长嘴", color: "#c8d8e8",
+  origin: [98, NOZZLE_Y, 38], x: Y, axis: X,
+  profile: [[1.0, 0], [4.075, 0], [4.075, 8.4], [6, 8.4], [6, 11.4], [2.5, 47], [1.0, 47]],
+  segments: 40,
+  operations: [
+    cylOp("bore", "细孔 Ø2.2", 97.4, NOZZLE_Y, 38, X, 51, 2.2, "cutCylinder"),
+    revCut("funnel", "收敛锥", 97.6, NOZZLE_Y, 38, X, Y, [[1.08, 0.4], [1.08, 5.8], [2.32, 0.4]]),
+  ],
+};
+
 const pivotPin = extrudeCircle("枢轴销", PIVOT.x, PIVOT.y, -13, Z, 26, 3.15, "#222");
 const pistonPin = extrudeCircle("活塞销", PIN.x, PIN.y, -9, Z, 18, 3.15, "#222");
 
@@ -359,6 +371,7 @@ const parts: PartSpec[] = [
   { id: "活塞-1", name: "活塞", fixed: false, print: true, printMap: (x, y, z) => [y, z, -x], pivot: [FACE, 0, 0], bodies: [piston] },
   { id: "压片-1", name: "密封压片", fixed: false, print: true, printMap: (x, y, z) => [y, z, -x], pivot: [0, 0, 0], bodies: [retainer] },
   { id: "喷嘴-1", name: "喷嘴", fixed: false, print: true, printMap: (x, y, z) => [y, z, -x], pivot: [0, 0, 0], bodies: [nozzle] },
+  { id: "细长喷嘴-1", name: "细长喷嘴", fixed: false, print: true, printMap: (x, y, z) => [y, z, -x], pivot: [0, 0, 0], bodies: [nozzleLong] },
   { id: "阀盖-1", name: "阀盖", fixed: false, print: true, pivot: [0, 0, 0], bodies: [cap] },
   { id: "扳机-1", name: "扳机", fixed: false, print: true, pivot: [PIVOT.x, PIVOT.y, 0], rotateZ: phi, bodies: [trigger] },
   { id: "握把-1", name: "握把", fixed: false, print: true, pivot: [0, 0, 0], bodies: [frame] },
@@ -553,7 +566,7 @@ B. 剪的：自行车内胎或厚气球——Ø10 圆片 ×2（阀胶垫，替�
 装配顺序：
 1. 活塞二选一：槽里套 16×2 O 圈，或 Ø22 胶碗套柱头 + 密封压片用 M3×10 压住（唇边朝枪口）。整根从缸尾推进去，应能自己滑，不要硬砸。
 2. 单向阀二选一：两腔各丢一颗 Ø6 钢珠，或各丢一片 Ø10 胶片（被 Ø9 台阶卡住）。盖上阀盖（静密封二选一：槽里 O 圈或面上平垫），上紧两颗 M3。
-3. 喷嘴压进枪口座。喷口推力不到半牛，压配就够；真要松了，拔出来缠两圈生料带再压回去。
+3. 喷嘴压进枪口座。喷口推力不到半牛，压配就够；真要松了，拔出来缠两圈生料带再压回去。两个头（短喷嘴/细长喷嘴）同一个 Ø8 插口，拔出来就能换。
 4. 扳机放进枢轴耳，穿枢轴销；活塞扁榫放进扳机叉，穿活塞销。
 5. 皮筋从活塞尾孔拉到握把钩上，待发时已经轻轻绷着，松手后活塞要能自己慢慢退回。
 6. 水箱盖进水端面静密封二选一（槽里 O 圈或 Ø13 平垫），盖子用两颗 M3 拧到泵体底面。水箱套上止口，再从盖子上面向下拧两颗 M3。加水塞：塞杆槽套 O 圈或塞沿下垫 Ø20 平垫，塞回加水口。
