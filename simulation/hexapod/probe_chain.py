@@ -42,6 +42,7 @@ def main():
     ap.add_argument("--tread", type=float, default=.18)
     ap.add_argument("--rise", type=float, default=.25)
     ap.add_argument("--trace-out", default=None)
+    ap.add_argument("--record-out", default=None, help="write mp4 of the rollout")
     ap.add_argument("--tag", default="probe")
     ap.add_argument("--warm-extra", nargs="*", default=[],
                     help="extra warm segments as file.json:x_threshold")
@@ -59,7 +60,8 @@ def main():
     morphs = [s[1] for s in segments] + [mean[-7:]]
     chain = [(s[0], s[2], s[3]) for s in segments]
 
-    env = StairEnv(args.tread, args.rise, 11, args.seconds, landing=.6,
+    env = StairEnv(args.tread, args.rise, 11, args.seconds,
+                   record_path=args.record_out, landing=.6,
                    efforts=(6, 20, 20), travel=(1.1, 1.0), low_reach_cap=.80,
                    pitch_limit=args.pitch_limit, open_risers=True, leg_count=8,
                    tread_gap=.02, counterweight_mass=args.counterweight_mass,

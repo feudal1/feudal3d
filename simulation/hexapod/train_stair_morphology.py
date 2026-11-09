@@ -213,24 +213,7 @@ def train(args):
                                           'hand_knee_rad': float(best_reach_candidate[-1])}},
         })
         output.write_text(json.dumps(result, indent=2), encoding='utf-8')
-        eval_env = StairEnv(.18, .25, 11, args.eval_seconds, landing=.6,
-                            efforts=(6, 20, 20), travel=(1.1, 1.0), low_reach_cap=.80,
-                            pitch_limit=args.pitch_limit, open_risers=True, leg_count=8,
-                            tread_gap=.02, counterweight_mass=args.counterweight_mass,
-                            horizontal_scale=args.horizontal_scale,
-                            level_gate=not args.no_level_gate,
-                            contact_gait=args.contact_gait,
-                            arm_gait=args.arm_gait,
-                   mass_scale=args.mass_scale, servo_kp=args.servo_kp,
-                   step_levels=args.step_levels,
-                   slope_home=args.slope_home,
-                   pitch_servo=args.pitch_servo,
-                   hook_feet=args.hook_feet, foot_friction=args.foot_friction,
-                   foot_forward=args.foot_forward,
-                            upper_length=args.leg_upper, lower_length=args.leg_lower,
-                            progress_weight=args.progress_weight,
-                   tail_step_levels=args.tail_step_levels,
-                   hand_paddle=args.hand_paddle)
+        eval_env = StairEnv(**dict(env_kwargs, seconds=args.eval_seconds))
         try:
             trials = [score_candidate(eval_env, best_candidate, warm=warm)[1]
                       for _ in range(args.trials)]
@@ -248,26 +231,8 @@ def train(args):
         output.write_text(json.dumps(result, indent=2), encoding='utf-8')
         video = Path(args.video) if args.video else output.with_suffix('.mp4')
         video.parent.mkdir(parents=True, exist_ok=True)
-        video_env = StairEnv(.18, .25, 11, args.video_seconds, record_path=str(video),
-                             landing=.6, efforts=(6, 20, 20), travel=(1.1, 1.0),
-                             low_reach_cap=.80, pitch_limit=args.pitch_limit,
-                             open_risers=True,
-                             leg_count=8, tread_gap=.02,
-                             counterweight_mass=args.counterweight_mass,
-                             horizontal_scale=args.horizontal_scale,
-                             level_gate=not args.no_level_gate,
-                             contact_gait=args.contact_gait,
-                             arm_gait=args.arm_gait,
-                   mass_scale=args.mass_scale, servo_kp=args.servo_kp,
-                   step_levels=args.step_levels,
-                   slope_home=args.slope_home,
-                   pitch_servo=args.pitch_servo,
-                   hook_feet=args.hook_feet, foot_friction=args.foot_friction,
-                   foot_forward=args.foot_forward,
-                             upper_length=args.leg_upper, lower_length=args.leg_lower,
-                             progress_weight=args.progress_weight,
-                   tail_step_levels=args.tail_step_levels,
-                   hand_paddle=args.hand_paddle)
+        video_env = StairEnv(**dict(env_kwargs, seconds=args.video_seconds,
+                                    record_path=str(video)))
         try:
             score, info = score_candidate(video_env, best_candidate, str(video), warm=warm)
         finally:
@@ -275,6 +240,18 @@ def train(args):
         result['video'] = str(video.resolve())
         result['video_rollout'] = {'score': round(float(score), 4), **info}
         output.write_text(json.dumps(result, indent=2), encoding='utf-8')
+        if not np.array_equal(best_reach_candidate, best_candidate):
+            reach_video = video.with_name(f'{video.stem}-reach{video.suffix}')
+            reach_env = StairEnv(**dict(env_kwargs, seconds=args.video_seconds,
+                                        record_path=str(reach_video)))
+            try:
+                rscore, rinfo = score_candidate(reach_env, best_reach_candidate,
+                                                str(reach_video), warm=warm)
+            finally:
+                reach_env.close()
+            result['reach_video'] = str(reach_video.resolve())
+            result['reach_video_rollout'] = {'score': round(float(rscore), 4), **rinfo}
+            output.write_text(json.dumps(result, indent=2), encoding='utf-8')
         print(json.dumps({'policy': str(output.resolve()), 'video': str(video.resolve()),
                           'morphology': result['morphology'], 'evaluation': result['evaluation'],
                           'video_rollout': result['video_rollout']}, indent=2))
