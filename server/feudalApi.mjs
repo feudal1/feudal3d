@@ -8,6 +8,7 @@ import { casWrite } from "./revStore.mjs";
 import { handleFeudalExact } from "./feudal-exact-proxy.mjs";
 import { handleFeudal3dSketchTo3d } from "./feudal3dSketchTo3d.mjs";
 import { handleFeudal3dAiChat } from "./feudal3dAiChat.mjs";
+import { handleFeudalAiPublic } from "./feudalAiPublic.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const execFileAsync = promisify(execFile);
@@ -503,6 +504,23 @@ const feudal3dCaptureWaiters = [];
 const feudal3dCmdQueue = [];
 let feudal3dViewLast = { at: 0, imagePath: "", mime: "image/png", debug: null, buf: null };
 
+async function captureLiveView({ settleMs = 0, timeoutMs = 22_000 } = {}) {
+  const settle = Math.max(0, Number(settleMs) || 0);
+  if (settle > 0) {
+    await new Promise((resolve) => setTimeout(resolve, settle));
+  }
+  return await new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      const idx = feudal3dViewWaiters.indexOf(entry);
+      if (idx >= 0) feudal3dViewWaiters.splice(idx, 1);
+      resolve(null);
+    }, Math.max(1000, Number(timeoutMs) || 22_000));
+    const entry = { resolve, timer };
+    feudal3dViewWaiters.push(entry);
+    flushFeudal3dCaptureWaiters();
+  });
+}
+
 function flushFeudal3dCaptureWaiters() {
   const pending = feudal3dCaptureWaiters.splice(0);
   for (const w of pending) {
@@ -882,6 +900,26 @@ export async function handleFeudal3dApi(req, res) {
     });
     res.end();
     return true;
+  }
+
+  if (
+    String(req.url || "").split("?")[0].replace(/\/+$/, "") === "/api/feudal3d-ai"
+    || String(req.url || "").split("?")[0].startsWith("/api/feudal3d-ai/")
+  ) {
+    const handled = await handleFeudalAiPublic(req, res, {
+      json,
+      readJsonBody,
+      viewDir: FEUDAL3D_VIEW_DIR,
+      rememberRecent: rememberFeudal3dRecentPaths,
+      persistAssemblyOpen,
+      withOpenDocLock,
+      readOpenDoc,
+      pruneOpenDoc,
+      writeOpenDoc,
+      captureLiveView,
+      allowOrigin: ALLOW_ORIGIN,
+    });
+    if (handled) return true;
   }
   if (await handleFeudalExact(req, res)) return true;
   {
