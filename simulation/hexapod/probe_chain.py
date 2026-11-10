@@ -50,19 +50,29 @@ def main():
     ap.add_argument("--tag", default="probe")
     ap.add_argument("--warm-extra", nargs="*", default=[],
                     help="extra warm segments as file.json:x_threshold")
+    ap.add_argument("--warm-chain", nargs="*", default=None,
+                    help="full warm chain as file.json:x_threshold specs; "
+                         "replaces the built-in base7 + warm-extra")
     ap.add_argument("--ankle-feet", action="store_true",
                     help="six legs with four joints each (no hands, no warm chain)")
     args = ap.parse_args()
 
     _, mean = load_seed(RUNS / args.policy)
-    warm = [] if args.ankle_feet else [
-        (params, morph, x, step_levels)
-        for (params, morph, step_levels), x in
-        zip([load_warm(RUNS / f) for f in WARM_FILES], WARM_X)]
-    for spec in args.warm_extra:
-        fname, x = spec.rsplit(":", 1)
-        params, morph, step_levels = load_warm(RUNS / fname)
-        warm.append((params, morph, float(x), step_levels))
+    if args.warm_chain is not None:
+        warm = []
+        for spec in args.warm_chain:
+            fname, x = spec.rsplit(":", 1)
+            params, morph, step_levels = load_warm(RUNS / fname)
+            warm.append((params, morph, float(x), step_levels))
+    else:
+        warm = [] if args.ankle_feet else [
+            (params, morph, x, step_levels)
+            for (params, morph, step_levels), x in
+            zip([load_warm(RUNS / f) for f in WARM_FILES], WARM_X)]
+        for spec in args.warm_extra:
+            fname, x = spec.rsplit(":", 1)
+            params, morph, step_levels = load_warm(RUNS / fname)
+            warm.append((params, morph, float(x), step_levels))
     segments = warm
     morphs = [s[1] for s in segments] + [mean[-7:]]
     chain = [(s[0], s[2], s[3]) for s in segments]

@@ -39,7 +39,7 @@ CHAIN_ENV = ["--step-levels", "2", "--tail-step-levels", "5",
              "--sigma-scale", "2.0", "--eval-seconds", "1200",
              "--trials", "2", "--video-seconds", "1200",
              "--video-fps", "10", "--video-width", "640",
-             "--video-height", "368", "--penetration-penalty", "50"]
+             "--video-height", "368", "--penetration-penalty", "100"]
 ANKLE_ENV = ["--ankle-feet", "--step-levels", "2",
              "--mass-scale", ".7", "--servo-kp", "60",
              "--leg-upper", ".30", "--leg-lower", ".55",
@@ -222,7 +222,6 @@ def chain_tick(st):
             log(f"r{prnd}: no reach candidate; skipping probe")
             st["phase"] = "launch_train"
             return None
-        extra = [(f, x) for f, x in st["warm"] if f not in BASE7]
         args = [sys.executable, "-u", "probe_chain.py",
                 "--policy", st["pending_reach"], "--seconds", "1200",
                 "--step-levels", "2", "--tail-step-levels", "5",
@@ -232,8 +231,8 @@ def chain_tick(st):
                 "--leg-lower", ".55", "--counterweight-mass", ".5",
                 "--trace-out", f"runs/r{prnd}reach-trace.jsonl",
                 "--tag", f"r{prnd}reach"]
-        if extra:
-            args += ["--warm-extra"] + [f"{f}:{x}" for f, x in extra]
+        if st["warm"]:
+            args += ["--warm-chain"] + [f"{f}:{x}" for f, x in st["warm"]]
         proc, lf = launch(args, f"r{prnd}reach-probe.log")
         st.update(proc=proc, lf=lf, probe_log=f"r{prnd}reach-probe.log",
                   probe_rnd=prnd, phase="probe",
