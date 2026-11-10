@@ -44,6 +44,9 @@ def main():
     ap.add_argument("--trace-out", default=None)
     ap.add_argument("--record-out", default=None, help="write mp4 of the rollout")
     ap.add_argument("--video-fps", type=float, default=15.)
+    ap.add_argument("--video-width", type=int, default=640)
+    ap.add_argument("--video-height", type=int, default=720)
+    ap.add_argument("--video-views", type=int, default=2, help="1 = overview only, 2 = overview+tracking")
     ap.add_argument("--tag", default="probe")
     ap.add_argument("--warm-extra", nargs="*", default=[],
                     help="extra warm segments as file.json:x_threshold")
@@ -81,7 +84,9 @@ def main():
                    hand_paddle=args.hand_paddle,
                    upper_length=args.leg_upper, lower_length=args.leg_lower,
                    progress_weight=args.progress_weight,
-                   video_fps=args.video_fps)
+                   video_fps=args.video_fps,
+                   video_width=args.video_width, video_height=args.video_height,
+                   video_views=args.video_views)
     try:
         apply_morphology(env, morphs[0])
 

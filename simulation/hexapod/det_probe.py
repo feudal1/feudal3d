@@ -24,7 +24,8 @@ warm_extra = [f"{Path(f).name}:{x}" for f, x in
               zip(result["warm_policy"], result["warm_x_m"])
               if Path(f).name not in BASE7]
 
-for tag in ("detA", "detB"):
+prefix = sys.argv[2] if len(sys.argv) > 2 else "det"
+for tag in (prefix + "A", prefix + "B"):
     args = [sys.executable, "-u", "probe_chain.py",
             "--policy", policy, "--seconds", "1200",
             "--step-levels", "2", "--tail-step-levels", "5",

@@ -184,7 +184,9 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
 
 
 class StairEnv:
-    def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), low_reach_cap: float = .40, torque_weight: float = 1., mass_scale: float = 1., pitch_limit: float = .72, open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False, upper_length: float = .175, lower_length: float = LOWER, summit_gait: bool = False, contact_gait: bool = False, rear_home_scale: float = .7, slope_home: bool = False, horizontal_scale: float = 1., step_levels: int = 1, simultaneous_levels: bool = False, foot_forward: float = 0., leg_count: int = 6, tread_gap: float = 0., counterweight_mass: float = 0., counterweight_x: float = 0., upper_leg_z: float = .08, upper_leg_x: float = .118, arm_upper_length: float = .22, arm_lower_length: float = .42, level_gate: bool = True, arm_gait: bool = False, pitch_servo: bool = False, progress_weight: float = 1., tail_step_levels: int = 0, hand_paddle: bool = False, video_fps: float = 30., ankle_feet: bool = False):
+    def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), low_reach_cap: float = .40, torque_weight: float = 1., mass_scale: float = 1., pitch_limit: float = .72, open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False, upper_length: float = .175, lower_length: float = LOWER, summit_gait: bool = False, contact_gait: bool = False, rear_home_scale: float = .7, slope_home: bool = False, horizontal_scale: float = 1., step_levels: int = 1, simultaneous_levels: bool = False, foot_forward: float = 0., leg_count: int = 6, tread_gap: float = 0., counterweight_mass: float = 0., counterweight_x: float = 0., upper_leg_z: float = .08, upper_leg_x: float = .118, arm_upper_length: float = .22, arm_lower_length: float = .42, level_gate: bool = True, arm_gait: bool = False, pitch_servo: bool = False, progress_weight: float = 1., tail_step_levels: int = 0, hand_paddle: bool = False, video_fps: float = 30., ankle_feet: bool = False,
+        video_width: int = 640, video_height: int = 720, video_views: int = 2,
+        penetration_penalty: float = 0.):
         self.ankle_feet = bool(ankle_feet)
         if self.ankle_feet:
             leg_count = 6
@@ -214,6 +216,10 @@ class StairEnv:
         self.simultaneous_levels = bool(simultaneous_levels)
         self.foot_forward = float(foot_forward)
         self.video_fps = float(video_fps)
+        self.video_width = int(video_width)
+        self.video_height = int(video_height)
+        self.video_views = int(video_views)
+        self.penetration_penalty = float(penetration_penalty)
         self.legs = tuple((x*horizontal_scale, y, yaw, side, .005+z_offset,
                            arm_upper if arm_upper is not None else upper_length,
                            arm_lower if arm_lower is not None else lower_length)
@@ -272,6 +278,7 @@ class StairEnv:
         self.hand_ids = np.array([self.model.geom(f"hand{i}").id for i in range(6, leg_count)])
         self.all_contact_ids = np.concatenate((self.foot_ids, self.hand_ids))
         self.gait_feet_ids = self.all_contact_ids if self.arm_gait else self.foot_ids
+        self.contact_radii = np.array([float(self.model.geom_size[g][0]) for g in self.gait_feet_ids])
         # Hook toes share the leg's support accounting; one leg stays one support.
         self.leg_of_geom = {int(g): i for i, g in enumerate(self.foot_ids)}
         self.support_ids = set(int(g) for g in self.foot_ids)
@@ -295,8 +302,9 @@ class StairEnv:
             from mujoco import viewer
             self.viewer = viewer.launch_passive(self.model, self.data)
         if record_path:
-            self.renderer = mujoco.Renderer(self.model, height=720, width=640)
-            self.tracking_renderer = mujoco.Renderer(self.model, height=720, width=640)
+            self.renderer = mujoco.Renderer(self.model, height=self.video_height, width=self.video_width)
+            self.tracking_renderer = (mujoco.Renderer(self.model, height=self.video_height, width=self.video_width)
+                                      if self.video_views > 1 else None)
 
     def set_morphology(self, upper_leg_z=None, upper_leg_x=None, counterweight_x=None,
                        arm_upper_length=None, arm_lower_length=None, hand_pose=None,
@@ -439,7 +447,9 @@ class StairEnv:
             from PIL import ImageFont
             font_path = Path("C:/Windows/Fonts/msyh.ttc")
             overlay_font = ImageFont.truetype(str(font_path), 20) if font_path.exists() else ImageFont.load_default()
-            writer = imageio_ffmpeg.write_frames(self.record_path, (1280, 720), fps=int(round(self.video_fps)), codec="libx264", pix_fmt_in="rgb24", pix_fmt_out="yuv420p", output_params=["-crf", "18", "-movflags", "+faststart"])
+            writer = imageio_ffmpeg.write_frames(self.record_path,
+                                                (self.video_width * self.video_views, self.video_height),
+                                                fps=int(round(self.video_fps)), codec="libx264", pix_fmt_in="rgb24", pix_fmt_out="yuv420p", output_params=["-crf", "18", "-movflags", "+faststart"])
             writer.send(None)
         fall_event = False
         max_supported_step = 0
@@ -447,6 +457,8 @@ class StairEnv:
         max_foot_contacts = 0
         max_hand_contacts = 0
         max_foot_proximity = 0.
+        max_penetration = 0.
+        slab_thick = min(.02, self.rise) if self.open_risers else None
         success_hold = 0.
         max_success_hold = 0.
         supported = {}
@@ -536,6 +548,20 @@ class StairEnv:
                         nearest = min(nearest, math.hypot(dx, dz))
                     proximity.append(max(0., 1.-nearest/.45))
                 max_foot_proximity = max(max_foot_proximity, float(np.mean(proximity)))
+                tips = self.data.geom_xpos[self.gait_feet_ids]
+                for pos, rad in zip(tips, self.contact_radii):
+                    for si in range(self.steps):
+                        xa = si*self.step_spacing
+                        xb = xa+self.tread+(self.landing if si == self.steps-1 else 0.)
+                        zt = (si+1)*self.rise
+                        zb = zt-(slab_thick if slab_thick else zt)
+                        gx = xa-pos[0] if pos[0] < xa else pos[0]-xb if pos[0] > xb else 0.
+                        gy = abs(pos[1])-1.2
+                        gy = gy if gy > 0 else 0.
+                        gz = zb-pos[2] if pos[2] < zb else pos[2]-zt if pos[2] > zt else 0.
+                        pen = rad-math.sqrt(gx*gx+gy*gy+gz*gz)
+                        if pen > max_penetration:
+                            max_penetration = pen
                 levels = foot_levels
                 # Keep climb-level progress comparable across six- and
                 # eight-leg morphologies; three loaded feet define a support
@@ -590,11 +616,11 @@ class StairEnv:
                 self.renderer.update_scene(self.data, camera="overview")
                 frame = self.renderer.render()
                 from PIL import Image, ImageDraw
-                self.tracking_renderer.update_scene(self.data, camera="tracking")
-                tracking = self.tracking_renderer.render()
-                image = Image.new("RGB", (1280, 720), (14, 18, 21))
+                image = Image.new("RGB", (self.video_width * self.video_views, self.video_height), (14, 18, 21))
                 image.paste(Image.fromarray(frame), (0, 0))
-                image.paste(Image.fromarray(tracking), (640, 0))
+                if self.tracking_renderer is not None:
+                    self.tracking_renderer.update_scene(self.data, camera="tracking")
+                    image.paste(Image.fromarray(self.tracking_renderer.render()), (self.video_width, 0))
                 draw = ImageDraw.Draw(image)
                 progress = float(self.data.qpos[self.base]) - start_x
                 frame_rotation = np.empty(9)
@@ -651,16 +677,18 @@ class StairEnv:
             # farms free progress_m without climbing.
             expected_z = min(max(max_gated_x, 0.)/self.step_spacing, self.steps)*self.rise
             score -= 2.*max(0., expected_z - z - .5)
+            score -= self.penetration_penalty*max_penetration
         if terrain and (self.summit_gait or len(params) > len(TERRAIN_NAMES)):
             score += 1.2*max_support_potential + .8*sum(self.top_supports().values())/self.leg_count + self.progress_weight*.5*(x-start_x) - (2 if fallen else 0)
-        info = {"progress_m": round(x-start_x, 3), "peak_progress_m": round(max_base_x-start_x, 3), "peak_climb_m": round(max_gated_x-start_x, 3), "base_height_m": round(z, 3), "pitch_rad": round(pitch, 3), "roll_rad": round(roll, 3), "max_supported_step": int(max_supported_step), "max_feet_on_steps": int(max_feet_on_steps), "max_foot_contacts": int(max_foot_contacts), "max_hand_contacts": int(max_hand_contacts), "max_foot_proximity": round(max_foot_proximity, 3), "success": bool(max_success_hold >= 3. and not fallen), "top_support_hold_s": round(max_success_hold, 3), "lateral_m": round(float(self.data.qpos[self.base+1]), 3), "support_potential": round(max_support_potential, 3), "sim_seconds": round(time_used, 2), "fallen": bool(fallen)}
+        info = {"progress_m": round(x-start_x, 3), "peak_progress_m": round(max_base_x-start_x, 3), "peak_climb_m": round(max_gated_x-start_x, 3), "base_height_m": round(z, 3), "pitch_rad": round(pitch, 3), "roll_rad": round(roll, 3), "max_supported_step": int(max_supported_step), "max_feet_on_steps": int(max_feet_on_steps), "max_foot_contacts": int(max_foot_contacts), "max_hand_contacts": int(max_hand_contacts), "max_foot_proximity": round(max_foot_proximity, 3), "max_penetration_m": round(max_penetration, 4), "success": bool(max_success_hold >= 3. and not fallen), "top_support_hold_s": round(max_success_hold, 3), "lateral_m": round(float(self.data.qpos[self.base+1]), 3), "support_potential": round(max_support_potential, 3), "sim_seconds": round(time_used, 2), "fallen": bool(fallen)}
         if terrain:
             info["force_mean_Nm"] = round(float(force_mean.max()), 2)
             info["force_peak_Nm"] = round(float(force_peak.max()), 2)
         if writer:
             writer.close()
             self.renderer.close()
-            self.tracking_renderer.close()
+            if self.tracking_renderer is not None:
+                self.tracking_renderer.close()
         return score, info
 
     def top_supports(self):

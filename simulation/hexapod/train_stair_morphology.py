@@ -134,7 +134,10 @@ def train(args):
                       progress_weight=args.progress_weight,
                       tail_step_levels=args.tail_step_levels,
                       hand_paddle=args.hand_paddle,
-                      video_fps=args.video_fps)
+                      video_fps=args.video_fps,
+                      video_width=args.video_width, video_height=args.video_height,
+                      video_views=args.video_views,
+                      penetration_penalty=args.penetration_penalty)
     n_workers = args.workers or max(1, min(10, (os.cpu_count() or 4) - 2))
     pool = None
     if n_workers > 1:
@@ -305,6 +308,11 @@ def main():
     parser.add_argument('--trials', type=int, default=3)
     parser.add_argument('--video-seconds', type=float, default=60.)
     parser.add_argument('--video-fps', type=float, default=15., help='recorded video frame rate')
+    parser.add_argument('--video-width', type=int, default=640, help='per-view video width in pixels')
+    parser.add_argument('--video-height', type=int, default=720, help='per-view video height in pixels')
+    parser.add_argument('--video-views', type=int, default=2, help='1 = overview only, 2 = overview+tracking')
+    parser.add_argument('--penetration-penalty', type=float, default=0.,
+                        help='score deduction per metre of max appendage-slab penetration')
     parser.add_argument('--output', default=str(ROOT/'runs'/'spider-11step-eightleg-morphology-trained.json'))
     parser.add_argument('--video')
     args = parser.parse_args()

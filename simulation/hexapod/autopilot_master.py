@@ -37,7 +37,9 @@ CHAIN_ENV = ["--step-levels", "2", "--tail-step-levels", "5",
              "--progress-weight", "6", "--seconds", "1200",
              "--generations", "8", "--population", "24",
              "--sigma-scale", "2.0", "--eval-seconds", "1200",
-             "--trials", "2", "--video-seconds", "1200"]
+             "--trials", "2", "--video-seconds", "1200",
+             "--video-fps", "10", "--video-width", "640",
+             "--video-height", "368", "--penetration-penalty", "50"]
 ANKLE_ENV = ["--ankle-feet", "--step-levels", "2",
              "--mass-scale", ".7", "--servo-kp", "60",
              "--leg-upper", ".30", "--leg-lower", ".55",
@@ -49,7 +51,7 @@ ANKLE_ENV = ["--ankle-feet", "--step-levels", "2",
              "--trials", "2", "--video-seconds", "1200",
              "--foot-forward", "0.03"]
 
-MAX_CHAIN_CYCLE = 15
+MAX_CHAIN_CYCLE = 60
 MAX_ANKLE_ROUNDS = 40
 TARGET_CLIMB = 2.70
 TICK = 30
@@ -175,7 +177,7 @@ def chain_tick(st):
     if ph == "launch_train":
         out = f"spider-11step-chain{rnd - 61}-r{rnd}-20261109.json"
         args = [sys.executable, "-u", "train_stair_morphology.py"] + CHAIN_ENV + [
-            "--workers", "3", "--output", f"runs/{out}",
+            "--workers", "8", "--output", f"runs/{out}",
             "--resume", f"runs/{st['last_result']}",
             "--seed", str(600000 + rnd)]
         for f, x in st["warm"]:
@@ -230,8 +232,8 @@ def chain_tick(st):
                 "--leg-lower", ".55", "--counterweight-mass", ".5",
                 "--trace-out", f"runs/r{prnd}reach-trace.jsonl",
                 "--tag", f"r{prnd}reach"]
-        for f, x in extra:
-            args += ["--warm-extra", f"{f}:{x}"]
+        if extra:
+            args += ["--warm-extra"] + [f"{f}:{x}" for f, x in extra]
         proc, lf = launch(args, f"r{prnd}reach-probe.log")
         st.update(proc=proc, lf=lf, probe_log=f"r{prnd}reach-probe.log",
                   probe_rnd=prnd, phase="probe",
@@ -298,6 +300,15 @@ def main():
         "pending_reach": extract_reach(cres, cp),
         "phase": "launch_probe", "proc": None, "lf": None,
     }
+    # Manual warm-chain injections (verified reaches that bypassed the
+    # probe->freeze pipeline): runs/warm-inject.json = [[file, x], ...]
+    inject_file = RUNS / "warm-inject.json"
+    if inject_file.exists():
+        have = {f for f, _ in chain["warm"]}
+        for f, x in json.loads(inject_file.read_text(encoding="utf-8")):
+            if f not in have:
+                chain["warm"].append([f, x])
+                log(f"warm-inject {f}@{x}")
     # If the probe for this reach already ran (previous master incarnation),
     # apply its decision instead of re-probing.
     if chain["pending_reach"]:
