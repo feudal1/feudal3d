@@ -5456,12 +5456,6 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     {asmShot ? <Feudal3dRegionScreenshot autoStart onClosed={() => setAsmShot(false)} /> : null}
     <div style={hintChipStyle}>
       <div style={{ pointerEvents: "auto", alignSelf: "flex-start", display: "flex", alignItems: "center", gap: 6 }}>
-          <span style={{ display: "inline-flex" }}>
-            <button type="button" title="查看模式：拖动转视角，滚轮缩放" style={{ ...(!moveMode && !motorMode ? miniPrimaryBtnStyle : miniBtnStyle), borderRadius: "7px 0 0 7px", borderRight: "none" }} onClick={() => { exitMoveMode(); exitMotorMode(); }}>观察</button>
-            <button type="button" title="移动模式：点选可动零件后按住拖动，或用右上角 XYZ 按钮精确平移/旋转；青绿可动、灰色固定；Esc 退出" style={{ ...(moveMode ? miniPrimaryBtnStyle : miniBtnStyle), borderRadius: 0, borderRight: "none" }} onClick={enterMoveMode}>移动</button>
-            <button type="button" title="电机模式：点浮动零件绑定旋转变量，它按设定速度自转做仿真；铰链机构会跟着走；停止后回到原姿态；Esc 退出" style={{ ...(motorMode ? miniPrimaryBtnStyle : miniBtnStyle), borderRadius: "0 7px 7px 0" }} onClick={enterMotorMode}>电机</button>
-          </span>
-          {motorMode ? <button type="button" title="运行/停止电机仿真；停止后零件回到原姿态" style={motorPlaying ? miniPrimaryBtnStyle : miniBtnStyle} disabled={!(snapshot?.motors?.length ?? 0)} onClick={() => { if (motorPlaying) stopMotorSim(); else startMotorSim(); }}>{motorPlaying ? "停止仿真" : "运行仿真"}</button> : null}
           <Feudal3dOverflowMenu
             label="更多"
             title="项目 / 模型 / 视图 / 配合"
@@ -5508,6 +5502,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
               { id: "view", section: "视图", label: "查看模式", title: "默认模式：拖动转视角，滚轮缩放", primary: !moveMode && !motorMode, run: () => { exitMoveMode(); exitMotorMode(); } },
               { id: "move", section: "视图", label: "移动模式", title: "进入后点选可动零件按住拖动，或用右上角 XYZ 按钮精确平移/旋转；青绿色可动、灰色已固定；Esc 退出", primary: moveMode, run: () => { if (moveMode) exitMoveMode(); else enterMoveMode(); } },
               { id: "motor-mode", section: "视图", label: "电机模式", title: "点浮动零件绑定旋转变量并自动运转做仿真；停止后回到原姿态；Esc 退出", primary: motorMode, run: () => { if (motorMode) exitMotorMode(); else enterMotorMode(); } },
+              ...((snapshot?.motors?.length ?? 0) ? [{ id: "motor-run", section: "视图", label: motorPlaying ? "停止仿真" : "运行仿真", title: "运行/停止电机仿真；停止后零件回到原姿态", primary: motorPlaying, run: () => { if (motorPlaying) stopMotorSim(); else startMotorSim(); } }] : []),
               { id: "ghost", section: "视图", label: ghostIds().length && ghostIds().every(id => ghost.has(id)) ? "取消透明" : "透明所选", title: "把选中的零件或子装配画成半透明，方便看内部；选中子装配会连同下级一起透明，再点一次恢复", disabled: !ghostIds().length, primary: ghostIds().length > 0 && ghostIds().every(id => ghost.has(id)), run: () => toggleGhostSelected() },
               ...(ghost.size ? [{ id: "ghost-clear", section: "视图", label: "恢复全部", title: "取消所有零件的透明", run: () => { setGhost(new Set()); setMessage("已恢复全部实体"); } }] : []),
               { id: "shot", section: "视图", label: "框选截图", run: () => setAsmShot(true) },
