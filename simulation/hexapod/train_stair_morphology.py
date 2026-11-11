@@ -117,13 +117,13 @@ def train(args):
     env_kwargs = dict(tread=.18, rise=.25, steps=11, seconds=args.seconds,
                       landing=.6, efforts=(6, 20, 20), travel=(1.1, 1.0),
                       low_reach_cap=.80, pitch_limit=args.pitch_limit,
-                      open_risers=True, leg_count=6 if args.ankle_feet else 8,
+                      open_risers=True, leg_count=6 if args.ankle_feet else args.leg_count,
                       ankle_feet=args.ankle_feet, tread_gap=.02,
                       counterweight_mass=args.counterweight_mass,
                       horizontal_scale=args.horizontal_scale,
                       level_gate=not args.no_level_gate,
                       contact_gait=args.contact_gait,
-                      arm_gait=args.arm_gait and not args.ankle_feet,
+                      arm_gait=args.arm_gait and not args.ankle_feet and args.leg_count == 8,
                       mass_scale=args.mass_scale, servo_kp=args.servo_kp,
                       step_levels=args.step_levels,
                       slope_home=args.slope_home,
@@ -186,7 +186,9 @@ def train(args):
         result.update({
             'score': round(float(best), 4), 'parameters': best_candidate[:len(STAGE_NAMES)].tolist(),
             'parameter_names': list(STAGE_NAMES), 'controller': 'terrain', 'staged': True,
-            'leg_count': 8, 'leg_layout': 'six feet and two hands',
+            'leg_count': 6 if args.ankle_feet else args.leg_count,
+            'leg_layout': ('six four-joint legs' if args.ankle_feet else
+                           'six feet and two hands' if args.leg_count == 8 else 'six feet'),
             'counterweight_mass_kg_assumed': args.counterweight_mass,
             'horizontal_scale': args.horizontal_scale,
             'level_gate': not args.no_level_gate,
@@ -300,6 +302,8 @@ def main():
     parser.add_argument('--leg-lower', type=float, default=.42)
     parser.add_argument('--progress-weight', type=float, default=1., help='scale distance terms in the terrain score so CEM prioritizes forward reach')
     parser.add_argument('--ankle-feet', action='store_true', help='six legs with four joints each (yaw/hip/knee/ankle), no hands')
+    parser.add_argument('--leg-count', type=int, choices=(6, 8), default=8,
+                        help='leg count for non-ankle builds; 6 = six 3-joint legs, no hands (18 servos)')
     parser.add_argument('--arm-gait', action='store_true', help='drive the two hands with the terrain gait instead of a fixed pose')
     parser.add_argument('--seconds', type=float, default=12.)
     parser.add_argument('--generations', type=int, default=5)

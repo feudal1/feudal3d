@@ -57,6 +57,8 @@ def main():
                          "replaces the built-in base7 + warm-extra")
     ap.add_argument("--ankle-feet", action="store_true",
                     help="six legs with four joints each (no hands, no warm chain)")
+    ap.add_argument("--leg-count", type=int, choices=(6, 8), default=8,
+                    help="leg count for non-ankle builds; 6 = six 3-joint legs, no hands")
     args = ap.parse_args()
 
     _, mean = load_seed(RUNS / args.policy)
@@ -67,7 +69,7 @@ def main():
             params, morph, step_levels = load_warm(RUNS / fname)
             warm.append((params, morph, float(x), step_levels))
     else:
-        warm = [] if args.ankle_feet else [
+        warm = [] if args.ankle_feet or args.leg_count == 6 else [
             (params, morph, x, step_levels)
             for (params, morph, step_levels), x in
             zip([load_warm(RUNS / f) for f in WARM_FILES], WARM_X)]
@@ -83,13 +85,13 @@ def main():
                    record_path=args.record_out, landing=.6,
                    efforts=(6, 20, 20), travel=(1.1, 1.0), low_reach_cap=.80,
                    pitch_limit=args.pitch_limit, open_risers=True,
-                   leg_count=6 if args.ankle_feet else 8,
+                   leg_count=6 if args.ankle_feet else args.leg_count,
                    ankle_feet=args.ankle_feet,
                    tread_gap=.02, counterweight_mass=args.counterweight_mass,
                    **({"foot_friction": args.foot_friction} if args.foot_friction is not None else {}),
                    horizontal_scale=args.horizontal_scale,
                    level_gate=False, contact_gait=True,
-                   arm_gait=not args.ankle_feet,
+                   arm_gait=not args.ankle_feet and args.leg_count == 8,
                    mass_scale=args.mass_scale, servo_kp=args.servo_kp,
                    step_levels=args.step_levels,
                    tail_step_levels=args.tail_step_levels,
