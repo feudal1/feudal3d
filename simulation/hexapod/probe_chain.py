@@ -39,6 +39,8 @@ def main():
     ap.add_argument("--foot-friction", type=float, default=None)
     ap.add_argument("--counterweight-mass", type=float, default=.5)
     ap.add_argument("--hand-paddle", action="store_true")
+    ap.add_argument("--foot-forward", type=float, default=0.)
+    ap.add_argument("--foot-shape", default="sphere", choices=["sphere", "flat", "point"])
     ap.add_argument("--tread", type=float, default=.18)
     ap.add_argument("--rise", type=float, default=.25)
     ap.add_argument("--trace-out", default=None)
@@ -92,6 +94,8 @@ def main():
                    step_levels=args.step_levels,
                    tail_step_levels=args.tail_step_levels,
                    hand_paddle=args.hand_paddle,
+                   foot_forward=args.foot_forward,
+                   foot_shape=args.foot_shape,
                    upper_length=args.leg_upper, lower_length=args.leg_lower,
                    progress_weight=args.progress_weight,
                    video_fps=args.video_fps,

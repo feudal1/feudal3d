@@ -61,7 +61,7 @@ def _capsule_frame(p0, p1, radius):
     return (p0 + p1) / 2, quat, np.array([radius, half, 0.])
 
 
-def xml_model(tread: float, rise: float, steps: int, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), mass_scale: float = 1., open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False, upper_length: float = .175, lower_length: float = LOWER, summit_gait: bool = False, contact_gait: bool = False, rear_home_scale: float = .7, slope_home: bool = False, horizontal_scale: float = 1., foot_forward: float = 0., legs_config=None, tread_gap: float = 0., counterweight_mass: float = 0., pitch_servo: bool = False, hand_paddle: bool = False, ankle_feet: bool = False) -> str:
+def xml_model(tread: float, rise: float, steps: int, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), mass_scale: float = 1., open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False, upper_length: float = .175, lower_length: float = LOWER, summit_gait: bool = False, contact_gait: bool = False, rear_home_scale: float = .7, slope_home: bool = False, horizontal_scale: float = 1., foot_forward: float = 0., legs_config=None, tread_gap: float = 0., counterweight_mass: float = 0., pitch_servo: bool = False, hand_paddle: bool = False, ankle_feet: bool = False, foot_shape: str = 'sphere') -> str:
     if legs_config is None:
         legs_config = leg_layout(6)
     upper = upper_length*horizontal_scale
@@ -109,6 +109,23 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
             if i >= 6 and hand_paddle:
                 contact = (f'<geom name="{contact_name}" type="box" pos="{pos}" '
                            f'size=".026 .015 .011" mass=".05" friction="{foot_friction:.3g} .02 .002" '
+                           f'rgba="{rgba}"/>')
+            elif foot_shape == 'point' and i < 6:
+                # Sleek spheroid foot aligned with the shin: narrow contact
+                # patch that can hook tread edges without ball-wedging.
+                import math as _m
+                dx, dz = leg_lower_horizontal, leg_lower_vertical
+                alpha = _m.atan2(dx, dz)
+                contact = (f'<geom name="{contact_name}" type="ellipsoid" pos="{pos}" '
+                           f'euler="0 {alpha:.5f} 0" size=".016 .016 .034" mass=".05" '
+                           f'friction="{foot_friction:.3g} .02 .002" '
+                           f'rgba="{rgba}"/>')
+            elif foot_shape == 'flat' and i < 6:
+                # Low wide pad: bottom face roughly matches the old sphere's
+                # contact plane; tilts with the shank like any rigid foot.
+                contact = (f'<geom name="{contact_name}" type="box" pos="{fx:.5f} {fy:.5f} {fz-.022:.5f}" '
+                           f'size=".030 .030 .010" mass=".05" '
+                           f'friction="{foot_friction:.3g} .02 .002" '
                            f'rgba="{rgba}"/>')
             else:
                 size = '.038' if i >= 6 else '.032'
@@ -186,7 +203,8 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
 class StairEnv:
     def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), low_reach_cap: float = .40, torque_weight: float = 1., mass_scale: float = 1., pitch_limit: float = .72, open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False, upper_length: float = .175, lower_length: float = LOWER, summit_gait: bool = False, contact_gait: bool = False, rear_home_scale: float = .7, slope_home: bool = False, horizontal_scale: float = 1., step_levels: int = 1, simultaneous_levels: bool = False, foot_forward: float = 0., leg_count: int = 6, tread_gap: float = 0., counterweight_mass: float = 0., counterweight_x: float = 0., upper_leg_z: float = .08, upper_leg_x: float = .118, arm_upper_length: float = .22, arm_lower_length: float = .42, level_gate: bool = True, arm_gait: bool = False, pitch_servo: bool = False, progress_weight: float = 1., tail_step_levels: int = 0, hand_paddle: bool = False, video_fps: float = 30., ankle_feet: bool = False,
         video_width: int = 640, video_height: int = 720, video_views: int = 2,
-        penetration_penalty: float = 0.):
+        penetration_penalty: float = 0., foot_shape: str = 'sphere'):
+        self.foot_shape = foot_shape if foot_shape in ('sphere', 'flat', 'point') else 'sphere'
         self.ankle_feet = bool(ankle_feet)
         if self.ankle_feet:
             leg_count = 6
@@ -204,7 +222,7 @@ class StairEnv:
             raise ValueError('counterweight mass must be nonnegative and x must be within +/-0.14 m')
         self.counterweight_mass = float(counterweight_mass)
         self.counterweight_target = float(counterweight_x)
-        self.model = mujoco.MjModel.from_xml_string(xml_model(tread, rise, steps, landing, efforts, travel, mass_scale, open_risers, foot_friction, servo_kp, hook_feet, upper_length, lower_length, summit_gait, horizontal_scale=horizontal_scale, foot_forward=foot_forward, legs_config=self.leg_config, tread_gap=tread_gap, counterweight_mass=counterweight_mass, pitch_servo=pitch_servo, hand_paddle=hand_paddle, ankle_feet=self.ankle_feet))
+        self.model = mujoco.MjModel.from_xml_string(xml_model(tread, rise, steps, landing, efforts, travel, mass_scale, open_risers, foot_friction, servo_kp, hook_feet, upper_length, lower_length, summit_gait, horizontal_scale=horizontal_scale, foot_forward=foot_forward, legs_config=self.leg_config, tread_gap=tread_gap, counterweight_mass=counterweight_mass, pitch_servo=pitch_servo, hand_paddle=hand_paddle, ankle_feet=self.ankle_feet, foot_shape=self.foot_shape))
         self.initial_body_z = BODY_Z - (lower_length-LOWER)*LOWER_VERTICAL/LOWER
         self.upper_length, self.lower_length = upper_length, lower_length
         self.horizontal_scale = horizontal_scale
@@ -279,6 +297,38 @@ class StairEnv:
         self.all_contact_ids = np.concatenate((self.foot_ids, self.hand_ids))
         self.gait_feet_ids = self.all_contact_ids if self.arm_gait else self.foot_ids
         self.contact_radii = np.array([float(self.model.geom_size[g][0]) for g in self.gait_feet_ids])
+        # Link-penetration probe: every non-end-effector geom (leg/arm links,
+        # chassis, joint covers) is sampled as center + capsule endpoints and
+        # checked against stair slab AABBs. End-effectors are covered by the
+        # dedicated contact-radius metric above.
+        _skip_prefix = ('step', 'ground', 'foot', 'hand', 'toe', 'pad', 'cam')
+        link_ids, link_rads, link_hls = [], [], []
+        for gid in range(self.model.ngeom):
+            gname = mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_GEOM, gid) or ''
+            if gname.startswith(_skip_prefix):
+                continue
+            gtype = int(self.model.geom_type[gid])
+            gsize = self.model.geom_size[gid]
+            if gtype == 3:      # capsule: radius + half-length along local z
+                link_ids.append(gid); link_rads.append(float(gsize[0])); link_hls.append(float(gsize[1]))
+            elif gtype == 2:    # sphere
+                link_ids.append(gid); link_rads.append(float(gsize[0])); link_hls.append(0.)
+            elif gtype == 4:    # ellipsoid
+                link_ids.append(gid); link_rads.append(float(np.max(gsize[:3]))); link_hls.append(0.)
+            elif gtype == 6:    # box: half-diagonal bound
+                link_ids.append(gid); link_rads.append(float(np.linalg.norm(gsize[:3]))); link_hls.append(0.)
+            elif gtype == 5:    # cylinder
+                link_ids.append(gid); link_rads.append(float(np.hypot(gsize[0], gsize[1]))); link_hls.append(0.)
+            else:
+                continue
+            # Skip oversized geoms (chassis shell, counterweight rail): a
+            # bounding-sphere approx on a ~20cm body panel would report
+            # constant false penetration while climbing.
+            if link_rads[-1] > .08:
+                link_ids.pop(); link_rads.pop(); link_hls.pop()
+        self._link_ids = np.array(link_ids, dtype=int)
+        self._link_rads = np.array(link_rads)
+        self._link_hls = np.array(link_hls)
         # Hook toes share the leg's support accounting; one leg stays one support.
         self.leg_of_geom = {int(g): i for i, g in enumerate(self.foot_ids)}
         self.support_ids = set(int(g) for g in self.foot_ids)
@@ -458,7 +508,17 @@ class StairEnv:
         max_hand_contacts = 0
         max_foot_proximity = 0.
         max_penetration = 0.
+        max_link_penetration = 0.
         slab_thick = min(.02, self.rise) if self.open_risers else None
+        link_slabs = None
+        if terrain and len(self._link_ids):
+            _si = np.arange(self.steps)
+            _xa = _si * self.step_spacing
+            _xb = _xa + self.tread
+            _xb[-1] += self.landing
+            _zt = (_si + 1) * self.rise
+            _zb = _zt - (slab_thick if slab_thick else _zt)
+            link_slabs = np.stack((_xa, _xb, _zb, _zt), axis=1)
         success_hold = 0.
         max_success_hold = 0.
         supported = {}
@@ -598,6 +658,30 @@ class StairEnv:
                     max_success_hold = max(max_success_hold, success_hold)
                 else:
                     success_hold = 0.
+            if link_slabs is not None and k % 50 == 0:
+                # Link-vs-slab penetration: sample each link geom at its
+                # center and capsule endpoints, measure point-to-AABB distance
+                # minus the geom radius. Conservative (discrete samples) but
+                # cheap enough to run inside CEM rollouts.
+                pos = self.data.geom_xpos[self._link_ids]
+                zax = self.data.geom_xmat[self._link_ids][:, [2, 5, 8]]
+                pts = np.concatenate((pos,
+                                      pos + zax * self._link_hls[:, None],
+                                      pos - zax * self._link_hls[:, None]))
+                r = np.tile(self._link_rads, 3)
+                xa = link_slabs[:, 0][None, :]
+                xb = link_slabs[:, 1][None, :]
+                zb = link_slabs[:, 2][None, :]
+                zt = link_slabs[:, 3][None, :]
+                cx = np.clip(pts[:, 0:1], xa, xb)
+                cy = np.clip(pts[:, 1:2], -1.2, 1.2)
+                cz = np.clip(pts[:, 2:3], zb, zt)
+                dist = np.sqrt((pts[:, 0:1]-cx)**2 + (pts[:, 1:2]-cy)**2
+                               + (pts[:, 2:3]-cz)**2)
+                dmin = dist.min(axis=1).reshape(3, -1).min(axis=0)
+                link_pen = float(np.max(self._link_rads - dmin))
+                if link_pen > max_link_penetration:
+                    max_link_penetration = link_pen
             if trace is not None and terrain and k % 334 == 0:
                 frame_rotation = np.empty(9)
                 mujoco.mju_quat2Mat(frame_rotation, self.data.qpos[self.base+3:self.base+7])
@@ -677,10 +761,10 @@ class StairEnv:
             # farms free progress_m without climbing.
             expected_z = min(max(max_gated_x, 0.)/self.step_spacing, self.steps)*self.rise
             score -= 2.*max(0., expected_z - z - .5)
-            score -= self.penetration_penalty*max_penetration
+            score -= self.penetration_penalty*(max_penetration + max_link_penetration)
         if terrain and (self.summit_gait or len(params) > len(TERRAIN_NAMES)):
             score += 1.2*max_support_potential + .8*sum(self.top_supports().values())/self.leg_count + self.progress_weight*.5*(x-start_x) - (2 if fallen else 0)
-        info = {"progress_m": round(x-start_x, 3), "peak_progress_m": round(max_base_x-start_x, 3), "peak_climb_m": round(max_gated_x-start_x, 3), "base_height_m": round(z, 3), "pitch_rad": round(pitch, 3), "roll_rad": round(roll, 3), "max_supported_step": int(max_supported_step), "max_feet_on_steps": int(max_feet_on_steps), "max_foot_contacts": int(max_foot_contacts), "max_hand_contacts": int(max_hand_contacts), "max_foot_proximity": round(max_foot_proximity, 3), "max_penetration_m": round(max_penetration, 4), "success": bool(max_success_hold >= 3. and not fallen), "top_support_hold_s": round(max_success_hold, 3), "lateral_m": round(float(self.data.qpos[self.base+1]), 3), "support_potential": round(max_support_potential, 3), "sim_seconds": round(time_used, 2), "fallen": bool(fallen)}
+        info = {"progress_m": round(x-start_x, 3), "peak_progress_m": round(max_base_x-start_x, 3), "peak_climb_m": round(max_gated_x-start_x, 3), "base_height_m": round(z, 3), "pitch_rad": round(pitch, 3), "roll_rad": round(roll, 3), "max_supported_step": int(max_supported_step), "max_feet_on_steps": int(max_feet_on_steps), "max_foot_contacts": int(max_foot_contacts), "max_hand_contacts": int(max_hand_contacts), "max_foot_proximity": round(max_foot_proximity, 3), "max_penetration_m": round(max_penetration, 4), "max_link_penetration_m": round(max_link_penetration, 4), "success": bool(max_success_hold >= 3. and not fallen), "top_support_hold_s": round(max_success_hold, 3), "lateral_m": round(float(self.data.qpos[self.base+1]), 3), "support_potential": round(max_support_potential, 3), "sim_seconds": round(time_used, 2), "fallen": bool(fallen)}
         if terrain:
             info["force_mean_Nm"] = round(float(force_mean.max()), 2)
             info["force_peak_Nm"] = round(float(force_peak.max()), 2)
