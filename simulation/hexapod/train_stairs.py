@@ -61,6 +61,26 @@ def _capsule_frame(p0, p1, radius):
     return (p0 + p1) / 2, quat, np.array([radius, half, 0.])
 
 
+def _hull2d(points):
+    """Monotonic-chain convex hull of (x, y) points; returns hull vertices."""
+    pts = sorted(set(points))
+    if len(pts) <= 2:
+        return pts
+    def cross(o, a, b):
+        return (a[0]-o[0])*(b[1]-o[1]) - (a[1]-o[1])*(b[0]-o[0])
+    lower = []
+    for p in pts:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    upper = []
+    for p in reversed(pts):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    return lower[:-1] + upper[:-1]
+
+
 def xml_model(tread: float, rise: float, steps: int, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), mass_scale: float = 1., open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False, upper_length: float = .175, lower_length: float = LOWER, summit_gait: bool = False, contact_gait: bool = False, rear_home_scale: float = .7, slope_home: bool = False, horizontal_scale: float = 1., foot_forward: float = 0., legs_config=None, tread_gap: float = 0., counterweight_mass: float = 0., pitch_servo: bool = False, hand_paddle: bool = False, ankle_feet: bool = False, foot_shape: str = 'sphere') -> str:
     if legs_config is None:
         legs_config = leg_layout(6)
@@ -333,6 +353,8 @@ class StairEnv:
         self._link_ids = np.array(link_ids, dtype=int)
         self._link_rads = np.array(link_rads)
         self._link_hls = np.array(link_hls)
+        self._geom_names = [mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_GEOM, g) or ''
+                            for g in range(self.model.ngeom)]
         # Hook toes share the leg's support accounting; one leg stays one support.
         self.leg_of_geom = {int(g): i for i, g in enumerate(self.foot_ids)}
         self.support_ids = set(int(g) for g in self.foot_ids)
@@ -742,6 +764,84 @@ class StairEnv:
                 state = "fall risk" if self.data.qpos[self.base+2] < .1 or max(frame_pitch, frame_roll) > .9 else "moving"
                 draw.text((24, 20), f"MuJoCo  |  tread {self.tread*1000:.0f} mm  |  rise {self.rise*1000:.0f} mm  |  {self.steps} steps", font=overlay_font, fill=(255, 255, 255), stroke_width=2, stroke_fill=(20, 25, 28))
                 draw.text((24, 50), f"t={t:.1f}s   progress={progress:.2f}m   {state}", font=overlay_font, fill=(255, 255, 255), stroke_width=2, stroke_fill=(20, 25, 28))
+                # Stability inset: top-down support polygon + CoM + per-leg
+                # contact forces. CoM outside the hull = tipping.
+                try:
+                    pw, ph = 216, 196
+                    px0, py0 = self.video_width - pw - 14, 14
+                    draw.rectangle([px0, py0, px0+pw, py0+ph], fill=(18, 24, 30), outline=(90, 110, 130))
+                    wx0, wx1, wy0, wy1 = -.8, 3.4, -1.4, 1.4
+                    def w2p(wx, wy):
+                        return (px0+12+(wx-wx0)/(wx1-wx0)*(pw-24),
+                                py0+12+(wy1-wy)/(wy1-wy0)*(ph-78))
+                    for si in range(self.steps):
+                        xa = si*self.step_spacing
+                        xb = xa+self.tread+(self.landing if si == self.steps-1 else 0.)
+                        shade = 52 + int(120*(si+1)/self.steps)
+                        x_a, y_a = w2p(xa, -1.2); x_b, y_b = w2p(xb, 1.2)
+                        draw.rectangle([min(x_a, x_b), min(y_a, y_b),
+                                        max(x_a, x_b), max(y_a, y_b)],
+                                       fill=(shade//3, shade//2, shade))
+                    # gather robot<->stair/ground contacts with normal force
+                    contacts = []
+                    ef = self.data.efc_force
+                    for ci in range(self.data.ncon):
+                        c = self.data.contact[ci]
+                        n1, n2 = self._geom_names[int(c.geom1)], self._geom_names[int(c.geom2)]
+                        s1 = n1.startswith(('step', 'ground')); s2 = n2.startswith(('step', 'ground'))
+                        if s1 == s2:
+                            continue
+                        robot = n2 if s1 else n1
+                        digit = next((ch for ch in robot if ch.isdigit()), None)
+                        if digit is None:
+                            app = -1
+                        else:
+                            app = int(digit) + (0 if robot.startswith(('foot', 'toe', 'pad')) else 6)
+                        addr = int(c.efc_address)
+                        force = abs(float(ef[addr])) if 0 <= addr < len(ef) else 0.
+                        contacts.append((float(c.pos[0]), float(c.pos[1]),
+                                         min(force, 600.), app))
+                    app_colors = [(120, 230, 140), (240, 220, 110), (240, 150, 110),
+                                  (140, 200, 240), (170, 150, 240), (240, 240, 240),
+                                  (255, 140, 240), (255, 200, 120)]
+                    hull_pts = []
+                    for cx, cy, f, app in contacts:
+                        sx, sy = w2p(cx, cy)
+                        hull_pts.append((cx, cy))
+                        rad = 2. + 5.*math.sqrt(min(f, 300.)/300.)
+                        col = app_colors[app] if 0 <= app < 8 else (150, 150, 150)
+                        draw.ellipse([sx-rad, sy-rad, sx+rad, sy+rad],
+                                     fill=col, outline=(10, 12, 14))
+                    if len(hull_pts) >= 3:
+                        hull = _hull2d(hull_pts)
+                        draw.polygon([w2p(hx, hy) for hx, hy in hull],
+                                     outline=(235, 235, 235))
+                    com = self.data.subtree_com[0]
+                    com_sx, com_sy = w2p(float(com[0]), float(com[1]))
+                    body_sx, body_sy = w2p(float(self.data.qpos[self.base]),
+                                           float(self.data.qpos[self.base+1]))
+                    draw.rectangle([body_sx-3, body_sy-3, body_sx+3, body_sy+3],
+                                   outline=(255, 255, 255), width=2)
+                    draw.ellipse([com_sx-5, com_sy-5, com_sx+5, com_sy+5],
+                                 fill=(255, 60, 220), outline=(20, 10, 16), width=2)
+                    # per-appendage force bars along panel bottom
+                    forces = [0.]*8
+                    for _, _, f, app in contacts:
+                        if 0 <= app < 8:
+                            forces[app] += f
+                    fmax = max(forces) or 1.
+                    bar_y = py0 + ph - 40
+                    for ai, fv in enumerate(forces):
+                        bx = px0 + 14 + ai*24
+                        bh = min(34., 34.*fv/fmax)
+                        draw.rectangle([bx, bar_y+34-bh, bx+16, bar_y+34],
+                                       fill=app_colors[ai])
+                    draw.text((px0+10, py0+ph-64),
+                              f"CoM ({com[0]:.2f},{com[1]:.2f}) z={com[2]:.2f}  sup={len(contacts)}  F={sum(f for _,_,f,_ in contacts):.0f}N",
+                              font=overlay_font, fill=(255, 255, 255),
+                              stroke_width=1, stroke_fill=(10, 12, 14))
+                except Exception:
+                    pass
                 frame = np.asarray(image)
                 writer.send(np.ascontiguousarray(frame).tobytes())
             if self.viewer:
