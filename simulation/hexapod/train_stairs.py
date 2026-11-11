@@ -509,6 +509,12 @@ class StairEnv:
         max_foot_proximity = 0.
         max_penetration = 0.
         max_link_penetration = 0.
+        # Penetration observed while the candidate tail expert controls (all
+        # warm thresholds passed). Warm replays are frozen trajectories shared
+        # by every candidate, so penalizing their penetration gives CEM no
+        # selection gradient — only tail-controlled penetration is trainable.
+        max_penetration_tail = 0.
+        max_link_penetration_tail = 0.
         slab_thick = min(.02, self.rise) if self.open_risers else None
         link_slabs = None
         if terrain and len(self._link_ids):
@@ -622,6 +628,8 @@ class StairEnv:
                         pen = rad-math.sqrt(gx*gx+gy*gy+gz*gz)
                         if pen > max_penetration:
                             max_penetration = pen
+                        if active == len(warm_segments) and pen > max_penetration_tail:
+                            max_penetration_tail = pen
                 levels = foot_levels
                 # Keep climb-level progress comparable across six- and
                 # eight-leg morphologies; three loaded feet define a support
@@ -682,6 +690,8 @@ class StairEnv:
                 link_pen = float(np.max(self._link_rads - dmin))
                 if link_pen > max_link_penetration:
                     max_link_penetration = link_pen
+                if active == len(warm_segments) and link_pen > max_link_penetration_tail:
+                    max_link_penetration_tail = link_pen
             if trace is not None and terrain and k % 334 == 0:
                 frame_rotation = np.empty(9)
                 mujoco.mju_quat2Mat(frame_rotation, self.data.qpos[self.base+3:self.base+7])
@@ -761,10 +771,10 @@ class StairEnv:
             # farms free progress_m without climbing.
             expected_z = min(max(max_gated_x, 0.)/self.step_spacing, self.steps)*self.rise
             score -= 2.*max(0., expected_z - z - .5)
-            score -= self.penetration_penalty*(max_penetration + max_link_penetration)
+            score -= self.penetration_penalty*(max_penetration_tail + max_link_penetration_tail)
         if terrain and (self.summit_gait or len(params) > len(TERRAIN_NAMES)):
             score += 1.2*max_support_potential + .8*sum(self.top_supports().values())/self.leg_count + self.progress_weight*.5*(x-start_x) - (2 if fallen else 0)
-        info = {"progress_m": round(x-start_x, 3), "peak_progress_m": round(max_base_x-start_x, 3), "peak_climb_m": round(max_gated_x-start_x, 3), "base_height_m": round(z, 3), "pitch_rad": round(pitch, 3), "roll_rad": round(roll, 3), "max_supported_step": int(max_supported_step), "max_feet_on_steps": int(max_feet_on_steps), "max_foot_contacts": int(max_foot_contacts), "max_hand_contacts": int(max_hand_contacts), "max_foot_proximity": round(max_foot_proximity, 3), "max_penetration_m": round(max_penetration, 4), "max_link_penetration_m": round(max_link_penetration, 4), "success": bool(max_success_hold >= 3. and not fallen), "top_support_hold_s": round(max_success_hold, 3), "lateral_m": round(float(self.data.qpos[self.base+1]), 3), "support_potential": round(max_support_potential, 3), "sim_seconds": round(time_used, 2), "fallen": bool(fallen)}
+        info = {"progress_m": round(x-start_x, 3), "peak_progress_m": round(max_base_x-start_x, 3), "peak_climb_m": round(max_gated_x-start_x, 3), "base_height_m": round(z, 3), "pitch_rad": round(pitch, 3), "roll_rad": round(roll, 3), "max_supported_step": int(max_supported_step), "max_feet_on_steps": int(max_feet_on_steps), "max_foot_contacts": int(max_foot_contacts), "max_hand_contacts": int(max_hand_contacts), "max_foot_proximity": round(max_foot_proximity, 3), "max_penetration_m": round(max_penetration, 4), "max_link_penetration_m": round(max_link_penetration, 4), "max_penetration_tail_m": round(max_penetration_tail, 4), "max_link_penetration_tail_m": round(max_link_penetration_tail, 4), "success": bool(max_success_hold >= 3. and not fallen), "top_support_hold_s": round(max_success_hold, 3), "lateral_m": round(float(self.data.qpos[self.base+1]), 3), "support_potential": round(max_support_potential, 3), "sim_seconds": round(time_used, 2), "fallen": bool(fallen)}
         if terrain:
             info["force_mean_Nm"] = round(float(force_mean.max()), 2)
             info["force_peak_Nm"] = round(float(force_peak.max()), 2)
