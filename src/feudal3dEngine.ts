@@ -8,6 +8,7 @@ import {subtractGeometry} from "./feudal3dCsg";
 import { sprocketGeometry, sprocketLoop, sprocketTipRadius, SPROCKET_08B } from "./feudal3dSprocket";
 import type {Feudal3dBodyPick} from "./Feudal3dBodyEditor";
 import * as THREE from "three";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { matchesSheetFeature, resolveSheetHistory, sheetPatternInstances, type SheetHistoryFeature } from './feudal3dSheetFeatures';
 import { appendFeudal3dLog } from "./feudal3dLog";
 import { aabbSizeMm, download3mf, downloadStl as saveStlFile, fileStem3mf, meshFromGeometry, type Mesh3mf } from "./feudal3d3mf";
@@ -69,6 +70,8 @@ export type Feudal3dState = {
   partName: string;
   /** 视图投影：true = 正交（实体建模默认），false = 透视 */
   ortho: boolean;
+  /** 影棚渲染模式：深色背景 + PBR 环境 + 软阴影（展示截图用，默认关） */
+  studio: boolean;
   /** 钣金：板厚 / K 因子 / 折弯角 / 法兰长度 / 内半径 / 展开预览 */
   thickness: number;
   kFactor: number;
@@ -919,6 +922,8 @@ const ORIGIN_PLANE_SIZE = 240;
 const ORIGIN_PLANES = [
   { name: "上视基准面", n: new THREE.Vector3(0, 1, 0), x: new THREE.Vector3(1, 0, 0), y: new THREE.Vector3(0, 0, -1) },
 ];
+/** 默认 CAD 浅色背景（影棚模式切走、切回时用） */
+const CAD_BG = new THREE.Color("#f2f4f8");
 const DEFAULT_CAM: CamState = { tx: 0, ty: 12, tz: 0, yaw: -0.62, pitch: 0.5, dist: 320 };
 const TAP_MOVE_PX = 6; // 点按与拖动的位移阈值（像素）
 const TAP_MOVE_PX_COARSE = 18; // 手指点按的抖动更大，超过这个才当拖动视角
@@ -1379,6 +1384,16 @@ export class Feudal3dEngine {
   private orthoCam: THREE.OrthographicCamera;
   /** 正交投影；实体建模（「实体」工作区 / 特征建模编辑）始终自动开启 */
   private ortho = true;
+  private hemiLight: THREE.HemisphereLight;
+  private keyLight: THREE.DirectionalLight;
+  private fillLight: THREE.DirectionalLight;
+  /** 影棚渲染：深色影棚底 + PBR 环境反射 + ACES 色调映射 + 软阴影，展示/截图用 */
+  private studio = false;
+  private rimLight: THREE.DirectionalLight | null = null;
+  private shadowGround: THREE.Mesh | null = null;
+  private studioBg: THREE.Texture | null = null;
+  private studioEnv: THREE.WebGLRenderTarget | null = null;
+  private studioShadowDirty = true;
   private raycaster = new THREE.Raycaster();
   private canvas: HTMLCanvasElement;
   private resizeOb: ResizeObserver;
@@ -1657,20 +1672,21 @@ export class Feudal3dEngine {
     host.appendChild(this.canvas);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color("#f2f4f8");
+    this.scene.background = CAD_BG;
 
     this.camera = new THREE.PerspectiveCamera(CAM_FOV_DEG, 1, 0.5, 8000);
     this.orthoCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 8000);
     this.applyCam();
 
     // 灯光。视口不画地面网格
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x6b7280, 1.05));
-    const key = new THREE.DirectionalLight(0xffffff, 1.5);
-    key.position.set(140, 240, 160);
-    this.scene.add(key);
-    const fill = new THREE.DirectionalLight(0xffffff, 0.45);
-    fill.position.set(-160, 100, -120);
-    this.scene.add(fill);
+    this.hemiLight = new THREE.HemisphereLight(0xffffff, 0x6b7280, 1.05);
+    this.scene.add(this.hemiLight);
+    this.keyLight = new THREE.DirectionalLight(0xffffff, 1.5);
+    this.keyLight.position.set(140, 240, 160);
+    this.scene.add(this.keyLight);
+    this.fillLight = new THREE.DirectionalLight(0xffffff, 0.45);
+    this.fillLight.position.set(-160, 100, -120);
+    this.scene.add(this.fillLight);
 
     // 草图显示对象（画在面上方一点，关闭深度测试保证可见）
     this.sketchLine = new THREE.LineSegments(
@@ -1971,6 +1987,10 @@ export class Feudal3dEngine {
     this.resize();
 
     this.renderer.setAnimationLoop(this.loop);
+    // 记住上次的影棚渲染开关；#studio 直接进影棚（分享链接可用）
+    try {
+      if (window.localStorage.getItem("feudal3d.studio") === "1" || window.location.hash.includes("studio")) this.setStudio(true);
+    } catch { /* ignore */ }
     // 调试句柄：控制台/测试里可 window.__feudal3d.renderOnce() 手动渲染一帧
     (window as unknown as Record<string, unknown>).__feudal3d = this;
     // 刷新后恢复上次未完成的草图（等一拍让宿主先完成布局）
@@ -5532,6 +5552,7 @@ export class Feudal3dEngine {
   /** 模型结构变了：版本号 +1，并丢掉还没重做的记录（撤销/重做自身除外） */
   private noteFeatureChange() {
     this.featureVersion += 1;
+    this.studioShadowDirty = true;
     if (!this.replayingHistory) this.discardModelRedo();
   }
 
@@ -6529,6 +6550,8 @@ export class Feudal3dEngine {
         else mat.dispose();
       }
     });
+    this.studioBg?.dispose();
+    this.studioEnv?.dispose();
     this.renderer.dispose();
     this.gamepadMark?.remove();
     this.gamepadMark = null;
@@ -10617,6 +10640,112 @@ export class Feudal3dEngine {
     this.emit();
   }
 
+  /** 影棚渲染开关：深色影棚底 + PBR 环境反射 + ACES 色调映射 + 软阴影，适合展示截图 */
+  setStudio(on: boolean) {
+    if (this.studio === on) return;
+    this.studio = on;
+    try { window.localStorage.setItem("feudal3d.studio", on ? "1" : "0"); } catch { /* ignore */ }
+    this.applyStudioLook();
+    this.emit();
+  }
+
+  private applyStudioLook() {
+    if (this.studio) {
+      // 懒创建一次：渐变影棚背景 / PMREM 环境 / 轮廓光 / 影子承接面
+      if (!this.studioBg) this.studioBg = this.makeStudioBgTexture();
+      if (!this.studioEnv) {
+        const pmrem = new THREE.PMREMGenerator(this.renderer);
+        this.studioEnv = pmrem.fromScene(new RoomEnvironment(), 0.04);
+        pmrem.dispose();
+      }
+      if (!this.rimLight) {
+        this.rimLight = new THREE.DirectionalLight(0xbfd4ff, 1.6);
+        this.rimLight.position.set(-120, 200, -180);
+        this.scene.add(this.rimLight);
+      }
+      if (!this.shadowGround) {
+        this.shadowGround = new THREE.Mesh(
+          new THREE.PlaneGeometry(6000, 6000),
+          new THREE.ShadowMaterial({ opacity: 0.42 }),
+        );
+        this.shadowGround.rotation.x = -Math.PI / 2;
+        this.shadowGround.position.y = -0.02;
+        this.shadowGround.receiveShadow = true;
+        this.scene.add(this.shadowGround);
+      }
+      // shadowMap 只开一次，之后用 keyLight.castShadow + 承接面 visible 控制，
+      // 避免反复开关让已编译材质的阴影分支失效
+      if (!this.renderer.shadowMap.enabled) {
+        this.renderer.shadowMap.enabled = true;
+        this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      }
+      const sh = this.keyLight.shadow;
+      sh.mapSize.set(2048, 2048);
+      sh.camera.left = -400;
+      sh.camera.right = 400;
+      sh.camera.top = 400;
+      sh.camera.bottom = -400;
+      sh.camera.near = 10;
+      sh.camera.far = 1200;
+      sh.bias = -0.0006;
+      this.scene.background = this.studioBg;
+      this.scene.environment = this.studioEnv.texture;
+      this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      this.renderer.toneMappingExposure = 1.0;
+      this.hemiLight.color.set(0x93a7c9);
+      this.hemiLight.groundColor.set(0x11141a);
+      this.hemiLight.intensity = 0.55;
+      this.keyLight.intensity = 2.4;
+      this.keyLight.castShadow = true;
+      this.fillLight.color.set(0x9db4e8);
+      this.fillLight.intensity = 0.5;
+      this.rimLight.visible = true;
+      this.shadowGround.visible = true;
+      this.studioShadowDirty = true;
+    } else {
+      this.scene.background = CAD_BG;
+      this.scene.environment = null;
+      this.renderer.toneMapping = THREE.NoToneMapping;
+      this.renderer.toneMappingExposure = 1;
+      this.hemiLight.color.set(0xffffff);
+      this.hemiLight.groundColor.set(0x6b7280);
+      this.hemiLight.intensity = 1.05;
+      this.keyLight.intensity = 1.5;
+      this.keyLight.castShadow = false;
+      this.fillLight.color.set(0xffffff);
+      this.fillLight.intensity = 0.45;
+      if (this.rimLight) this.rimLight.visible = false;
+      if (this.shadowGround) this.shadowGround.visible = false;
+    }
+  }
+
+  /** 影棚背景：竖向深蓝灰渐变（上亮下暗的影棚墙） */
+  private makeStudioBgTexture() {
+    const c = document.createElement("canvas");
+    c.width = 16;
+    c.height = 256;
+    const g = c.getContext("2d")!;
+    const grad = g.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0, "#232833");
+    grad.addColorStop(0.55, "#14171d");
+    grad.addColorStop(1, "#0a0c10");
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 16, 256);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  /** 影棚模式下给场景内所有网格补 castShadow（新几何经 noteFeatureChange 置脏重扫） */
+  private markStudioShadows() {
+    this.scene.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj !== this.shadowGround) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
+  }
+
   private animateCamTo(to: CamState, dur: number) {
     const from = { ...this.cam };
     // yaw 走最短弧
@@ -10711,6 +10840,10 @@ export class Feudal3dEngine {
       if (k >= 1) this.camAnim = null;
     }
     this.applyCam();
+    if (this.studio && this.studioShadowDirty) {
+      this.studioShadowDirty = false;
+      this.markStudioShadows();
+    }
     this.renderer.render(this.scene, this.renderCam());
     this.updateLabelsScreen();
   };
@@ -13344,6 +13477,7 @@ export class Feudal3dEngine {
       workspace: this.workspace,
       partName: this.partName,
       ortho: this.ortho,
+      studio: this.studio,
       thickness: this.sheetThickness,
       kFactor: this.sheetKFactor,
       bendAngle: this.sheetBendAngle,

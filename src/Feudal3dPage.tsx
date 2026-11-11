@@ -78,6 +78,7 @@ const initialState: Feudal3dState = {
   workspace: "solid",
   partName: "",
   ortho: true,
+  studio: false,
   thickness: 2,
   kFactor: 0.5,
   bendAngle: 90,
@@ -1103,7 +1104,11 @@ let closeModelTreeOnLoad = true;
 
 export default function Feudal3dPage() {
   const [captureAssembly, setCaptureAssembly] = useState(false);
-  const [assemblyOpen, setAssemblyOpen] = useState(true); // 默认落在装配页，不是模型页
+  const [assemblyOpen, setAssemblyOpen] = useState(() => {
+    // 默认落在装配页，不是模型页；?view=model 直接进建模页（深链/截图分享可用）
+    const v = new URLSearchParams(window.location.search).get("view");
+    return v !== "model" && v !== "part";
+  });
   const [standaloneMesh, setStandaloneMesh] = useState(() => peekFeudal3dMesh());
   const [recentOnAssembly, setRecentOnAssembly] = useState(false);
   const [purchasedOnAssembly, setPurchasedOnAssembly] = useState(false);
@@ -2087,6 +2092,7 @@ export default function Feudal3dPage() {
       { id: "fit", label: "适应窗口", group: "视图", run: () => eng()?.fitView() },
       { id: "views", label: "视图定向", group: "视图", run: () => window.dispatchEvent(new Event(FEUDAL3D_OPEN_VIEWS)) },
       { id: "proj", label: st.ortho ? "切换到透视" : "切换到正交", group: "视图", run: () => eng()?.setOrtho(!st.ortho) },
+      { id: "studio", label: st.studio ? "关闭影棚渲染" : "影棚渲染", group: "视图", run: () => eng()?.setStudio(!st.studio) },
       { id: "move", label: st.moveMode ? "退出移动" : "移动模式", group: "视图", run: () => eng()?.setMoveMode(!st.moveMode) },
       {
         id: "ghost",
@@ -2155,6 +2161,7 @@ export default function Feudal3dPage() {
     st.sketchIntent,
     st.tool,
     st.ortho,
+    st.studio,
     st.moveMode,
     st.hasSelection,
     st.selectedFaceCount,

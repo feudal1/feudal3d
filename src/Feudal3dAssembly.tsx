@@ -6,6 +6,7 @@ import Feudal3dViewOrientation, { FEUDAL3D_OPEN_VIEWS } from "./Feudal3dViewOrie
 import { standardViewPose, viewPoseFromNormal, type StandardViewId } from "./feudal3dViews";
 import { TrackballControls } from "@react-three/drei";
 import * as THREE from "three";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { swBridgeRequest } from "./swMcpClient";
 import type { ReverseCut, ReverseFeature, ReverseReport } from "./feudal3dReverse";
 import type { Feudal3dLoadSpec } from "./feudal3dEngine";
@@ -1969,6 +1970,40 @@ function OrthoCamera({ active }: { active: boolean }) {
   return null;
 }
 
+/** 装配视图影棚渲染：渐变深色背景 + PMREM 环境反射，关掉时还原浅色 CAD 底 */
+function AssemblyStudioLook({ on }: { on: boolean }) {
+  const gl = useThree(s => s.gl);
+  const scene = useThree(s => s.scene);
+  useEffect(() => {
+    if (!on) return;
+    const c = document.createElement("canvas");
+    c.width = 16;
+    c.height = 256;
+    const g = c.getContext("2d")!;
+    const grad = g.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0, "#232833");
+    grad.addColorStop(0.55, "#14171d");
+    grad.addColorStop(1, "#0a0c10");
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 16, 256);
+    const bg = new THREE.CanvasTexture(c);
+    bg.colorSpace = THREE.SRGBColorSpace;
+    const pmrem = new THREE.PMREMGenerator(gl);
+    const env = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    pmrem.dispose();
+    const prev = scene.background;
+    scene.background = bg;
+    scene.environment = env.texture;
+    return () => {
+      scene.background = prev;
+      scene.environment = null;
+      bg.dispose();
+      env.dispose();
+    };
+  }, [on, gl, scene]);
+  return null;
+}
+
 type MoveGesture = {
   id: string;
   root: THREE.Group;
@@ -3275,6 +3310,14 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const [selectedMateIds, setSelectedMateIds] = useState<Set<string>>(() => new Set());
   const [mateDraft, setMateDraft] = useState<{ type: string; label: string; picks: string[]; faces: MateFacePick[]; dimensionMm?: number } | null>(null);
   const [persp, setPersp] = useState(false);
+  /** 影棚渲染：深色影棚底 + PBR 环境反射 + 轮廓光，与建模页共用同一个开关存储 */
+  const [studio, setStudio] = useState(() => {
+    try { return window.localStorage.getItem("feudal3d.studio") === "1" || window.location.hash.includes("studio"); }
+    catch { return false; }
+  });
+  useEffect(() => {
+    try { window.localStorage.setItem("feudal3d.studio", studio ? "1" : "0"); } catch { /* ignore */ }
+  }, [studio]);
   const [viewAlign, setViewAlign] = useState<AssemblyViewAlign | null>(null);
   const [isolated,setIsolated]=useState<string|null>(null);
   const [treeOpen,setTreeOpen]=useState(false);
@@ -3905,6 +3948,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       { id: "fit", label: "适应窗口", group: "视图", run: () => setFit(f => f + 1) },
       { id: "views", label: "视图定向", group: "视图", run: () => window.dispatchEvent(new Event(FEUDAL3D_OPEN_VIEWS)) },
       { id: "proj", label: persp ? "切换到正交" : "切换到透视", group: "视图", run: () => setPersp(p => !p) },
+      { id: "studio", label: studio ? "关闭影棚渲染" : "影棚渲染", group: "视图", run: () => setStudio(s => !s) },
       { id: "view", label: "查看模式", group: "视图", run: () => { exitMoveMode(); exitMotorMode(); } },
       { id: "move", label: moveMode ? "退出移动" : "移动模式", group: "视图", run: () => { if (moveMode) exitMoveMode(); else enterMoveMode(); } },
       { id: "motor-mode", label: motorMode ? "退出电机" : "电机模式", group: "视图", run: () => { if (motorMode) exitMotorMode(); else enterMotorMode(); } },
@@ -4074,7 +4118,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       });
     }
     return registerFeudal3dGamepadMenu("assembly", actions);
-  }, [persp, moveMode, motorMode, motorPlaying, treeOpen, modelsOpen, busy, history.length, future.length, onClose, selected, multiSelectedIds, ghost, snapshot, root, recentOpen, purchasedOpen, arrayOpen, arrayPartIds, arrayAxis, arraySpacing, arrayCount, mateDraft, mateId, measurePlanes, measurePickLines, measureItems.length, multiSelectMode, isolated, ignoreMateConstraints, moveChannel, mateListComponentId, selectedMateIds, hidden, onCopyModel, onPasteModel, onOpenPart, otherWindows, selfInstance, projectFilePath, sketchTo3dOpen, onToggleSketchTo3d]);
+  }, [persp, studio, moveMode, motorMode, motorPlaying, treeOpen, modelsOpen, busy, history.length, future.length, onClose, selected, multiSelectedIds, ghost, snapshot, root, recentOpen, purchasedOpen, arrayOpen, arrayPartIds, arrayAxis, arraySpacing, arrayCount, mateDraft, mateId, measurePlanes, measurePickLines, measureItems.length, multiSelectMode, isolated, ignoreMateConstraints, moveChannel, mateListComponentId, selectedMateIds, hidden, onCopyModel, onPasteModel, onOpenPart, otherWindows, selfInstance, projectFilePath, sketchTo3dOpen, onToggleSketchTo3d]);
 
   // 接口弹入的项目快照（ZCode POST → server 待办 → Feudal3dPage 轮询 → 这里打开）
   useEffect(() => {
@@ -5355,8 +5399,19 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     <Canvas gl={{ antialias: true, preserveDrawingBuffer: true, logarithmicDepthBuffer: true }} camera={{ position: [2, 2, 2], fov: 42 }} style={{ position: "absolute", inset: 0, touchAction: "none" }}>
       <color attach="background" args={["#edf1f7"]} />
       <OrthoCamera active={!persp} />
-      <hemisphereLight args={["#ffffff", "#667788", 2]} />
-      <directionalLight position={[5, 8, 5]} intensity={2} />
+      <AssemblyStudioLook on={studio} />
+      {studio ? (
+        <>
+          <hemisphereLight args={["#93a7c9", "#11141a", 0.55]} />
+          <directionalLight position={[5, 8, 5]} intensity={3.2} />
+          <directionalLight position={[-6, 9, -7]} intensity={1.6} color="#bfd4ff" />
+        </>
+      ) : (
+        <>
+          <hemisphereLight args={["#ffffff", "#667788", 2]} />
+          <directionalLight position={[5, 8, 5]} intensity={2} />
+        </>
+      )}
       {root && <View root={root} fit={fit} align={viewAlign} selected={highlights} hidden={hidden} ghost={ghost} isolated={isolated} componentNames={snapshot?.components.map(c => ({ id: c.id, name: c.name })) ?? []} facePicks={measurePlanes ? measureItems.flatMap((item, slot) => item.kind === "face" ? [{ ...item.face, slot }] : []) : mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER" ? mateDraft.faces : shownMateFaces} pickFaces={measurePlanes || mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} pickLines={measurePlanes && measurePickLines} lineMarks={measureItems.flatMap((item, slot) => item.kind === "line" ? [{ ...item.line, slot }] : [])} moveMode={moveMode && !mateDraft && !busy && !measurePlanes} moveTargetId={moveTargetId} moveLockedIds={moveLockedIds} canMove={canMoveComponent} constrainDelta={constrainMoveDelta} onMoveCommit={commitMoveMatrix} onMoveBlocked={() => setMessage("重合配合已锁住贴合方向，不能沿法向把面分开；可以在面上滑动，或绕法向转动")} onSelect={pickComponent} onHiddenChange={setComponentHidden} onGhostChange={setComponentGhost} onPickFace={measurePlanes ? pickMeasurePlane : pickMateFace} focusKey={chosenMate && !mateDraft ? chosenMate.id : ""} focusPoints={shownMateFocus} onCameraOrientation={onCameraOrientation} featureFocus={featureFocus} featureSource={featureSource} />}
       <AssemblyGamepad moveMode={moveMode && !mateDraft && !busy && !measurePlanes} pickFaces={measurePlanes || mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} pickLines={measurePlanes && measurePickLines} onFit={() => setFit(f => f + 1)} onTogglePersp={() => setPersp(p => !p)} onCancel={() => { if (measurePlanes) { setMeasurePlanes(false); setMeasureItems([]); setMessage("已退出测量"); } else if (moveMode) { setMoveMode(false); setMessage("已退出移动模式"); } else if (motorMode) { exitMotorMode(); } }} onHint={setMessage} onSelect={pickComponent} onPickFace={measurePlanes ? pickMeasurePlane : pickMateFace} />
       <MotorSimRunner tickRef={motorTickRef} />
@@ -5449,6 +5504,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
               { id: "fit", section: "视图", label: "适应窗口", run: () => setFit(f => f + 1) },
               { id: "views", section: "视图", label: "视图定向", title: "空格。前视、上视、等轴测、正视于", run: () => window.dispatchEvent(new Event(FEUDAL3D_OPEN_VIEWS)) },
               { id: "proj", section: "视图", label: persp ? "正交" : "透视", title: persp ? "当前透视投影，点击切换正交" : "当前正交投影，点击切换透视", run: () => setPersp(p => !p) },
+              { id: "studio", section: "视图", label: "影棚渲染", title: "深色影棚渲染：渐变背景 + 环境反射 + 轮廓光，适合展示截图；与建模页共用开关", primary: studio, run: () => setStudio(s => !s) },
               { id: "view", section: "视图", label: "查看模式", title: "默认模式：拖动转视角，滚轮缩放", primary: !moveMode && !motorMode, run: () => { exitMoveMode(); exitMotorMode(); } },
               { id: "move", section: "视图", label: "移动模式", title: "进入后点选可动零件按住拖动，或用右上角 XYZ 按钮精确平移/旋转；青绿色可动、灰色已固定；Esc 退出", primary: moveMode, run: () => { if (moveMode) exitMoveMode(); else enterMoveMode(); } },
               { id: "motor-mode", section: "视图", label: "电机模式", title: "点浮动零件绑定旋转变量并自动运转做仿真；停止后回到原姿态；Esc 退出", primary: motorMode, run: () => { if (motorMode) exitMotorMode(); else enterMotorMode(); } },
