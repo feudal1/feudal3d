@@ -40,7 +40,8 @@ CHAIN_ENV = ["--step-levels", "2", "--tail-step-levels", "5",
              "--trials", "2", "--video-seconds", "1200",
              "--video-fps", "10", "--video-width", "640",
              "--video-height", "368", "--penetration-penalty", "100",
-             "--link-penetration-penalty", "300"]
+             "--link-penetration-penalty", "300",
+             "--stuck-penalty", "0.05"]
 ANKLE_ENV = ["--ankle-feet", "--step-levels", "2",
              "--mass-scale", ".7", "--servo-kp", "60",
              "--leg-upper", ".30", "--leg-lower", ".55",
