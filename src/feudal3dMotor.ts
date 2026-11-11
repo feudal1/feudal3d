@@ -14,6 +14,8 @@ export type AssemblyMotor = {
   axis: MotorAxis;
   /** 度。0 = baseTransformSI */
   angleDeg: number;
+  /** 电机模式自转速度（度/秒）。缺省按 60 */
+  speedDegPerSec?: number;
   baseTransformSI: number[];
 };
 

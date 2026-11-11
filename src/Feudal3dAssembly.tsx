@@ -3015,6 +3015,12 @@ function trackballLook(camera: THREE.Camera, target: THREE.Vector3, dx: number, 
 }
 
 /** 装配视图的手柄：左摇杆绕目标旋转，右摇杆平移，LB/RB 缩放。 */
+/** 电机仿真驱动：挂在 Canvas 里每帧调用 tick，tick 内部只写场景节点不写快照 */
+function MotorSimRunner({ tickRef }: { tickRef: { current: (dt: number) => void } }) {
+  useFrame((_, dt) => tickRef.current(dt));
+  return null;
+}
+
 function AssemblyGamepad({ moveMode, pickFaces, pickLines, onFit, onTogglePersp, onCancel, onHint, onSelect, onPickFace }: {
   moveMode: boolean;
   pickFaces: boolean;
@@ -3331,6 +3337,14 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   /** 移动模式刚写进快照的那份数据：场景节点已手动就位，snapshot 恰好是它时跳过重建（重建会把相机重置回默认视角） */
   const skipRebuildFor = useRef<AssemblySnapshot | null>(null);
   const [moveMode, setMoveMode] = useState(false);
+  /** 电机模式：点浮动零件绑旋转变量，变量按各自速度自转做仿真（只动场景不写快照，停止还原姿态） */
+  const [motorMode, setMotorMode] = useState(false);
+  const [motorPlaying, setMotorPlaying] = useState(false);
+  const motorPlayingRef = useRef(false);
+  /** 仿真中每个旋转变量自提交角度起累计的偏移（度）；每帧从真值快照重算目标角，不累积误差 */
+  const motorOffsets = useRef(new Map<string, number>());
+  const motorStalled = useRef(new Set<string>());
+  const motorTickRef = useRef<(dt: number) => void>(() => {});
   const [recentOpen, setRecentOpen] = useState(initialRecentOpen);
   const [purchasedOpen, setPurchasedOpen] = useState(initialPurchasedOpen);
   const purchasedDirty = useRef(false);
@@ -3804,6 +3818,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   /** 进入/退出移动模式（左上角「观察|移动」、菜单与 Esc 共用） */
   function enterMoveMode() {
     if (moveMode) return;
+    if (motorMode) exitMotorMode();
     setMoveMode(true);
     setMessage("移动模式：青绿色零件可动——点选后按住拖动，或用右上角 XYZ 按钮精确平移/旋转；灰色已固定。Esc 或点「观察」退出");
   }
@@ -3812,6 +3827,62 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     setMoveMode(false);
     setMessage("已退出移动模式");
   }
+  /** 进入/退出电机模式（左上角「观察|移动|电机」、菜单与 Esc 共用）。有电机时自动开始仿真。 */
+  function enterMotorMode() {
+    if (motorMode) return;
+    exitMoveMode();
+    setMotorMode(true);
+    const count = snapshotRef.current?.motors?.length ?? 0;
+    if (count) startMotorSim();
+    else setMessage("电机模式：点浮动零件绑定旋转变量，它会按设定速度自转做仿真；Esc 或点「观察」退出");
+  }
+  function exitMotorMode() {
+    if (!motorMode) return;
+    stopMotorSim();
+    setMotorMode(false);
+    setMessage("已退出电机模式");
+  }
+  function startMotorSim() {
+    if (motorPlayingRef.current) return;
+    motorOffsets.current.clear();
+    motorStalled.current.clear();
+    motorPlayingRef.current = true;
+    setMotorPlaying(true);
+    setMessage("电机仿真运行中：各旋转变量按设定速度自转，停止后零件回到原姿态");
+  }
+  function stopMotorSim() {
+    if (!motorPlayingRef.current) return;
+    motorPlayingRef.current = false;
+    setMotorPlaying(false);
+    motorOffsets.current.clear();
+    motorStalled.current.clear();
+    const cur = snapshotRef.current;
+    if (cur) syncExistingSceneTransforms(cur);
+    setMessage("仿真已停止，零件回到原姿态");
+  }
+  /** 每帧推进各旋转变量：从真值快照算绝对目标角（含铰链四杆求解），只写场景节点不写快照 */
+  function motorTick(dt: number) {
+    if (!motorPlayingRef.current) return;
+    const truth = snapshotRef.current;
+    if (!truth?.motors?.length) return;
+    const step = Math.min(dt, 0.1);
+    let sim: AssemblySnapshot = truth;
+    for (const m of truth.motors) {
+      const speed = m.speedDegPerSec ?? 60;
+      if (!speed) continue;
+      const offset = (motorOffsets.current.get(m.id) ?? 0) + speed * step;
+      const applied = applyMotorAngle(sim, m, m.angleDeg + offset);
+      if (!applied) {
+        if (!motorStalled.current.has(m.id)) { motorStalled.current.add(m.id); setMessage(`电机「${m.name}」到极限转不动，已停住`); }
+        continue;
+      }
+      motorStalled.current.delete(m.id);
+      motorOffsets.current.set(m.id, offset);
+      sim = { ...applied.snapshot, motors: (applied.snapshot.motors ?? []).map(x => x.id === m.id ? applied.motor : x) };
+    }
+    if (sim !== truth) syncExistingSceneTransforms(sim);
+  }
+  motorTickRef.current = motorTick;
   /** 进入/退出测量（K 键与菜单共用） */
   function toggleMeasurePlanes() {
     if (measurePlanes) { setMeasurePlanes(false); setMeasureItems([]); setMessage("已退出测量"); }
@@ -3826,14 +3897,17 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     if (mateListComponentId) { setMateListComponentId(""); setComponentMateQuery(""); setSelectedMateIds(new Set()); return true; }
     if (mateId) { setMateId(""); return true; }
     if (multiSelectMode) { setMultiSelectMode(false); return true; }
+    if (motorMode) { exitMotorMode(); return true; }
     return false;
-  }), [purchasedOpen, recentOpen, arrayOpen, mateDraft, measurePlanes, mateListComponentId, mateId, multiSelectMode]);
+  }), [purchasedOpen, recentOpen, arrayOpen, mateDraft, measurePlanes, mateListComponentId, mateId, multiSelectMode, motorMode]);
   useEffect(() => {
     const actions: Feudal3dGamepadMenuAction[] = [
       { id: "fit", label: "适应窗口", group: "视图", run: () => setFit(f => f + 1) },
       { id: "views", label: "视图定向", group: "视图", run: () => window.dispatchEvent(new Event(FEUDAL3D_OPEN_VIEWS)) },
       { id: "proj", label: persp ? "切换到正交" : "切换到透视", group: "视图", run: () => setPersp(p => !p) },
+      { id: "view", label: "查看模式", group: "视图", run: () => { exitMoveMode(); exitMotorMode(); } },
       { id: "move", label: moveMode ? "退出移动" : "移动模式", group: "视图", run: () => { if (moveMode) exitMoveMode(); else enterMoveMode(); } },
+      { id: "motor-mode", label: motorMode ? "退出电机" : "电机模式", group: "视图", run: () => { if (motorMode) exitMotorMode(); else enterMotorMode(); } },
       { id: "ghost", label: ghostIds().length && ghostIds().every(id => ghost.has(id)) ? "取消透明" : "透明所选", group: "视图", disabled: ghostIds().length === 0, run: () => toggleGhostSelected() },
       { id: "ghost-clear", label: "恢复全部实体", group: "视图", disabled: ghost.size === 0, run: () => { setGhost(new Set()); setMessage("已恢复全部实体"); } },
       { id: "export-3mf", label: "导出 3MF", group: "文件", disabled: !root, run: () => exportAssembly3mf() },
@@ -3870,6 +3944,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       { id: "mate", label: mateDraft ? "取消新建配合" : "新建配合", group: "配合", disabled: busy || !snapshot?.components.some(c => !c.assembly), run: () => { if (mateDraft) cancelCreateMate(); else beginCreateMate(); } },
       { id: "measure", label: measurePlanes ? "完成测量" : "测量", group: "配合", disabled: !root || busy, run: () => toggleMeasurePlanes() },
       { id: "gap", label: "测量间距", group: "配合", disabled: busy || multiSelectedIds.size !== 2 || !root, run: () => { void measureSelectedDistance(); } },
+      { id: "motor-run", label: motorPlaying ? "停止电机仿真" : "运行电机仿真", group: "电机", disabled: !(snapshot?.motors?.length ?? 0), run: () => { if (motorPlaying) stopMotorSim(); else startMotorSim(); } },
     ];
     if (measurePlanes) {
       actions.push({ id: "measure-lines", label: measurePickLines ? "关闭选线" : "开启选线", group: "配合", run: () => { setMeasurePickLines(on => { const next = !on; setMessage(next ? "选线已开：点模型会选最近的边线" : "选线已关：点模型会选面，圆柱面显示直径"); return next; }); } });
@@ -3999,7 +4074,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       });
     }
     return registerFeudal3dGamepadMenu("assembly", actions);
-  }, [persp, moveMode, treeOpen, modelsOpen, busy, history.length, future.length, onClose, selected, multiSelectedIds, ghost, snapshot, root, recentOpen, purchasedOpen, arrayOpen, arrayPartIds, arrayAxis, arraySpacing, arrayCount, mateDraft, mateId, measurePlanes, measurePickLines, measureItems.length, multiSelectMode, isolated, ignoreMateConstraints, moveChannel, mateListComponentId, selectedMateIds, hidden, onCopyModel, onPasteModel, onOpenPart, otherWindows, selfInstance, projectFilePath, sketchTo3dOpen, onToggleSketchTo3d]);
+  }, [persp, moveMode, motorMode, motorPlaying, treeOpen, modelsOpen, busy, history.length, future.length, onClose, selected, multiSelectedIds, ghost, snapshot, root, recentOpen, purchasedOpen, arrayOpen, arrayPartIds, arrayAxis, arraySpacing, arrayCount, mateDraft, mateId, measurePlanes, measurePickLines, measureItems.length, multiSelectMode, isolated, ignoreMateConstraints, moveChannel, mateListComponentId, selectedMateIds, hidden, onCopyModel, onPasteModel, onOpenPart, otherWindows, selfInstance, projectFilePath, sketchTo3dOpen, onToggleSketchTo3d]);
 
   // 接口弹入的项目快照（ZCode POST → server 待办 → Feudal3dPage 轮询 → 这里打开）
   useEffect(() => {
@@ -4065,6 +4140,8 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     setMateListComponentId("");
     setComponentMateQuery("");
     setMoveMode(false);
+    stopMotorSim();
+    setMotorMode(false);
     setFeatureFocus(null);
     setEntityMenu(null);
     setInterferenceReport(null);
@@ -4114,6 +4191,8 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       setMateListComponentId("");
       setComponentMateQuery("");
       setMoveMode(false);
+      stopMotorSim();
+      setMotorMode(false);
       setRecentOpen(false);
       setMessage(`已新建项目「${name}」，并记为最近项目：${saved.path}`);
     } catch (e) { setMessage(String(e)); }
@@ -4248,6 +4327,8 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     const parts = snapshot.components.filter(c => !c.assembly);
     if (parts.length < 2) { setMessage("至少需要两个零件才能新建配合"); return; }
     setMoveMode(false); // 配合选面/选件与移动拖拽冲突，先退出移动模式
+    stopMotorSim();
+    setMotorMode(false);
     setMultiSelectMode(false);
     setMultiSelectedIds(new Set());
     setMateDraft({ type: "", label: "", picks: [], faces: [] });
@@ -4346,6 +4427,19 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       const comp = snapshot.components.find(c => c.id === target);
       if (comp && picked && target !== id) setMessage(`「${picked.name}」在子装配「${comp.name}」内，使用右上角 XYZ 按钮精确平移或旋转该子装配`);
       else if (target !== selected) setMessage(`已选中「${comp?.name ?? target}」，可使用右上角 XYZ 按钮精确平移或旋转`);
+      return;
+    }
+    if (motorMode) {
+      if (!id) { setSelected(""); setMateId(""); return; }
+      const comp = snapshot?.components.find(c => c.id === id);
+      if (!comp) return;
+      setSelected(id);
+      setMateId("");
+      const existing = (snapshot?.motors ?? []).find(m => m.componentId === id);
+      if (existing) { setMessage(`「${comp.name}」已绑旋转变量「${existing.name}」，可在右侧面板调速度和角度`); return; }
+      if (comp.fixed) { setMessage("固定件没有转动自由度，不能绑电机"); return; }
+      if (comp.suppressed || comp.hidden) { setMessage("已压缩或隐藏的零件不能绑电机"); return; }
+      void bindMotor(id);
       return;
     }
     if (multiSelectMode && !mateDraft) {
@@ -4679,6 +4773,16 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [moveMode]);
+  // 电机模式：Esc 退出（仿真停止、姿态还原）
+  useEffect(() => {
+    if (!motorMode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.repeat) return;
+      exitMotorMode();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [motorMode]);
   // K：进入/退出测量。配合草稿或弹窗开着时不进入，避免打断当前操作
   useEffect(() => {
     if (!root || busy) return;
@@ -4886,11 +4990,22 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       componentId,
       axis,
       angleDeg: 0,
+      speedDegPerSec: 60,
       baseTransformSI: [...(comp.transformSI ?? IDENTITY_SI)],
     };
     await commitAssembly(
       { ...cur, motors: [...(cur.motors ?? []), motor] },
-      `已把「${comp.name}」绑到旋转变量「${motor.name}」。0° 是现在的姿态，改角度就绕${axis.toUpperCase()}转。`,
+      `已把「${comp.name}」绑到旋转变量「${motor.name}」。0° 是现在的姿态，改角度就绕${axis.toUpperCase()}转；电机模式下按 60°/s 自转。`,
+    );
+    if (motorMode) startMotorSim();
+  }
+  async function setMotorSpeed(motor: AssemblyMotor, speedDegPerSec: number) {
+    const cur = snapshotRef.current;
+    if (!cur) return;
+    if (!Number.isFinite(speedDegPerSec)) { setMessage("请输入有效的速度"); return; }
+    await commitAssembly(
+      { ...cur, motors: (cur.motors ?? []).map(m => m.id === motor.id ? { ...m, speedDegPerSec } : m) },
+      `电机「${motor.name}」速度 = ${speedDegPerSec}°/s`,
     );
   }
   async function unbindMotor(motorId: string) {
@@ -5243,7 +5358,8 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       <hemisphereLight args={["#ffffff", "#667788", 2]} />
       <directionalLight position={[5, 8, 5]} intensity={2} />
       {root && <View root={root} fit={fit} align={viewAlign} selected={highlights} hidden={hidden} ghost={ghost} isolated={isolated} componentNames={snapshot?.components.map(c => ({ id: c.id, name: c.name })) ?? []} facePicks={measurePlanes ? measureItems.flatMap((item, slot) => item.kind === "face" ? [{ ...item.face, slot }] : []) : mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER" ? mateDraft.faces : shownMateFaces} pickFaces={measurePlanes || mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} pickLines={measurePlanes && measurePickLines} lineMarks={measureItems.flatMap((item, slot) => item.kind === "line" ? [{ ...item.line, slot }] : [])} moveMode={moveMode && !mateDraft && !busy && !measurePlanes} moveTargetId={moveTargetId} moveLockedIds={moveLockedIds} canMove={canMoveComponent} constrainDelta={constrainMoveDelta} onMoveCommit={commitMoveMatrix} onMoveBlocked={() => setMessage("重合配合已锁住贴合方向，不能沿法向把面分开；可以在面上滑动，或绕法向转动")} onSelect={pickComponent} onHiddenChange={setComponentHidden} onGhostChange={setComponentGhost} onPickFace={measurePlanes ? pickMeasurePlane : pickMateFace} focusKey={chosenMate && !mateDraft ? chosenMate.id : ""} focusPoints={shownMateFocus} onCameraOrientation={onCameraOrientation} featureFocus={featureFocus} featureSource={featureSource} />}
-      <AssemblyGamepad moveMode={moveMode && !mateDraft && !busy && !measurePlanes} pickFaces={measurePlanes || mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} pickLines={measurePlanes && measurePickLines} onFit={() => setFit(f => f + 1)} onTogglePersp={() => setPersp(p => !p)} onCancel={() => { if (measurePlanes) { setMeasurePlanes(false); setMeasureItems([]); setMessage("已退出测量"); } else if (moveMode) { setMoveMode(false); setMessage("已退出移动模式"); } }} onHint={setMessage} onSelect={pickComponent} onPickFace={measurePlanes ? pickMeasurePlane : pickMateFace} />
+      <AssemblyGamepad moveMode={moveMode && !mateDraft && !busy && !measurePlanes} pickFaces={measurePlanes || mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} pickLines={measurePlanes && measurePickLines} onFit={() => setFit(f => f + 1)} onTogglePersp={() => setPersp(p => !p)} onCancel={() => { if (measurePlanes) { setMeasurePlanes(false); setMeasureItems([]); setMessage("已退出测量"); } else if (moveMode) { setMoveMode(false); setMessage("已退出移动模式"); } else if (motorMode) { exitMotorMode(); } }} onHint={setMessage} onSelect={pickComponent} onPickFace={measurePlanes ? pickMeasurePlane : pickMateFace} />
+      <MotorSimRunner tickRef={motorTickRef} />
     </Canvas>
     <Feudal3dViewOrientation suspended={recentOpen || arrayOpen || asmShot} onPick={applyAssemblyView} />
     <Feudal3dGamepadCrosshair />
@@ -5286,9 +5402,11 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     <div style={hintChipStyle}>
       <div style={{ pointerEvents: "auto", alignSelf: "flex-start", display: "flex", alignItems: "center", gap: 6 }}>
           <span style={{ display: "inline-flex" }}>
-            <button type="button" title="观察模式：拖动转视角，滚轮缩放" style={{ ...(!moveMode ? miniPrimaryBtnStyle : miniBtnStyle), borderRadius: "7px 0 0 7px", borderRight: "none" }} onClick={exitMoveMode}>观察</button>
-            <button type="button" title="移动模式：点选可动零件后按住拖动，或用右上角 XYZ 按钮精确平移/旋转；青绿可动、灰色固定；Esc 退出" style={{ ...(moveMode ? miniPrimaryBtnStyle : miniBtnStyle), borderRadius: "0 7px 7px 0" }} onClick={enterMoveMode}>移动</button>
+            <button type="button" title="查看模式：拖动转视角，滚轮缩放" style={{ ...(!moveMode && !motorMode ? miniPrimaryBtnStyle : miniBtnStyle), borderRadius: "7px 0 0 7px", borderRight: "none" }} onClick={() => { exitMoveMode(); exitMotorMode(); }}>观察</button>
+            <button type="button" title="移动模式：点选可动零件后按住拖动，或用右上角 XYZ 按钮精确平移/旋转；青绿可动、灰色固定；Esc 退出" style={{ ...(moveMode ? miniPrimaryBtnStyle : miniBtnStyle), borderRadius: 0, borderRight: "none" }} onClick={enterMoveMode}>移动</button>
+            <button type="button" title="电机模式：点浮动零件绑定旋转变量，它按设定速度自转做仿真；铰链机构会跟着走；停止后回到原姿态；Esc 退出" style={{ ...(motorMode ? miniPrimaryBtnStyle : miniBtnStyle), borderRadius: "0 7px 7px 0" }} onClick={enterMotorMode}>电机</button>
           </span>
+          {motorMode ? <button type="button" title="运行/停止电机仿真；停止后零件回到原姿态" style={motorPlaying ? miniPrimaryBtnStyle : miniBtnStyle} disabled={!(snapshot?.motors?.length ?? 0)} onClick={() => { if (motorPlaying) stopMotorSim(); else startMotorSim(); }}>{motorPlaying ? "停止仿真" : "运行仿真"}</button> : null}
           <Feudal3dOverflowMenu
             label="更多"
             title="项目 / 模型 / 视图 / 配合"
@@ -5331,7 +5449,9 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
               { id: "fit", section: "视图", label: "适应窗口", run: () => setFit(f => f + 1) },
               { id: "views", section: "视图", label: "视图定向", title: "空格。前视、上视、等轴测、正视于", run: () => window.dispatchEvent(new Event(FEUDAL3D_OPEN_VIEWS)) },
               { id: "proj", section: "视图", label: persp ? "正交" : "透视", title: persp ? "当前透视投影，点击切换正交" : "当前正交投影，点击切换透视", run: () => setPersp(p => !p) },
-              { id: "move", section: "视图", label: moveMode ? "退出移动模式" : "移动模式", title: "进入后点选可动零件按住拖动，或用右上角 XYZ 按钮精确平移/旋转；青绿色可动、灰色已固定；Esc 退出", primary: moveMode, run: () => { if (moveMode) exitMoveMode(); else enterMoveMode(); } },
+              { id: "view", section: "视图", label: "查看模式", title: "默认模式：拖动转视角，滚轮缩放", primary: !moveMode && !motorMode, run: () => { exitMoveMode(); exitMotorMode(); } },
+              { id: "move", section: "视图", label: "移动模式", title: "进入后点选可动零件按住拖动，或用右上角 XYZ 按钮精确平移/旋转；青绿色可动、灰色已固定；Esc 退出", primary: moveMode, run: () => { if (moveMode) exitMoveMode(); else enterMoveMode(); } },
+              { id: "motor-mode", section: "视图", label: "电机模式", title: "点浮动零件绑定旋转变量并自动运转做仿真；停止后回到原姿态；Esc 退出", primary: motorMode, run: () => { if (motorMode) exitMotorMode(); else enterMotorMode(); } },
               { id: "ghost", section: "视图", label: ghostIds().length && ghostIds().every(id => ghost.has(id)) ? "取消透明" : "透明所选", title: "把选中的零件或子装配画成半透明，方便看内部；选中子装配会连同下级一起透明，再点一次恢复", disabled: !ghostIds().length, primary: ghostIds().length > 0 && ghostIds().every(id => ghost.has(id)), run: () => toggleGhostSelected() },
               ...(ghost.size ? [{ id: "ghost-clear", section: "视图", label: "恢复全部", title: "取消所有零件的透明", run: () => { setGhost(new Set()); setMessage("已恢复全部实体"); } }] : []),
               { id: "shot", section: "视图", label: "框选截图", run: () => setAsmShot(true) },
@@ -5599,6 +5719,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
           return <div style={{ marginTop: 7, paddingTop: 6, borderTop: "1px solid #e5eaf1" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: 4 }}>
               <span style={{ fontSize: 11, fontWeight: 700, flex: 1 }}>电机</span>
+              {(snapshot?.motors?.length ?? 0) ? <button type="button" style={motorPlaying ? compactPrimaryBtn : compactBtn} disabled={busy} title="运行/停止电机仿真；停止后零件回到原姿态" onClick={() => { if (motorPlaying) stopMotorSim(); else startMotorSim(); }}>{motorPlaying ? "停止仿真" : "运行仿真"}</button> : null}
               {partMotors.length ? null : <button type="button" style={compactPrimaryBtn} disabled={busy || component.fixed} title="把这个零件绑到一个旋转变量上。0° 是当前姿态，之后改这个角度就会绕选定轴转；在铰链里会带动整套机构。" onClick={() => { void bindMotor(component.id); }}>绑定旋转变量</button>}
             </div>
             {component.fixed ? <div style={{ fontSize: 10.5, color: "#64748b" }}>固定件不能绑电机。</div> : null}
@@ -5615,6 +5736,12 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
                 <span style={{ fontSize: 10.5 }}>°</span>
                 <button type="button" style={compactPrimaryBtn} disabled={busy} onClick={e => { const input = (e.currentTarget.parentElement?.querySelector("input[type=number]") as HTMLInputElement | null); void setMotorAngle(motor, Number(input?.value)); }}>应用角度</button>
                 <button type="button" style={compactBtn} disabled={busy} onClick={() => { void unbindMotor(motor.id); }}>解除</button>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                <span style={{ fontSize: 10.5 }}>速度</span>
+                <input type="number" step="10" aria-label="电机速度" defaultValue={motor.speedDegPerSec ?? 60} key={`speed:${motor.id}:${motor.speedDegPerSec ?? 60}`} style={{ width: 72, height: 28, font: "inherit", fontSize: 11 }} onKeyDown={e => { if (e.key === "Enter") { void setMotorSpeed(motor, Number((e.target as HTMLInputElement).value)); } }} />
+                <span style={{ fontSize: 10.5 }}>°/s</span>
+                <button type="button" style={compactBtn} disabled={busy} onClick={e => { const row = e.currentTarget.parentElement; const input = (row?.querySelector("input[type=number]") as HTMLInputElement | null); void setMotorSpeed(motor, Number(input?.value)); }}>应用速度</button>
               </div>
               <input type="range" min={-90} max={90} step={1} aria-label="电机转角滑块" defaultValue={motor.angleDeg} key={`range:${motor.id}:${motor.angleDeg}`} onPointerUp={e => { void setMotorAngle(motor, Number((e.target as HTMLInputElement).value)); }} />
             </div>)}
