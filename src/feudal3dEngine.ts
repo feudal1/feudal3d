@@ -917,10 +917,12 @@ const MOVE_SNAP_PX_COARSE = 28;
 
 const BASE_BOX = { w: 150, h: 24, d: 100 };
 
-/** 原点基准面：上视基准面（过原点的水平面），点选后可直接作为草图面（模型为空也能开始建模） */
+/** 原点基准面：上视/前视/右视（过原点），点选后可直接作为草图面（模型为空也能开始建模） */
 const ORIGIN_PLANE_SIZE = 240;
 const ORIGIN_PLANES = [
   { name: "上视基准面", n: new THREE.Vector3(0, 1, 0), x: new THREE.Vector3(1, 0, 0), y: new THREE.Vector3(0, 0, -1) },
+  { name: "前视基准面", n: new THREE.Vector3(0, 0, 1), x: new THREE.Vector3(1, 0, 0), y: new THREE.Vector3(0, 1, 0) },
+  { name: "右视基准面", n: new THREE.Vector3(1, 0, 0), x: new THREE.Vector3(0, 0, -1), y: new THREE.Vector3(0, 1, 0) },
 ];
 /** 默认 CAD 浅色背景（影棚模式切走、切回时用） */
 const CAD_BG = new THREE.Color("#f2f4f8");
@@ -1482,7 +1484,7 @@ export class Feudal3dEngine {
   /** 当前是否显示了尺寸标注（决定 HTML 覆盖层显隐） */
   private dimsActive = false;
 
-  // 上视基准面（可点选为草图面）
+  // 原点基准面（可点选为草图面）
   private planeMeshes: THREE.Mesh[] = [];
   private planeBorders: THREE.LineLoop[] = [];
   private planeLabels: { el: HTMLDivElement; anchor: THREE.Vector3 }[] = [];
@@ -1901,7 +1903,7 @@ export class Feudal3dEngine {
       this.labelLayer.appendChild(this.pendingDepthLabel);
     }
 
-    // 上视基准面：半透明方块 + 边框 + 角标文字，点选后可直接作为草图面
+    // 原点基准面：半透明方块 + 边框 + 角标文字，点选后可直接作为草图面
     ORIGIN_PLANES.forEach((def, idx) => {
       const mesh = new THREE.Mesh(
         new THREE.PlaneGeometry(ORIGIN_PLANE_SIZE, ORIGIN_PLANE_SIZE),
@@ -3367,7 +3369,7 @@ export class Feudal3dEngine {
     this.sketchFaceBBox = ps.faceBBox ? { min: ps.faceBBox.min.clone(), max: ps.faceBBox.max.clone() } : null;
     this.sketchFaceRect = ps.faceRect ? { ...ps.faceRect } : chainBounds(ps.chains);
     this.sketchClipToFace = ps.clipToFace;
-    this.sketchOnOrigin = ps.hostName === "上视基准面";
+    this.sketchOnOrigin = ORIGIN_PLANES.some((d) => d.name === ps.hostName);
     this.dimDatum = null;
     this.dimEndDrag = null;
     const [head, ...rest] = ps.chains;
@@ -12410,11 +12412,13 @@ export class Feudal3dEngine {
     return p.x < r.minU || p.x > r.maxU || p.y < r.minV || p.y > r.maxV;
   }
 
-  /** 上视基准面：选择模式下空零件要能看见并点选；正在基准面上画草图时保持显示 */
+  /** 原点基准面：选择模式下没有可见实体时显示供点选；正在基准面上画草图时保持显示 */
   private originPlanesShown(): boolean {
     if (this.mode === "sketch") return this.sketchOnOrigin && this.selected == null;
     if (this.mode !== "select") return false;
-    return !(this.nativeGroup && this.nativeSolids.length > 0);
+    const solids = this.nativeGroup ? this.nativeSolids : this.solids;
+    if (solids.some((s) => s.mesh.visible)) return false;
+    return !(this.sheetSolid && this.sheetSolid.mesh.visible);
   }
 
   /** 未选中草图图元时点空白退出；已选中则先取消选中 */
@@ -12749,7 +12753,7 @@ export class Feudal3dEngine {
       if (best && modelHit && modelHit.distance < best.d - 1e-4) return null;
       return best;
     }
-    const planeHits = this.raycaster.intersectObjects(this.planeMeshes, false);
+    const planeHits = this.raycaster.intersectObjects(this.planeMeshes.filter((m) => m.visible), false);
     const pHit = planeHits[0];
     if (pHit) {
       const idx = this.planeMeshes.indexOf(pHit.object as THREE.Mesh);
