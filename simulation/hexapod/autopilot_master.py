@@ -41,7 +41,7 @@ CHAIN_ENV = ["--step-levels", "2", "--tail-step-levels", "5",
              "--video-fps", "10", "--video-width", "640",
              "--video-height", "368", "--penetration-penalty", "100",
              "--link-penetration-penalty", "300",
-             "--stuck-penalty", "0.05"]
+             "--stuck-penalty", "0.05", "--pace-penalty", "0.05"]
 ANKLE_ENV = ["--ankle-feet", "--step-levels", "2",
              "--mass-scale", ".7", "--servo-kp", "60",
              "--leg-upper", ".30", "--leg-lower", ".55",
@@ -68,7 +68,8 @@ def log(msg):
 
 def external_train_procs():
     cmd = ("Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | "
-           "Where-Object {$_.CommandLine -match 'train_stair_morphology|probe_chain'} | "
+           "Where-Object {$_.CommandLine -match 'train_stair_morphology|probe_chain' "
+           "-and $_.CommandLine -notmatch 'hex6x3'} | "
            "Measure-Object | Select-Object -ExpandProperty Count")
     try:
         out = subprocess.run(["powershell", "-NoProfile", "-Command", cmd],
@@ -310,6 +311,19 @@ def main():
             if f not in have:
                 chain["warm"].append([f, x])
                 log(f"warm-inject {f}@{x}")
+    # Segment surgery: runs/warm-replace.json = [[file, x], ...] swaps the
+    # warm segment covering threshold x for a retrained policy (same x keeps
+    # chain order; used to repair stalled/penetrating mid-chain segments).
+    replace_file = RUNS / "warm-replace.json"
+    if replace_file.exists():
+        for f, x in json.loads(replace_file.read_text(encoding="utf-8")):
+            for i, (wf, wx) in enumerate(chain["warm"]):
+                if abs(wx - x) < 0.02:
+                    chain["warm"][i] = [f, x]
+                    log(f"warm-replace @{x}: {wf} -> {f}")
+                    break
+            else:
+                log(f"warm-replace @{x}: no warm segment at that x; skipped")
     # If the probe for this reach already ran (previous master incarnation),
     # apply its decision instead of re-probing.
     if chain["pending_reach"]:
