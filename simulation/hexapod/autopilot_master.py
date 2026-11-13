@@ -53,7 +53,7 @@ ANKLE_ENV = ["--ankle-feet", "--step-levels", "2",
              "--trials", "2", "--video-seconds", "1200",
              "--foot-forward", "0.03"]
 
-MAX_CHAIN_CYCLE = 60
+MAX_CHAIN_CYCLE = 200
 MAX_ANKLE_ROUNDS = 40
 TARGET_CLIMB = 2.70
 TICK = 30
