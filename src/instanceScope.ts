@@ -48,9 +48,9 @@ export function consumeFreshWindowFlag(): boolean {
   }
 }
 
-/** 新窗口地址。用在真实链接上，避免 window.open 被浏览器拦住。
+/** 新窗口地址：本标签页直接跳转，不另开标签。
  *  统一落建模页（view=model）+ 独立模型文档（doc=窗口 id）：不继承当前窗口的
- *  view/doc/project 等参数，各窗口各画各的、页面形态一致、互不覆盖。 */
+ *  view/doc/project 等参数，各实例各画各的、页面形态一致、互不覆盖。 */
 export function anotherFeudal3dWindowUrl(): string {
   const url = new URL(window.location.href);
   url.search = "";
@@ -79,10 +79,10 @@ export function feudal3dPartWindowUrl(projectPath: string, partKey: string): str
   return url.toString();
 }
 
-/** 再开一个 Feudal3D。弹出被拦时返回 false。 */
+/** 再开一个 Feudal3D：本标签页跳转，不另开标签。 */
 export function openAnotherFeudal3dWindow(): boolean {
-  const opened = window.open(anotherFeudal3dWindowUrl(), "_blank");
-  return !!opened;
+  window.location.assign(anotherFeudal3dWindowUrl());
+  return true;
 }
 
 /** 窗口态存储键：同一窗口复用原键，多开互不可见 */

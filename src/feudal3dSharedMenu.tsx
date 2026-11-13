@@ -40,7 +40,7 @@ export function sharedWindowOverflowItems(o: {
       id: "new-window",
       section,
       label: "新窗口",
-      title: o.newWindowTitle ?? "开一个独立模型窗口（建模页 + 自己的模型文档），互不覆盖",
+      title: o.newWindowTitle ?? "开一个独立模型文档（建模页 + 自己的文档），在本标签页打开",
       hrefOnClick: anotherFeudal3dWindowUrl,
       run: () => undefined,
     });
@@ -315,8 +315,6 @@ export function Feudal3dMenuItems({
       <a
         role="menuitem"
         href="#new-window"
-        target="_blank"
-        rel="noopener"
         title={item.title}
         style={{ ...styles.item, textDecoration: "none" }}
         onMouseDown={(event) => {

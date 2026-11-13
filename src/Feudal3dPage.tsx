@@ -2697,7 +2697,7 @@ export default function Feudal3dPage() {
                       ...sharedWindowOverflowItems({
                         windows: listedWindows,
                         selfInstance,
-                        newWindowTitle: "开一个独立模型窗口：建模页 + 自己的模型文档，互不覆盖",
+                        newWindowTitle: "开一个独立模型文档：建模页 + 自己的文档，在本标签页打开",
                         sameDoc: (row) => {
                           const own = getFeudal3dProjectFilePath();
                           return row.path === feudal3dDocSessionPath() || (!!own && !row.path.startsWith("feudal3d:") && projectPathKey(row.path) === projectPathKey(own));

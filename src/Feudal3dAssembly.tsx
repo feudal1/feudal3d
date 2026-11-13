@@ -5472,7 +5472,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
                 windows: otherWindows,
                 selfInstance,
                 rowsDisabled: busy,
-                newWindowTitle: "开一个独立模型窗口（建模页 + 自己的模型文档），这个窗口的项目留在这里",
+                newWindowTitle: "开一个独立模型文档（建模页 + 自己的文档），在本标签页打开，浏览器返回回到这个项目",
                 sameDoc: (row) => sameOpenDoc(row.path),
                 openWindow: openWindowRow,
               }),
@@ -5778,10 +5778,8 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
                 {fitted && !fitted.nativeBodies && !fitted.sheet ? <button type="button" style={compactBtn} onClick={() => onOpenPart?.({ name: component.name, features: fitted.features })}>去建模编辑</button> : null}
                 {fitted ? <a
                   href={/\.f3d\.json$/i.test(projectFilePath) ? feudal3dPartWindowUrl(projectFilePath, docKeyOf(component)) : undefined}
-                  target="_blank"
-                  rel="noopener"
                   style={{ ...compactBtn, textDecoration: "none", textAlign: "center", cursor: /\.f3d\.json$/i.test(projectFilePath) ? "pointer" : "not-allowed", opacity: /\.f3d\.json$/i.test(projectFilePath) ? 1 : 0.45 }}
-                  title={/\.f3d\.json$/i.test(projectFilePath) ? "新窗口建模页里编辑这个零件：同一个项目文件，两边改动互相同步，不占这个窗口" : "先把项目保存成 .f3d.json，才能在新窗口编辑零件"}
+                  title={/\.f3d\.json$/i.test(projectFilePath) ? "建模页里编辑这个零件：同一个项目文件，改动写回这份文件；在本页打开，浏览器返回回到装配" : "先把项目保存成 .f3d.json，才能去建模页编辑零件"}
                 >新窗口编辑</a> : null}
                 <button type="button" style={compactDangerBtn} disabled={busy} title={multiSelectedIds.size > 1 ? `从项目中批量删除已选的 ${multiSelectedIds.size} 个模型；子装配的子件和相关配合也会一并移除（也可按 Delete 键）` : "从项目中删除该组件；子装配连子件、相关配合一并移除（也可按 Delete 键）"} onClick={() => { void deleteSelected(); }}>{multiSelectedIds.size > 1 ? `删除所选模型（${multiSelectedIds.size}）` : component.assembly ? "删除子装配" : "删除零件"}</button>
                 <button type="button" style={compactBtn} onClick={() => { setSelected(""); setMultiSelectedIds(new Set()); setIsolated(null); }}>取消选择</button>
