@@ -1,12 +1,15 @@
-// 纯打印机械水枪·拉栓版（零外购件、零弹簧）→ Feudal3D 装配 + 分件 STL
+// 纯打印机械水枪·拉栓版（零外购件、零弹簧、零 TPU）→ Feudal3D 装配 + 分件 STL
 // 目标：徒手一握，连贯水柱大约 2 m。缸径 Ø20、行程 30 mm、喷口 Ø2.2（收敛锥进口）。
-// 与 build-water-pistol.mts（买/剪两用版）同机构，差别仅在固定件全部改打印、取消回位簧：
+// 与 build-water-pistol.mts（买/剪两用版）同机构，差别仅在固定件全部改打印、取消回位簧、全部刚性件：
 //   橡皮筋/回位簧 → 取消：活塞尾部双侧 T 型拉栓，打一发手动后拉复位（销钉顺带把扳机顶回）
-//   内胎胶垫/胶碗/平垫 → TPU 95A 打印件（阀胶垫、活塞胶碗、三处静密封垫，形状不变）
-//   M3 自攻螺丝 → 枞树倒扣卡销（一次压入）+ 阀盖两侧 U 型卡簧（可拆，方便伺候阀腔）
-//   活塞胶碗 M3 压片 → 打印垫片 + 活塞头倒扣卡柱压配
+//   活塞胶碗+压片 → 取消：活塞头三道迷宫密封环（Ø19.6 环/Ø16.8 槽，缸孔留 0.2 隙）
+//   出水/进水胶垫（单向阀膜片）→ 打印 Ø6 阀球落锥面阀座，回流自动落座
+//   阀盖密封垫+U 型卡簧 → 阀盖底锥塞楔入泵体锥口密封，2 根长卡销压紧（可拆）
+//   水箱密封垫 → 进水嘴改锥管，楔进水箱盖直孔密封
+//   塞密封垫 → 加水口改锥孔、加水塞改锥杆，瓶塞原理楔紧
+//   M3 自攻螺丝 → 枞树倒扣卡销（一次压入）
 //   缸尾打印导套（内凸脊卡进枪管环槽）：导杆、限程、防活塞脱出三合一
-// 活塞销后移到 x=-70，扳机叉臂相应加长。
+// 活塞销后移到 x=-70，扳机叉臂相应加长。全部零件 PLA 可打。
 // 用法：npx tsx scripts/build-water-pistol-print.mts <输出.f3d.json>
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -78,18 +81,27 @@ function cylOp(
 ): NativeOperation {
   return { id, name, type, origin: [ox, oy, oz], axis, depth, diameter, width: 0, height: 0 };
 }
-function revCut(id: string, name: string, ox: number, oy: number, oz: number, axis: number[], radial: number[], loop: number[][]): NativeOperation {
+function revolveOp(
+  id: string, name: string,
+  ox: number, oy: number, oz: number,
+  axis: number[], radial: number[], loop: number[][],
+  type: "cutRevolve" | "addRevolve",
+): NativeOperation {
   const y = [
     axis[1] * radial[2] - axis[2] * radial[1],
     axis[2] * radial[0] - axis[0] * radial[2],
     axis[0] * radial[1] - axis[1] * radial[0],
   ];
   return {
-    id, name, type: "cutRevolve",
+    id, name, type,
     origin: [ox, oy, oz], axis, depth: 1, diameter: 0, width: 0, height: 0,
     profile: { x: radial, y, loops: [loop] },
   };
 }
+const revCut = (id: string, name: string, ox: number, oy: number, oz: number, axis: number[], radial: number[], loop: number[][]) =>
+  revolveOp(id, name, ox, oy, oz, axis, radial, loop, "cutRevolve");
+const revAdd = (id: string, name: string, ox: number, oy: number, oz: number, axis: number[], radial: number[], loop: number[][]) =>
+  revolveOp(id, name, ox, oy, oz, axis, radial, loop, "addRevolve");
 function cross(a: number[], b: number[]) {
   return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 }
@@ -102,26 +114,29 @@ function norm(a: number[]) {
 const pumpOps: NativeOperation[] = [
   boxX("block", "阀块", 67, -4, 0, 46, 40, 30),
   cylOp("nozzle", "枪口凸台", 88, NOZZLE_Y, 0, X, 18, 14),
-  cylOp("nipple", "进水嘴", INLET_X, -24, 0, [0, -1, 0], 8, 10),
+  revAdd("nipple", "进水嘴锥管", INLET_X, -24, 0, [0, -1, 0], X, [[0, 0], [5.55, 0], [5.1, 8], [0, 8]]),
   cylOp("boss-a", "握把卡柱A", 14, -11.5, 0, [0, -1, 0], 8.5, 12),
   cylOp("boss-b", "握把卡柱B", 34, -11.5, 0, [0, -1, 0], 8.5, 12),
   boxX("rib", "准星肋", 24, 15, 0, 32, 6, 5),
-  boxX("ledge-l", "卡簧台阶左", 64, 13.7, 16.4, 14, 3.6, 3.4),
-  boxX("ledge-r", "卡簧台阶右", 64, 13.7, -16.4, 14, 3.6, 3.4),
   cylOp("bore", `缸孔 Ø${BORE}`, -1, 0, 0, X, BORE_END + 1, BORE, "cutCylinder"),
   revCut("chamfer", "缸口倒角", 0, 0, 0, X, Y, [[10, -0.6], [12.4, -0.6], [10, 2.4]]),
   revCut("rear-groove", "导套卡槽", 0, 0, 0, X, Y, [[12.7, 3.2], [14.5, 3.2], [14.5, 5.4], [12.7, 5.4]]),
   cylOp("transfer", "前移流道", 54, 0, 0, X, 22, 6.5, "cutCylinder"),
   cylOp("out-seat", "出水阀座", OUTLET_X, -1, 0, Y, 6.2, 4.2, "cutCylinder"),
-  cylOp("out-pocket", "出水胶垫腔", OUTLET_X, 5.2, 0, Y, 5.8, 10.5, "cutCylinder"),
+  revCut("out-cseat", "出水锥面座", OUTLET_X, 5.2, 0, [0, -1, 0], X, [[2.0, 0], [3.6, 0], [2.0, 1.5]]),
+  cylOp("out-pocket", "出水球腔", OUTLET_X, 5.2, 0, Y, 8.1, 10.5, "cutCylinder"),
   cylOp("out-neck", "出水颈", OUTLET_X, 11, 0, Y, 6.2, 9, "cutCylinder"),
+  revCut("cap-sink", "阀盖锥口", OUTLET_X, 16, 0, [0, -1, 0], X, [[4.4, 0], [13, 0], [4.4, 4]]),
   cylOp("gallery", "喷口流道", 72, NOZZLE_Y, 0, X, 28, 4.5, "cutCylinder"),
   cylOp("socket", "喷嘴座", 97.5, NOZZLE_Y, 0, X, 10, 8.35, "cutCylinder"),
-  cylOp("in-seat", "进水阀座", INLET_X, -16, 0, [0, -1, 0], 8, 4.2, "cutCylinder"),
-  cylOp("in-pocket", "进水胶垫腔", INLET_X, -16, 0, Y, 3.5, 10.5, "cutCylinder"),
-  cylOp("in-neck", "进水颈", INLET_X, -12.5, 0, Y, 4.5, 9, "cutCylinder"),
-  cylOp("in-thru", "进水嘴孔", INLET_X, -18, 0, [0, -1, 0], 22, 5, "cutCylinder"),
-  cylOp("bridge", "胶垫挡销", INLET_X, -10, -10, Z, 20, 2.6),
+  cylOp("in-seat", "进水阀座", INLET_X, -19, 0, [0, -1, 0], 10, 4.2, "cutCylinder"),
+  revCut("in-cseat", "进水锥面座", INLET_X, -19, 0, [0, -1, 0], X, [[2.0, 0], [3.6, 0], [2.0, 1.5]]),
+  cylOp("in-pocket", "进水球腔", INLET_X, -19, 0, Y, 7.5, 10.5, "cutCylinder"),
+  cylOp("in-neck", "进水颈", INLET_X, -11.5, 0, Y, 3.5, 9, "cutCylinder"),
+  cylOp("in-thru", "进水嘴孔", INLET_X, -29, 0, [0, -1, 0], 14, 6.4, "cutCylinder"),
+  cylOp("stop-hole", "阀球挡销孔", INLET_X, -12, -15, Z, 30, 3.2, "cutCylinder"),
+  cylOp("cap-tap-a", "阀盖卡孔A", 62, 16.5, -8, [0, -1, 0], 10, 3.2, "cutCylinder"),
+  cylOp("cap-tap-b", "阀盖卡孔B", 86, 16.5, 8, [0, -1, 0], 10, 3.2, "cutCylinder"),
   cylOp("tap-a", "握把卡孔A", 14, -20.6, 0, Y, 7, 3.2, "cutCylinder"),
   cylOp("tap-b", "握把卡孔B", 34, -20.6, 0, Y, 7, 3.2, "cutCylinder"),
   cylOp("lid-tap-a", "水箱盖卡孔A", 64, -24.6, 12, Y, 10, 3.2, "cutCylinder"),
@@ -134,15 +149,14 @@ const pump: NativeBody = {
   operations: pumpOps,
 };
 
-// ========== 活塞（局部：前端面 x=0，杆向 -X）==========
+// ========== 活塞（局部：前端面 x=0，杆向 -X；三道迷宫环 Ø19.6 对 Ø20 缸孔）==========
 const pistonOps: NativeOperation[] = [
   cylOp("nose", "密封柱头", -10.5, 0, 0, X, 10.5, 14),
-  cylOp("post", "卡柱芯", -0.5, 0, 0, X, 5.7, 3.2),
-  cylOp("barb-1", "卡柱倒扣1", 1.8, 0, 0, X, 0.9, 4.4),
-  cylOp("barb-2", "卡柱倒扣2", 3.4, 0, 0, X, 0.9, 4.4),
-  cylOp("land-f", "前台肩", -14, 0, 0, X, 4, 19.1),
-  cylOp("seal-bed", "O圈槽底", -17.5, 0, 0, X, 4, 16.8),
-  cylOp("land-r", "后台肩", -21, 0, 0, X, 4, 19.1),
+  cylOp("land-f", "迷宫环1", -12, 0, 0, X, 2.5, 19.6),
+  cylOp("seal-bed", "迷宫槽1", -14.5, 0, 0, X, 2.5, 16.8),
+  cylOp("land-r", "迷宫环2", -17, 0, 0, X, 2.5, 19.6),
+  cylOp("seal-bed2", "迷宫槽2", -19.5, 0, 0, X, 2.5, 16.8),
+  cylOp("land-3", "迷宫环3", -22, 0, 0, X, 2.5, 19.6),
   boxX("tang", "扁榫", -79, 0, 0, 44, 12, 4.6),
   cylOp("pin-boss", "销孔座", PIN.x - FACE, 0, -3.5, Z, 7, 9),
   cylOp("knob", "拉栓根", -110, 0, 0, X, 14, 14),
@@ -170,14 +184,16 @@ const nozzle: NativeBody = {
   ],
 };
 
-// ========== 阀盖（U 型卡簧夹到阀块侧台阶，免螺丝可拆）==========
+// ========== 阀盖（底锥塞楔入泵体锥口密封，2 根长卡销压紧，可拆）==========
 const cap: NativeBody = {
   type: "extrusion", name: "阀盖板", color: "#3d4c5c",
   origin: [74, 16.35, 0], x: X, y: Z, axis: Y, depth: 6.4,
   loops: [rectLoop(0, 0, 28, 32)],
   operations: [
-    cylOp("stop", "胶垫限位", OUTLET_X, 13, 0, Y, 4.5, 8.2),
-    revCut("oring-g", "阀盖密封槽", OUTLET_X, 16.35, 0, Y, X, [[7, -0.35], [9, -0.35], [9, 1.15], [7, 1.15]]),
+    cylOp("stop", "阀球限位", OUTLET_X, 14.8, 0, Y, 4.5, 8.2),
+    revAdd("cone", "锥塞", OUTLET_X, 16.35, 0, [0, -1, 0], X, [[0, 0], [13.2, 0], [4.7, 2.9], [0, 2.9]]),
+    cylOp("hole-a", "卡销孔A", 62, 16.2, -8, Y, 7, 4.6, "cutCylinder"),
+    cylOp("hole-b", "卡销孔B", 86, 16.2, 8, Y, 7, 4.6, "cutCylinder"),
   ],
 };
 
@@ -248,8 +264,7 @@ const lid: NativeBody = {
     cylOp("tube", "吸水管", INLET_X, -35, 0, [0, -1, 0], 77, 8),
     cylOp("nipple-hole", "进水嘴孔", INLET_X, -24, 0, [0, -1, 0], 10, 10.6, "cutCylinder"),
     cylOp("tube-id", "吸管孔", INLET_X, -33.2, 0, [0, -1, 0], 80, 5, "cutCylinder"),
-    revCut("face-g", "端面密封槽", INLET_X, -24.4, 0, [0, -1, 0], X, [[7, -0.3], [9, -0.3], [9, 1.15], [7, 1.15]]),
-    cylOp("fill", "加水口", 72, -23.8, 0, [0, -1, 0], 9, 16.6, "cutCylinder"),
+    revCut("fill", "加水口锥孔", 72, -23.8, 0, [0, -1, 0], X, [[0, 0], [8.3, 0], [7.8, 9], [0, 9]]),
     cylOp("vent", "通气孔", 90, -24, 8, [0, -1, 0], 8, 2, "cutCylinder"),
     cylOp("clr-a", "泵体卡孔A", 64, -24, 12, [0, -1, 0], 8, 4.6, "cutCylinder"),
     cylOp("clr-b", "泵体卡孔B", 64, -24, -12, [0, -1, 0], 8, 4.6, "cutCylinder"),
@@ -261,16 +276,35 @@ const lid: NativeBody = {
 };
 
 // ========== 加水塞 ==========
+// ========== 加水塞（锥杆楔进加水口锥孔，瓶塞原理；Ø2 通气孔保留）==========
 const plug: NativeBody = {
-  type: "extrusion", name: "塞杆", color: "#f2f4f6",
-  origin: [72, -32.8, 0], x: X, y: Z, axis: Y, depth: 8.7,
-  loops: [circleLoop(0, 0, 7.5)],
+  type: "revolve", name: "塞杆", color: "#f2f4f6",
+  origin: [72, -32.8, 0], x: X, axis: Y,
+  profile: [[0, 0], [7.6, 0], [8.05, 9], [12, 9], [12, 11], [0, 11]],
+  segments: 40,
   operations: [
-    cylOp("flange", "塞沿", 72, -23.25, 0, Y, 3.4, 24),
-    boxY("tab", "提耳", 72, -19.6, 9, 8, 3, 10),
-    revCut("plug-g", "塞密封槽", 72, -29.6, 0, Y, X, [[7.15, 0], [8.3, 0], [8.3, 2.2], [7.15, 2.2]]),
+    boxY("tab", "提耳", 72, -20.8, 9, 8, 3, 10),
     cylOp("vent", "塞通气", 72, -20.6, 0, [0, -1, 0], 14, 2, "cutCylinder"),
   ],
+};
+
+// ========== 阀球（Ø6 打印球，出/进水单向阀共用；落锥面阀座自动密封）==========
+const valveBall: NativeBody = {
+  type: "revolve", name: "阀球", color: "#e0a33c",
+  origin: [0, 0, 0], x: X, axis: Y,
+  profile: [
+    [0, 0], [0.93, 0.15], [1.76, 0.57], [2.43, 1.23], [2.85, 2.07], [3, 3],
+    [2.85, 3.93], [2.43, 4.77], [1.76, 5.43], [0.93, 5.85], [0, 6],
+  ],
+  segments: 40,
+};
+
+// ========== 阀球挡销（从泵体侧面插进球腔上方，限位进水阀球）==========
+const stopPin: NativeBody = {
+  type: "revolve", name: "挡销", color: "#e0a33c",
+  origin: [INLET_X, -12, 16.6], x: X, axis: [0, 0, -1],
+  profile: [[0.4, 0], [3.2, 0], [3.2, 1.6], [1.65, 1.6], [1.65, 17.6], [0.4, 17.6]],
+  segments: 24,
 };
 
 // ========== 缸尾导套（打印，内凸脊卡进枪管环槽；导杆 + 限程 + 挡活塞）==========
@@ -286,21 +320,6 @@ const guideCap: NativeBody = {
     cylOp("guide", "导杆孔", -10.5, 0, 0, X, 18.5, 8.6, "cutCylinder"),
   ],
 };
-
-// ========== 阀盖 U 型卡簧（可拆；下钳口钩阀块侧台阶，上钳口压阀盖面）==========
-function clipBody(name: string, zs: 1 | -1): NativeBody {
-  return {
-    type: "extrusion", name, color: "#c9b458",
-    origin: [57, 10.4, zs === 1 ? 18.2 : -20], x: X, y: Y, axis: Z, depth: 1.8,
-    loops: [rectLoop(7, 7.15, 14, 14.3)],
-    operations: [
-      boxZ("jaw-t", "上钳口", 64, 23.75, zs * 15.5, 14, 1.8, 9),
-      boxZ("jaw-b", "下钳口", 64, 11.1, zs * 17.35, 14, 1.4, 4.3),
-    ],
-  };
-}
-const clipA = clipBody("卡簧", 1);
-const clipB = clipBody("卡簧", -1);
 
 // ========== 枞树卡销（头在轮廓 z=0 端，轴 +Y）==========
 const firPinShort: NativeBody = {
@@ -348,35 +367,6 @@ const pistonPin: NativeBody = {
   segments: 24,
 };
 
-/** 密封压片：打印垫片，卡到活塞头倒扣卡柱上，把 TPU 胶碗压在柱头面 */
-const retainer: NativeBody = {
-  type: "extrusion", name: "压片", color: "#d9c8a9",
-  origin: [17.5, 0, 0], x: Y, y: Z, axis: X, depth: 2.8,
-  loops: [circleLoop(0, 0, 9.75)],
-  operations: [
-    cylOp("hole", "压片卡孔", 17.3, 0, 0, X, 3.4, 4.0, "cutCylinder"),
-  ],
-};
-
-/** TPU 打印薄圆片/圆环：axis 沿盘面法向 */
-function tpuDisc(name: string, cx: number, cy: number, cz: number, axis: number[], od: number, t: number, id = 0): NativeBody {
-  const helper = Math.abs(axis[1]) < 0.9 ? Y : X;
-  const sx = cross(helper, axis);
-  norm(sx);
-  const sy = cross(axis, sx);
-  const ops: NativeOperation[] = id > 0
-    ? [{ id: "center", name: "中心孔", type: "cutCylinder", origin: [cx, cy, cz], axis, depth: t * 1.2, diameter: id, width: 0, height: 0 }]
-    : [];
-  return { type: "extrusion", name, color: "#d64545", origin: [cx, cy, cz], x: sx, y: sy, axis, depth: t, loops: [circleLoop(0, 0, od / 2)], operations: ops };
-}
-
-const cupSeal = tpuDisc("活塞胶碗", 16.3, 0, 0, X, 22, 1, 3.6);
-const flapOut = tpuDisc("出水胶垫", OUTLET_X, 5.65, 0, Y, 10, 1);
-const flapIn = tpuDisc("进水胶垫", INLET_X, -15.6, 0, Y, 10, 1);
-const gasketCap = tpuDisc("阀盖密封垫", OUTLET_X, 16.4, 0, Y, 14, 1, 10.5);
-const gasketInlet = tpuDisc("水箱密封垫", INLET_X, -24, 0, Y, 13, 1, 5.5);
-const gasketPlug = tpuDisc("塞密封垫", 72, -23.8, 0, Y, 20, 1, 16.4);
-
 type PartSpec = {
   id: string;
   name: string;
@@ -403,7 +393,6 @@ const ROT_X180 = [1, 0, 0, 0, -1, 0, 0, 0, -1];
 const parts: PartSpec[] = [
   { id: "泵体-1", name: "泵体", fixed: true, print: true, printMap: (x, y, z) => [y, z, x], pivot: [0, 0, 0], bodies: [pump] },
   { id: "活塞-1", name: "活塞", fixed: false, print: true, printMap: (x, y, z) => [y, z, -x], pivot: [FACE, 0, 0], bodies: [piston] },
-  { id: "压片-1", name: "密封压片", fixed: false, print: true, printMap: (x, y, z) => [y, z, x], pivot: [0, 0, 0], bodies: [retainer] },
   { id: "喷嘴-1", name: "喷嘴", fixed: false, print: true, printMap: (x, y, z) => [y, z, -x], pivot: [0, 0, 0], bodies: [nozzle] },
   { id: "细长喷嘴-1", name: "细长喷嘴", fixed: false, print: true, printMap: (x, y, z) => [y, z, -x], pivot: [0, 0, 0], bodies: [nozzleLong] },
   { id: "阀盖-1", name: "阀盖", fixed: false, print: true, printMap: (x, y, z) => [x, z, y], pivot: [0, 0, 0], bodies: [cap] },
@@ -413,19 +402,24 @@ const parts: PartSpec[] = [
   { id: "水箱盖-1", name: "水箱盖", fixed: false, print: true, printMap: (x, y, z) => [x, z, -y], pivot: [0, 0, 0], bodies: [lid] },
   { id: "加水塞-1", name: "加水塞", fixed: false, print: true, printMap: (x, y, z) => [x, z, -y], pivot: [0, 0, 0], bodies: [plug] },
   { id: "缸尾导套-1", name: "缸尾导套", fixed: false, print: true, printMap: (x, y, z) => [y, z, x], pivot: [0, 0, 0], bodies: [guideCap] },
-  { id: "卡簧A-1", name: "阀盖卡簧A", fixed: false, print: true, printMap: (x, y, z) => [x, z, y], pivot: [0, 0, 0], bodies: [clipA] },
-  { id: "卡簧B-1", name: "阀盖卡簧B", fixed: false, print: true, printMap: (x, y, z) => [x, z, y], pivot: [0, 0, 0], bodies: [clipB] },
   { id: "枢轴销-1", name: "枢轴销", fixed: false, print: true, pivot: [0, 0, 0], bodies: [pivotPin] },
   { id: "活塞销-1", name: "活塞销", fixed: false, print: true, pivot: [0, 0, 0], bodies: [pistonPin] },
-  { id: "活塞胶碗-1", name: "活塞胶碗", fixed: false, print: true, printMap: (x, y, z) => [y, z, x], pivot: [0, 0, 0], bodies: [cupSeal] },
-  { id: "出水胶垫-1", name: "出水胶垫", fixed: false, print: true, pivot: [0, 0, 0], bodies: [flapOut] },
-  { id: "进水胶垫-1", name: "进水胶垫", fixed: false, print: true, pivot: [0, 0, 0], bodies: [flapIn] },
-  { id: "阀盖垫-1", name: "阀盖密封垫", fixed: false, print: true, pivot: [0, 0, 0], bodies: [gasketCap] },
-  { id: "水箱垫-1", name: "水箱密封垫", fixed: false, print: true, pivot: [0, 0, 0], bodies: [gasketInlet] },
-  { id: "塞垫-1", name: "塞密封垫", fixed: false, print: true, pivot: [0, 0, 0], bodies: [gasketPlug] },
+  { id: "挡销-1", name: "阀球挡销", fixed: false, print: true, printMap: (x, y, z) => [x, y, -z], pivot: [0, 0, 0], bodies: [stopPin] },
 ];
 
+// 打印球：出水/进水单向阀各一（球嵌进锥面座，球心 = 座口沿 + 0.64）
+const BALL_OUT_Y = 5.84 - 3;
+const BALL_IN_Y = -18.36 - 3;
+const ballInstanced: InstSpec = {
+  base: { id: "阀球", name: "阀球", fixed: false, print: true, pivot: [0, 0, 0], bodies: [valveBall] },
+  instances: [
+    { id: "阀球-出", name: "出水阀球", tx: txSI(ROT_ID, OUTLET_X, BALL_OUT_Y, 0) },
+    { id: "阀球-进", name: "进水阀球", tx: txSI(ROT_ID, INLET_X, BALL_IN_Y, 0) },
+  ],
+};
+
 const instanced: InstSpec[] = [
+  ballInstanced,
   {
     base: { id: "短卡销", name: "短卡销", fixed: false, print: true, printMap: (x, y, z) => [x, z, y], pivot: [0, 0, 0], bodies: [firPinShort] },
     instances: [
@@ -440,6 +434,8 @@ const instanced: InstSpec[] = [
       { id: "长卡销-2", name: "长卡销2", tx: txSI(ROT_ID, 64, -32.5, -12) },
       { id: "长卡销-3", name: "长卡销3", tx: txSI(ROT_X180, 44, -23.4, 15.2) },
       { id: "长卡销-4", name: "长卡销4", tx: txSI(ROT_X180, 80, -23.4, -15.2) },
+      { id: "长卡销-5", name: "长卡销5", tx: txSI(ROT_X180, 62, 24.3, -8) },
+      { id: "长卡销-6", name: "长卡销6", tx: txSI(ROT_X180, 86, 24.3, 8) },
     ],
   },
 ];
@@ -624,35 +620,38 @@ for (const row of printable) {
 }
 writeBinarySTL(join(dirname(out), "纯打印水枪-装配.stl"), positions, indices);
 
-const note = `纯打印水枪·拉栓版（零外购件、零弹簧）  打印与装配
-目标：连贯水柱大约 2 米。缸径 Ø20、行程 30 mm、单发约 9 ml。全部零件都是打印件，不用买螺丝、橡皮筋、钢珠，也不用剪内胎。没有弹簧，打完一发双手配合：一手扣住枪身，一手捏尾部 T 型拉栓向后拉到底——活塞退回复位，扳机被销钉顶回待发位，再扣扳机打下一发。
+const note = `纯打印水枪·拉栓版（零外购件、零弹簧、全 PLA 刚性件）  打印与装配
+目标：连贯水柱大约 2 米。缸径 Ø20、行程 30 mm、单发约 9 ml。全部零件都是 PLA 打印件：不用买螺丝、橡皮筋、钢珠，不用剪内胎，也不用 TPU——密封全靠刚性结构：活塞三道迷宫环、阀球落锥面阀座、加水口/进水嘴锥面楔紧。没有弹簧，打完一发双手配合：一手扣住枪身，一手捏尾部 T 型拉栓向后拉到底——活塞退回复位，扳机被销钉顶回待发位，再扣扳机打下一发。
 
 材料与工艺：
-- 结构件（泵体/活塞/握把/扳机/水箱/水箱盖/阀盖/导套/卡销/销/压片/喷嘴）：PETG 优先。层高 0.2，泵体/活塞/喷嘴/阀盖/压片 4 层壁、填充 40% 以上；活塞、喷嘴、压片建议 100%。活塞尾部拉栓杆是悬臂，别用太脆的料。
-- 弹性件：阀盖卡簧 ×2 必须 PETG（PLA 会脆断）。卡销 PETG/PLA 都行。
-- 密封件（文件名带胶碗/胶垫/密封垫的 6 件）：TPU 95A 平打，2 层就够，打印慢速 20–30 mm/s。
+- 全部 PLA。层高 0.2，泵体/活塞/喷嘴/阀盖 4 层壁、填充 40% 以上；活塞、喷嘴建议 100%。
+- 活塞迷宫环 Ø19.6 对 Ø20 缸孔，单边 0.2 隙：打完插不进去或太紧就用砂纸轻磨环外圆；太松（漏得厉害）可以在迷宫槽里缠一圈生料带——这是唯一能接受的非打印辅材，没有也能打就是力小点。
+- 阀球 ×2：球小，建议带裙边/支撑打；出模后把支撑面磨一磨，球面越光密封越好。
+- 枞树卡销共 8 根（短×2 + 长×6），一次压入，拆会伤倒扣。另阀球挡销 ×1（泵体侧面横插，限位进水阀球）。
 
 打印摆放（STL 已转到推荐方向，底面在 Z=0）：
 - 泵体：缸孔竖直。支撑打在进水嘴和阀块悬空处，缸孔里不要留支撑。
 - 活塞：头部贴床，杆朝上，尾部拉栓悬空——拉栓杆横躺着打强度最好，若要竖打拉栓请开支撑/裙边。
 - 喷嘴：喷孔竖直。内腔是收敛锥 + Ø2.2 喉部。若糊住用 2.0–2.2 mm 钻头从出口侧轻轻通，别磨到锥面，不要大于 2.8。
-- 水箱：开口朝上。水箱盖：吸管朝上。加水塞：孔竖直。
-- 缸尾导套：法兰面朝下，套筒朝上。
-- 卡簧、扳机、销、压片、胶垫类：已放平。
+- 水箱：开口朝上。水箱盖：吸管朝上。加水塞：提耳朝上。
+- 缸尾导套：法兰面朝下，套筒朝上。阀盖：锥塞朝下贴床。
+- 阀球、扳机、销类：已放平。
 
 装配顺序（不用胶水螺丝）：
-1. 活塞胶碗（TPU，Ø22 中孔 Ø3.6）套到活塞柱头的卡柱上，再把密封压片（Ø19.5 中孔 Ø4.0）使劲按过两道倒扣——压片把胶碗压在柱头面，倒扣防止脱出。胶碗Ø22 比缸孔大，边缘自然翻成唇边朝枪口。
-2. 活塞整根从缸尾推进去（先别装导套），应能自己滑。
-3. 缸尾导套从缸尾压上：套筒内凸脊挤过枪管外圆，咔进环槽。导套中孔套住活塞杆，活塞从此不会从尾部掉出来。
-4. 单向阀：两腔各丢一片 TPU 出水/进水胶垫（Ø10×1）。阀盖端面槽里放 TPU 阀盖密封垫，盖到阀块上，两侧 U 型卡簧从上往下扣：下钳口钩住阀块侧面台阶、上钳口压住阀盖面。要伺候阀腔时掰开卡簧即可。
-5. 喷嘴压进枪口座。两个头（短喷嘴/细长喷嘴）同一个 Ø8 插口，拔出来就能换。
-6. 扳机放进枢轴耳，穿枢轴销（大头在下）；活塞扁榫放进扳机叉，穿活塞销。
-7. 固定卡销：握把用 2 根短卡销从底板下方向上顶入泵体卡柱；水箱盖端面槽放 TPU 水箱密封垫后用 2 根长卡销从盖板下方向上顶入泵体卡孔；水箱套上止口，再用 2 根长卡销从盖板上面向下压入箱体卡柱。枞树卡销一次性压入，拆会伤倒扣。
-8. 加水塞：塞杆槽里放 TPU 塞密封垫，塞回加水口。加水不要灌满，通气孔淹没了会漏。
+1. 进水阀球：枪口朝下，把 Ø6 阀球从缸孔底面 Ø9 颈孔（进水阀上方的小孔）丢进球腔，球自己落到锥面座上。这步必须在装活塞之前做，活塞进了缸就丢不进去了。
+2. 阀球挡销：从泵体侧面 Ø3.2 孔水平捅进，头部留在外面按到贴壁——它在球腔上方拦住阀球。有点紧是正常的（轻压配）。
+3. 出水阀球：从泵体顶面球腔口把球丢进腔里，落座在锥面座上。
+4. 阀盖：底锥塞对准泵体顶面锥口压下去，再用 2 根长卡销从盖板上面向下压入卡孔锁紧。要伺候阀腔时撬出卡销即可。
+5. 活塞整根从缸尾推进去（先别装导套），三道迷宫环进缸口时会有点紧，旋着推。推到底应能来回滑。
+6. 缸尾导套从缸尾压上：套筒内凸脊挤过枪管外圆，咔进环槽。导套中孔套住活塞杆，活塞从此不会从尾部掉出来。
+7. 喷嘴压进枪口座。两个头（短喷嘴/细长喷嘴）同一个 Ø8 插口，拔出来就能换。
+8. 扳机放进枢轴耳，穿枢轴销（大头在下）；活塞扁榫放进扳机叉，穿活塞销。
+9. 固定卡销：握把用 2 根短卡销从底板下方向上顶入泵体卡柱；水箱盖用 2 根长卡销从盖板下方向上顶入泵体卡孔；水箱套上止口，再用 2 根长卡销从盖板上面向下压入箱体卡柱。
+10. 加水塞：锥杆塞进加水口锥孔按紧，越按越密封。加水不要灌满，通气孔淹没了会漏。
 
 试射：先在水桶上方抽拉几下拉栓直到喷出连续水柱。平举略向上 15°，一握到底约 9 ml，应在 2 米外打湿目标。
 想再远：喷口维持 2.2 或收到 1.8。想更湿：钻到 2.5。超过 2.8 水柱会散。
-若打不远或吸水慢，先查胶垫有没有垫正/被台阶卡死、喷口有没有毛刺。拉栓拉不动就检查活塞销有没有在销槽里卡歪。
+若打不远或吸水慢：先查阀球有没有落在阀座上、球腔里有没有支撑渣卡住球；活塞迷宫环太松就缠一圈生料带；喷口有无毛刺。拉栓拉不动就检查活塞销有没有在销槽里卡歪。水箱盖和加水口是锥面楔密，按不到底就磨一下毛刺再压。
 `;
 writeFileSync(join(printDir, "打印说明.txt"), note, "utf8");
 console.log(`说明 ${join(printDir, "打印说明.txt")}`);
