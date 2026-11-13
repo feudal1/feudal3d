@@ -3304,7 +3304,7 @@ export default function Feudal3dPage() {
           onClosed={() => setShotActive(false)}
         />
       ) : null}
-      <Feudal3dHarnessReference />
+      <Feudal3dHarnessReference suppressThumb={assemblyOpen} />
     </div>
     {refPanelOpen ? <Feudal3dReferencePanel siteId={refSiteId} onSiteIdChange={setRefSiteId} onClose={() => setRefPanelOpen(false)} /> : null}
     {practiceOpen ? (

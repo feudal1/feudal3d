@@ -12,8 +12,10 @@ import {
 import {
   FEUDAL3D_REFERENCE_EVENT,
   FEUDAL3D_REFERENCE_MODEL_EVENT,
+  FEUDAL3D_REFERENCE_OPEN_EVENT,
   pullFeudal3dReference,
   pullFeudal3dReferenceModel,
+  reportFeudal3dReferenceState,
   saveReferenceModelCache,
   type Feudal3dReference,
   type Feudal3dReferenceEventDetail,
@@ -80,7 +82,7 @@ function referenceIdentity(modelName: string | null | undefined, imageId: string
  * 角落缩略卡带 ✕ 可收起，刷新后保持收起；推送新参考或重新导入模型时再出现。收起期间三杠仍能打开大窗。
  * 大窗开着刷新仍开着，关掉刷新仍关着。
  */
-export default function Feudal3dHarnessReference() {
+export default function Feudal3dHarnessReference({ suppressThumb = false }: { suppressThumb?: boolean }) {
   const [ref, setRef] = useState<Feudal3dReference | null>(null);
   const [model, setModel] = useState<LocalModel | null>(null);
   const [open, setOpen] = useState(initialViewOpen);
@@ -132,6 +134,19 @@ export default function Feudal3dHarnessReference() {
   }, []);
 
   const has = Boolean(ref) || Boolean(model);
+
+  // 汇报「有没有参考、大窗开没开」给装配页「更多」菜单；卸载时复位
+  useEffect(() => {
+    reportFeudal3dReferenceState({ available: has, open });
+  }, [has, open]);
+  useEffect(() => () => reportFeudal3dReferenceState({ available: false, open: false }), []);
+
+  // 装配页「更多」菜单的「参考窗口」和手柄三杠是同一个开关
+  useEffect(() => {
+    const onOpen = () => { if (has) setOpen((value) => !value); };
+    window.addEventListener(FEUDAL3D_REFERENCE_OPEN_EVENT, onOpen);
+    return () => window.removeEventListener(FEUDAL3D_REFERENCE_OPEN_EVENT, onOpen);
+  }, [has]);
 
   useEffect(() => {
     return registerFeudal3dReferenceToggle(() => {
@@ -259,7 +274,7 @@ export default function Feudal3dHarnessReference() {
   return (
     <>
       <div style={cornerStyle} onDragOver={(event) => event.preventDefault()} onDrop={onDrop}>
-        {!thumbHidden && model ? (
+        {!suppressThumb && !thumbHidden && model ? (
           <div style={thumbWrapStyle}>
             <button type="button" style={thumbButtonStyle} title="查看参考模型（手柄三杠 / Start，打开后左摇杆旋转）" onClick={() => setOpen(true)}>
               <img src={model.thumbUrl} alt={model.name} style={thumbImageStyle} />
@@ -274,7 +289,7 @@ export default function Feudal3dHarnessReference() {
               ✕
             </button>
           </div>
-        ) : !thumbHidden && ref ? (
+        ) : !suppressThumb && !thumbHidden && ref ? (
           <div style={thumbWrapStyle}>
             <button type="button" style={thumbButtonStyle} title="查看参考图（手柄三杠 / Start）" onClick={() => setOpen(true)}>
               <img src={ref.imageUrl} alt={ref.title || "参考图"} style={thumbImageStyle} />

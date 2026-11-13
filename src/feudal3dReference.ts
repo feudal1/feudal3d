@@ -4,6 +4,25 @@ import { readAppCache, removeAppCache, writeAppCache } from "./appLocalCache";
 /** Harness 经 /api/feudal3d-reference 推来的临摹图。页面只显示，不负责找图。 */
 export const FEUDAL3D_REFERENCE_EVENT = "feudal3d-reference";
 export const FEUDAL3D_REFERENCE_MODEL_EVENT = "feudal3d-reference-model";
+/** 装配页「更多」菜单的「参考窗口」走这个事件，和手柄三杠是同一个开关。 */
+export const FEUDAL3D_REFERENCE_OPEN_EVENT = "feudal3d-reference-open";
+
+/** 参考窗现状：HarnessReference 汇报，装配页「更多」菜单订阅，决定菜单项可不可用、显示开还是关。 */
+export type Feudal3dReferenceState = { available: boolean; open: boolean };
+let referenceState: Feudal3dReferenceState = { available: false, open: false };
+const referenceStateListeners = new Set<() => void>();
+export function feudal3dReferenceState(): Feudal3dReferenceState {
+  return referenceState;
+}
+export function reportFeudal3dReferenceState(next: Feudal3dReferenceState): void {
+  if (next.available === referenceState.available && next.open === referenceState.open) return;
+  referenceState = next;
+  for (const listener of referenceStateListeners) listener();
+}
+export function onFeudal3dReferenceState(listener: () => void): () => void {
+  referenceStateListeners.add(listener);
+  return () => { referenceStateListeners.delete(listener); };
+}
 
 /** 事件明细：url = 现场下载；bytes = 恢复缓存直接给字节；restore = 启动恢复，别自动弹大窗；reveal = 新推送，重新展开已收起的缩略卡。 */
 export type Feudal3dReferenceModelDetail = {

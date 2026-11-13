@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import Feudal3dOverflowMenu from "./feudal3dOverflowMenu";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
@@ -14,6 +14,7 @@ import { bodyGeometry, copyNativeBody, decodeMesh, inside, kindName, matrixToTra
 import { Feudal3dSolidClient } from "./feudal3dSolidClient";
 import { groupCoplanarFaces, mateFacesOf, prepareCadDisplay, type CadSurface } from "./feudal3dFaces";
 import { refFacesOf, worldRefSurface } from "./feudal3dReferenceMeasure";
+import { FEUDAL3D_REFERENCE_OPEN_EVENT, feudal3dReferenceState, onFeudal3dReferenceState } from "./feudal3dReference";
 import { buildSheetGeometry, sheetSpecToSheetPart, type Feudal3dSheetSpec } from "./feudal3dSheet";
 import { matchesSheetFeature, type SheetHistoryFeature } from "./feudal3dSheetFeatures";
 import { loopHighlightGeometry, operationHighlightGeometry, partialFeatureGeometry } from "./feudal3dFeatureHighlight";
@@ -3400,6 +3401,8 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const [arrayName, setArrayName] = useState("零件阵列");
   /** 项目模型列表面板：从当前快照派生，新建/插入/阵列的模型自动进列表 */
   const [modelsOpen, setModelsOpen] = useState(false);
+  /** 右上角参考窗：装配页里缩略卡收进「更多」，菜单项按这个状态显示 */
+  const referenceState = useSyncExternalStore(onFeudal3dReferenceState, feudal3dReferenceState);
   // 模型树和项目模型列表都收起时，实体菜单一并收起
   useEffect(() => { if (!treeOpen && !modelsOpen) setEntityMenu(null); }, [treeOpen, modelsOpen]);
   // 项目文件字节数：打开/保存后刷新，「更多」菜单的提示里显示
@@ -5506,6 +5509,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
               { id: "ghost", section: "视图", label: ghostIds().length && ghostIds().every(id => ghost.has(id)) ? "取消透明" : "透明所选", title: "把选中的零件或子装配画成半透明，方便看内部；选中子装配会连同下级一起透明，再点一次恢复", disabled: !ghostIds().length, primary: ghostIds().length > 0 && ghostIds().every(id => ghost.has(id)), run: () => toggleGhostSelected() },
               ...(ghost.size ? [{ id: "ghost-clear", section: "视图", label: "恢复全部", title: "取消所有零件的透明", run: () => { setGhost(new Set()); setMessage("已恢复全部实体"); } }] : []),
               { id: "shot", section: "视图", label: "框选截图", run: () => setAsmShot(true) },
+              { id: "reference", section: "视图", label: referenceState.open ? "关闭参考窗口" : "参考窗口", title: "右上角参考图/参考模型的查看窗；装配页里缩略卡收进这个菜单，手柄三杠 / Start 同样开关", disabled: !referenceState.available, primary: referenceState.open, run: () => window.dispatchEvent(new Event(FEUDAL3D_REFERENCE_OPEN_EVENT)) },
               { id: "mate", section: "配合", label: mateDraft ? "取消新建配合" : "新建配合", title: mateDraft ? "正在新建配合，再点可取消" : "先选择配合类型；重合配合点两个平面，所属装配体整组贴合", disabled: busy || !hasParts, primary: !!mateDraft, run: () => { if (mateDraft) cancelCreateMate(); else beginCreateMate(); } },
               { id: "measure", section: "配合", label: measurePlanes ? "完成测量" : "测量", title: "点面测量。单个圆柱面显示直径；打开「选线」后改为选边线（快捷键 K，再按退出）", disabled: !root || busy, primary: measurePlanes, run: () => toggleMeasurePlanes() },
               { id: "gap", section: "配合", label: measuringDistance ? "测量中…" : "测量间距", title: "测量所选两件模型三角网格表面之间的最近距离", disabled: busy || measuringDistance || multiSelectedIds.size !== 2 || !root, run: () => { void measureSelectedDistance(); } },
