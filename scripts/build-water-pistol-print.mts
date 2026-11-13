@@ -117,6 +117,7 @@ const pumpOps: NativeOperation[] = [
   revAdd("nipple", "进水嘴锥管", INLET_X, -24, 0, [0, -1, 0], X, [[0, 0], [5.55, 0], [5.1, 8], [0, 8]]),
   cylOp("boss-a", "握把卡柱A", 14, -11.5, 0, [0, -1, 0], 8.5, 12),
   cylOp("boss-b", "握把卡柱B", 34, -11.5, 0, [0, -1, 0], 8.5, 12),
+  boxX("saddle", "握把鞍座", 24, -15.75, 0, 32, 8.5, 12),
   boxX("rib", "准星肋", 24, 15, 0, 32, 6, 5),
   cylOp("bore", `缸孔 Ø${BORE}`, -1, 0, 0, X, BORE_END + 1, BORE, "cutCylinder"),
   revCut("chamfer", "缸口倒角", 0, 0, 0, X, Y, [[10, -0.6], [12.4, -0.6], [10, 2.4]]),
@@ -234,7 +235,7 @@ const frameOps: NativeOperation[] = [
 const frame: NativeBody = {
   type: "extrusion", name: "底板", color: "#243044",
   origin: [21, -24.3, 0], x: X, y: Z, axis: Y, depth: 4,
-  loops: [rectLoop(0, 0, 38, 32)],
+  loops: [rectLoop(2, 0, 42, 32)],
   operations: frameOps,
 };
 
