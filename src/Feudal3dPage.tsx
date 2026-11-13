@@ -1239,7 +1239,9 @@ export default function Feudal3dPage() {
   const [swPath, setSwPath] = useState(() => defaultSwDocumentPath());
   const [showLog, setShowLog] = useState(false);
   const [showDrawing, setShowDrawing] = useState(false);
-  const [showStep, setShowStep] = useState(false);
+  /** ?step=<本机STEP路径> 深链：打开页面直接进 STEP 预览并自动加载该文件（下载后用 Feudal3D 打开） */
+  const [stepLink] = useState(() => new URLSearchParams(window.location.search).get("step")?.trim() ?? "");
+  const [showStep, setShowStep] = useState(!!stepLink);
   const [shotActive, setShotActive] = useState(false);
   /** 右侧模型参考面板（懒石网可内嵌，其它站右半屏打开） */
   const [refPanelOpen, setRefPanelOpen] = useState(initialPanelOpen);
@@ -3384,7 +3386,7 @@ export default function Feudal3dPage() {
         <Feudal3dDrawingPanel engine={engineRef.current} onClose={() => setShowDrawing(false)} />
       ) : null}
       {showLog ? <Feudal3dLogView onClose={() => setShowLog(false)} /> : null}
-      {showStep ? <Feudal3dStepPreview onClose={() => setShowStep(false)} /> : null}
+      {showStep ? <Feudal3dStepPreview initialPath={stepLink} onClose={() => setShowStep(false)} /> : null}
       {shotActive ? (
         <Feudal3dRegionScreenshot
           partName={st.partName || undefined}

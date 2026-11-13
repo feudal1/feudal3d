@@ -3,6 +3,7 @@ import { Canvas, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { registerFeudal3dGamepadMenu } from "./feudal3dGamepad";
 import * as THREE from "three";
+import { fetchChatApi } from "./chatProxyUrl";
 import { disposeStepGroup, parseStepFile, stepResultToGroup } from "./stepLoader";
 import type { StepParseResult } from "./stepParseTypes";
 
@@ -92,7 +93,7 @@ const primaryBtnStyle: CSSProperties = {
   color: "#fff",
 };
 
-export default function Feudal3dStepPreview(props: { onClose: () => void }) {
+export default function Feudal3dStepPreview(props: { onClose: () => void; initialPath?: string }) {
   const [status, setStatus] = useState<"idle" | "parsing" | "done" | "error">("idle");
   const [result, setResult] = useState<StepParseResult | null>(null);
   const [error, setError] = useState("");
@@ -123,6 +124,36 @@ export default function Feudal3dStepPreview(props: { onClose: () => void }) {
       }
     }
   };
+
+  // ?step=<本机路径> 深链：经 chat-artifact 读盘成 File 走同一条解析链（首次打开自动加载）
+  const initialPathRef = useRef(props.initialPath?.trim() ?? "");
+  useEffect(() => {
+    const filePath = initialPathRef.current;
+    if (!filePath) return;
+    initialPathRef.current = "";
+    const fileName = filePath.split(/[\\/]/).pop() || "model.step";
+    void (async () => {
+      const seq = ++parseSeqRef.current;
+      setStatus("parsing");
+      setError("");
+      try {
+        const res = await fetchChatApi(`/api/chat-artifact?path=${encodeURIComponent(filePath)}`, { cache: "no-store" });
+        if (!res.ok) {
+          const text = await res.text().catch(() => "");
+          throw new Error(`读取文件失败（HTTP ${res.status}）${text ? `：${text.slice(0, 120)}` : ""}`);
+        }
+        const blob = await res.blob();
+        if (parseSeqRef.current !== seq) return;
+        await openFile(new File([blob], fileName));
+      } catch (err) {
+        if (parseSeqRef.current === seq) {
+          setStatus("error");
+          setError(err instanceof Error ? err.message : String(err));
+        }
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const group = useMemo(() => (result ? stepResultToGroup(result) : null), [result]);
   useEffect(() => () => {
