@@ -9,5 +9,6 @@
 - **APK 离线建模**：建模引擎全在 webview 本地跑；项目存取手机本地库 `src/feudal3dLocalStore.ts`（IndexedDB `feudal3d-local`）为真相源兜底——新建项目用 `browser-feudal3d/` 虚拟路径纯本地，电脑项目联网读写电脑最新、断网回退缓存（`dirtyLocal` 标记手机新改动未同步）。App 内接口请求统一走 `fetchChatApi`：烘的 LAN :8794 → Tailscale :8794（`VITE_CHAT_TAILNET_ORIGIN`，build-apk.mjs 探测 `tailscale ip -4`）→ Gist 隧道（`VITE_SERVER_GIST_ID`），谁通记住谁；项目读写另有 2.5–4s 短超时保证断网不卡 UI。
 - **APK 启动自检更新**（`src/feudal3dUpdateCheck.ts`，仅 Capacitor）：拉 `https://gitee.com/feudal_1/code/releases/download/apks/apks.json` 清单比 `App.getInfo().build`（versionCode），有新版顶栏下出「下载」条，`Browser.open` 走系统浏览器下 APK 覆盖升级。清单由主仓库 `scripts/publish-apks-gitee.mjs` 每次发版更新；自检任何失败静默不打扰。
 - 装配出图约定仍见 `feudal3d-assembly-build-notes.md`，钣金改造见 `feudal3d-extrude-to-sheet-notes.md`。
+- **ElegooSlicer 命令行切片**：无 REST API，只能 CLI；inherits 不解析、参数禁空格、GUI 程序 stdout 丢失，三个坑的解法和封装脚本用法见 `ELEGOO-SLICER.md`。
 - 草图中点临时选中的行为在 `src/feudal3dEngine.ts`（`refreshCenterHover` / `centerArm` / `centerHover`）。
 - 「AI 改模型」：「更多」菜单项（手绘转 3D 下）→ 右侧 `src/Feudal3dAiChatPanel.tsx` 对话窗 → `server/feudal3dAiChat.mjs`（`/api/feudal3d-ai-chat`）跑代理循环，模型走 **OpenRouter 免费链**（运行时拉 :free 列表按偏好序取前 6 个逐个降级，10min 缓存，`FEUDAL3D_AI_MODEL` 可钉死）；工具 get_document / set_document（全量替换 Feudal3dDocument，前端 isFeudal3dDocument 校验后 applyDocument 重放）/ web_search / web_fetch；function calling 与 ```feudal3d-doc / ```feudal3d-tool 文本围栏双协议并行解析，空回复算失败换下一家。对话存面板模块级变量，关窗再开不清。

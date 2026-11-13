@@ -17,9 +17,12 @@ const MACHINE = process.env.ELEGOO_MACHINE || "Elegoo Centauri Carbon 0.4 nozzle
 const PROCESS = process.env.ELEGOO_PROCESS || "0.20mm Standard @Elegoo CC 0.4 nozzle";
 const FILAMENT = process.env.ELEGOO_FILAMENT || "Elegoo PLA @ECC";
 
+// 「--」之后的参数原样透传给切片器（如 --sparse-infill-density 10 --layer-height 0.24）
+const sep = process.argv.indexOf("--");
+const extraArgs = sep >= 0 ? process.argv.slice(sep + 1) : [];
 const input = process.argv[2];
 if (!input || !existsSync(input)) {
-  console.error("用法: npx tsx scripts/elegoo-slice.mts <输入.stl> [输出目录]");
+  console.error("用法: npx tsx scripts/elegoo-slice.mts <输入.stl> [输出目录] [-- 透传给切片器的参数]");
   process.exit(1);
 }
 const outDir = resolve(process.argv[3] || join(tmpdir(), "elegoo-slice-out"));
@@ -82,6 +85,7 @@ const args = [
   "--allow-newer-file",
   "--outputdir", outDir,
   resolve(input),
+  ...extraArgs,
 ];
 console.log("> elegoo-slicer.exe", args.map(a => a.includes(" ") ? `"${a}"` : a).join(" "));
 const log = join(workDir, "slice.log");
