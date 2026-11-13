@@ -581,6 +581,51 @@ console.log(`理想射速 ${vIdeal.toFixed(1)} m/s，计入阀和喷口损失后
 console.log(`真空弹道（枪口高 1 m）：15° ${vacuumRange(vReal, 15).toFixed(1)} m，25° ${vacuumRange(vReal, 25).toFixed(1)} m`);
 console.log(`水柱会散，稳定淋湿距离按 2–3.5 m 估计。活塞销距枢轴 ${pinLen.toFixed(1)} mm，待发转角 ${(phi * 180 / Math.PI).toFixed(1)}°，满扣行程转角约 ${swingDeg.toFixed(0)}°`);
 
+// —— 平面铰链四杆（装配页电机/拖动演示用）——
+// 真机构是「销在扳机叉槽里滑动」的曲柄滑块，四杆求解器只认纯铰链，
+// 所以把活塞近似成绕下方远点转动的摇杆（半径 4 m → 行程内近似水平滑动）：
+//   机架=泵体  摇杆=扳机  连杆=活塞销  滑杆=活塞（远点铰）
+// 铰点：枢轴(PIN 销心) / 叉销接触(PIN) / 销-塞耦合(-30,0) / 远点(-10,-4000)
+// 验算：扳机 -62° → 活塞推满 30 mm；反向约 +40° 求解器脱开=天然限位。
+function localSI(part: PartSpec, w: { x: number; y: number }): number[] {
+  const rz = part.rotateZ ?? 0;
+  const dx = w.x - part.pivot[0], dy = w.y - part.pivot[1];
+  const c = Math.cos(rz), s = Math.sin(rz);
+  return [(c * dx + s * dy) / 1000, (-s * dx + c * dy) / 1000];
+}
+const partById = (id: string) => parts.find(p => p.id === id)!;
+const hingeMate = (name: string, aId: string, wa: { x: number; y: number }, bId: string, wb: { x: number; y: number }) => ({
+  id: `@mate/${name}`,
+  scope: "",
+  name,
+  type: "feudal3dHINGE",
+  alignment: "swMateAlignALIGNED",
+  suppressed: false,
+  entities: [
+    { componentId: aId, type: "reference", parametersSI: localSI(partById(aId), wa), parametersFrame: "local" },
+    { componentId: bId, type: "reference", parametersSI: localSI(partById(bId), wb), parametersFrame: "local" },
+  ],
+});
+const W_ROD = { x: -30, y: 0 };
+const W_FAR = { x: -10, y: -4000 };
+const mates = [
+  hingeMate("铰链·扳机枢轴", "泵体-1", PIVOT, "扳机-1", PIVOT),
+  hingeMate("铰链·叉槽销", "扳机-1", PIN, "活塞销-1", PIN),
+  hingeMate("铰链·销塞耦合", "活塞销-1", W_ROD, "活塞-1", W_ROD),
+  hingeMate("铰链·滑杆远点", "活塞-1", W_FAR, "泵体-1", W_FAR),
+];
+const motors = [
+  {
+    id: "motor-扳机",
+    name: "扳机",
+    componentId: "扳机-1",
+    axis: "z",
+    angleDeg: 0,
+    speedDegPerSec: -30,
+    baseTransformSI: transformOf(partById("扳机-1")),
+  },
+];
+
 const snapshot = {
   format: "feudal3d-assembly-2",
   name: "纯打印水枪·拉栓版",
@@ -588,7 +633,8 @@ const snapshot = {
   configuration,
   capturedAt: new Date().toISOString(),
   components,
-  mates: [],
+  mates,
+  motors,
   warnings: [],
   parts: partRows,
 };

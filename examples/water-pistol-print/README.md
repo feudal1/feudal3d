@@ -10,6 +10,16 @@
 
 放进 `examples/<名>/` 的 `.f3d.json` 会被服务端自动扫描，出现在应用「最近项目」列表里并带「源码」标识。
 
+## 看机构动作（装配仿真）
+
+快照里已写好 4 条「平面铰链」配合和 1 个扳机电机，打开就能动：
+
+- **电机模式**：顶部切到电机，选「扳机」点 ▶ 运行仿真——扳机绕枢轴销扣下、活塞连销往前推（约 -62° 推满 30 mm 行程）。四杆近似不挡超程，活塞推过满行程后自己停仿真即可；停止后零件复位。
+- **移动模式**：直接拖扳机，活塞/活塞销跟着四杆走，可来回推拉看击发/复位。
+- 电机面板的转角滑块（-90°~90°）可手动来回拖当慢放。
+
+说明：真机构是「销在扳机叉槽里滑动」的曲柄滑块，Feudal3D 的铰链求解器只认纯铰链四杆，所以用「活塞绕下方 4 m 远点摆动」近似移动副——行程内活塞轨迹和直线滑动差 < 0.15 mm，演示足够准。这四条配合只影响仿真，不改几何、不影响打印。
+
 ## 外购件/软质件替代方案
 
 | 两用版的外购/手剪件 | 本版的全 PLA 刚性方案 |
@@ -46,4 +56,5 @@ npm exec --package=tsx -- tsx scripts/check-water-pistol-print.mts
 |---|---|
 | 参数化CAD生成与实体检查 | [build-water-pistol-print.mts](../../scripts/build-water-pistol-print.mts) |
 | 装配干涉抽查 | [check-water-pistol-print.mts](../../scripts/check-water-pistol-print.mts) |
+| 四杆/电机运动学验证 | [test-pistol-hinge.mts](../../scripts/test-pistol-hinge.mts)、[test-pistol-motor.mts](../../scripts/test-pistol-motor.mts)、[test-pistol-hinge-param.mts](../../scripts/test-pistol-hinge-param.mts)（铰点参数扫描） |
 | 两用版（买/剪密封件） | [build-water-pistol.mts](../../scripts/build-water-pistol.mts) |
