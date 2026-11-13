@@ -16,8 +16,17 @@ export type AssemblyMotor = {
   angleDeg: number;
   /** 电机模式自转速度（度/秒）。缺省按 60 */
   speedDegPerSec?: number;
+  /** 机械行程下限（度）。缺省不限；到限位后电机仿真反弹 */
+  minDeg?: number;
+  /** 机械行程上限（度）。缺省不限 */
+  maxDeg?: number;
   baseTransformSI: number[];
 };
+
+/** 按机械行程夹取目标角。 */
+export function clampMotorAngle(motor: Pick<AssemblyMotor, "minDeg" | "maxDeg">, angleDeg: number): number {
+  return Math.min(motor.maxDeg ?? Infinity, Math.max(motor.minDeg ?? -Infinity, angleDeg));
+}
 
 const WORLD: Record<MotorAxis, THREE.Vector3> = {
   x: new THREE.Vector3(1, 0, 0),
@@ -69,7 +78,8 @@ export function applyMotorAngle<T extends HingeAssembly>(
   if (!Number.isFinite(angleDeg)) return null;
   const comp = snapshot.components.find((c) => c.id === motor.componentId);
   if (!comp || comp.fixed) return null;
-  const desired = motorWorldMatrix(motor, angleDeg);
+  const clamped = clampMotorAngle(motor, angleDeg);
+  const desired = motorWorldMatrix(motor, clamped);
   const current = worldMatrix(comp.transformSI);
   const delta = desired.clone().multiply(current.clone().invert());
   const hinge = solvePlanarHinges(snapshot, motor.componentId, delta);
@@ -78,11 +88,11 @@ export function applyMotorAngle<T extends HingeAssembly>(
     const quat = new THREE.Quaternion();
     hinge.drivenDelta.decompose(pos, quat, new THREE.Vector3());
     const turned = 2 * Math.acos(Math.min(1, Math.abs(quat.w)));
-    const asked = Math.abs(angleDeg - motor.angleDeg);
+    const asked = Math.abs(clamped - motor.angleDeg);
     if (asked > 0.05 && turned < 1e-4 && pos.lengthSq() < 1e-6) return null;
     return {
       snapshot: hinge.snapshot,
-      motor: { ...motor, angleDeg },
+      motor: { ...motor, angleDeg: clamped },
     };
   }
   const components = snapshot.components.map((c) =>
@@ -90,6 +100,6 @@ export function applyMotorAngle<T extends HingeAssembly>(
   );
   return {
     snapshot: { ...snapshot, components },
-    motor: { ...motor, angleDeg },
+    motor: { ...motor, angleDeg: clamped },
   };
 }

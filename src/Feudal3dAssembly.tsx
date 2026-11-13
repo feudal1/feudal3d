@@ -3394,6 +3394,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const motorPlayingRef = useRef(false);
   /** 仿真中每个旋转变量自提交角度起累计的偏移（度）；每帧从真值快照重算目标角，不累积误差 */
   const motorOffsets = useRef(new Map<string, number>());
+  const motorDirections = useRef(new Map<string, number>());
   const motorStalled = useRef(new Set<string>());
   const motorTickRef = useRef<(dt: number) => void>(() => {});
   const [recentOpen, setRecentOpen] = useState(initialRecentOpen);
@@ -3895,6 +3896,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   function startMotorSim() {
     if (motorPlayingRef.current) return;
     motorOffsets.current.clear();
+    motorDirections.current.clear();
     motorStalled.current.clear();
     motorPlayingRef.current = true;
     setMotorPlaying(true);
@@ -3905,6 +3907,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     motorPlayingRef.current = false;
     setMotorPlaying(false);
     motorOffsets.current.clear();
+    motorDirections.current.clear();
     motorStalled.current.clear();
     const cur = snapshotRef.current;
     if (cur) syncExistingSceneTransforms(cur);
@@ -3920,14 +3923,21 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     for (const m of truth.motors) {
       const speed = m.speedDegPerSec ?? 60;
       if (!speed) continue;
-      const offset = (motorOffsets.current.get(m.id) ?? 0) + speed * step;
-      const applied = applyMotorAngle(sim, m, m.angleDeg + offset);
+      const dir = motorDirections.current.get(m.id) ?? 1;
+      const offset = (motorOffsets.current.get(m.id) ?? 0) + speed * dir * step;
+      let target = m.angleDeg + offset;
+      const lo = m.minDeg ?? -Infinity, hi = m.maxDeg ?? Infinity;
+      if (target < lo || target > hi) {
+        motorDirections.current.set(m.id, -dir); // 到机械限位反弹
+        target = Math.min(hi, Math.max(lo, target));
+      }
+      const applied = applyMotorAngle(sim, m, target);
       if (!applied) {
         if (!motorStalled.current.has(m.id)) { motorStalled.current.add(m.id); setMessage(`电机「${m.name}」到极限转不动，已停住`); }
         continue;
       }
       motorStalled.current.delete(m.id);
-      motorOffsets.current.set(m.id, offset);
+      motorOffsets.current.set(m.id, applied.motor.angleDeg - m.angleDeg);
       sim = { ...applied.snapshot, motors: (applied.snapshot.motors ?? []).map(x => x.id === m.id ? applied.motor : x) };
     }
     if (sim !== truth) syncExistingSceneTransforms(sim);
@@ -5832,7 +5842,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
                 <span style={{ fontSize: 10.5 }}>°/s</span>
                 <button type="button" style={compactBtn} disabled={busy} onClick={e => { const row = e.currentTarget.parentElement; const input = (row?.querySelector("input[type=number]") as HTMLInputElement | null); void setMotorSpeed(motor, Number(input?.value)); }}>应用速度</button>
               </div>
-              <input type="range" min={-90} max={90} step={1} aria-label="电机转角滑块" defaultValue={motor.angleDeg} key={`range:${motor.id}:${motor.angleDeg}`} onPointerUp={e => { void setMotorAngle(motor, Number((e.target as HTMLInputElement).value)); }} />
+              <input type="range" min={motor.minDeg ?? -90} max={motor.maxDeg ?? 90} step={1} aria-label="电机转角滑块" defaultValue={motor.angleDeg} key={`range:${motor.id}:${motor.angleDeg}`} onPointerUp={e => { void setMotorAngle(motor, Number((e.target as HTMLInputElement).value)); }} />
             </div>)}
           </div>;
         })()}

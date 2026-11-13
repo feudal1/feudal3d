@@ -31,8 +31,10 @@ function solidOf(mesh: EvaluatedBody, matrix: number[], hinge?: { y: number; z: 
   const base = new kernel.Manifold(src);
   if (hinge) {
     const a = (hinge.deg * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
-    // 绕 (y=hinge.y, z=hinge.z) 的 X 轴旋转：y' = y0 + dy·c - dz·s, z' = z0 + dy·s + dz·c
-    const rot = [1, 0, 0, 0, c, -s, 0, s, c, 0, -hinge.y * (1 - c) + hinge.z * s, -hinge.y * s - hinge.z * (1 - c)] as unknown as Mat4;
+    // 绕 (y=hinge.y, z=hinge.z) 的 X 轴旋转（16 元素列主序，与 worldMatrix/THREE 同约定）：
+    // y' = y0 + dy·c - dz·s, z' = z0 + dy·s + dz·c
+    const rot = [1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0,
+      0, hinge.y * (1 - c) + hinge.z * s, -hinge.y * s + hinge.z * (1 - c), 1] as unknown as Mat4;
     const t = base.transform(rot);
     base.delete();
     const w = t.transform(matrix as Mat4);
@@ -95,13 +97,16 @@ try {
       assert(v < 1e-3, `${ids[i]} × ${ids[j]} 干涉 ${v.toFixed(4)} mm³`);
     }
   });
-  check("翻板向内/向外扫膛无阻（穿过门框圈内孔）", () => {
-    const mesh = meshes.get("翻板-1")!;
-    const comp = snapshot.components.find((c: { id: string }) => c.id === "翻板-1");
+  const swept = (id: string, deg: number) => {
+    const mesh = meshes.get(id)!;
+    const comp = snapshot.components.find((c: { id: string }) => c.id === id);
     const matrix = worldMatrix(comp.transformSI).elements.slice();
+    return solidOf(mesh, matrix, { y: 0, z: 0, deg }); // 两件网格都已烤到铰链轴=局部原点
+  };
+  check("翻板行程 ±45° 内扫膛无阻，超限必卡门圈", () => {
     const blockers = [ring, body];
-    for (const deg of [-180, -165, -150, -135, -120, -105, -90, -75, -60, -45, -30, -15, 15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165]) {
-      const moved = solidOf(mesh, matrix, { y: 0, z: 0, deg }); // 翻板网格已烤到销轴=局部原点
+    for (const deg of [-45, -40, -30, -20, -10, 10, 20, 30, 40, 45]) {
+      const moved = swept("翻板-1", deg);
       try {
         for (const b of blockers) {
           const v = overlap(moved, b);
@@ -109,18 +114,27 @@ try {
         }
       } finally { moved.delete(); }
     }
-  });
-  check("翻盖 30°~170° 翻开扫掠不碰窝体与铰链耳", () => {
-    const mesh = meshes.get("翻盖-1")!;
-    const comp = snapshot.components.find((c: { id: string }) => c.id === "翻盖-1");
-    const matrix = worldMatrix(comp.transformSI).elements.slice();
-    for (const deg of [30, 60, 90, 120, 150, 170, 180, 210, 240, 270, 300, 330]) {
-      const moved = solidOf(mesh, matrix, { y: 0, z: 0, deg }); // 翻盖网格已烤到铰链轴=局部原点
+    for (const deg of [-120, 120]) { // sanity：行程外必须干涉，防止扫掠失效
+      const moved = swept("翻板-1", deg);
       try {
-        const v = overlap(moved, body);
-        assert(v < 1e-3, `翻盖 ${deg}° 与窝体干涉 ${v.toFixed(4)} mm³`);
+        const v = Math.max(...blockers.map(b => overlap(moved, b)));
+        assert(v > 1, `翻板 ${deg}° 未检测到预期干涉（扫掠可能失效）`);
       } finally { moved.delete(); }
     }
+  });
+  check("翻盖 -170°~0° 后掀扫掠不碰窝体，正向必穿顶", () => {
+    for (const deg of [-170, -150, -120, -90, -60, -30]) {
+      const moved = swept("翻盖-1", deg);
+      try {
+        const v = overlap(moved, body);
+        assert(v < 1e-3, `翻盖 ${deg}° 与窝体干涉 ${v.toFixed(2)} mm³`);
+      } finally { moved.delete(); }
+    }
+    const moved = swept("翻盖-1", 60); // sanity：正向开盖必须穿顶
+    try {
+      const v = overlap(moved, body);
+      assert(v > 1, "翻盖 +60° 未检测到预期干涉（扫掠可能失效）");
+    } finally { moved.delete(); }
   });
   check("销轴/螺丝全部位于孔内且不与宿主干涉", () => {
     assert(overlap(pin, ring) < 1e-3, "销轴与门框圈干涉");
