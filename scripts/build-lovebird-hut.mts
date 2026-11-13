@@ -20,7 +20,7 @@ const W = 170, D = 160, H = 165;            // 窝体外形
 const WALL = 3, FLOOR = 4;                  // 壁厚 / 底厚
 const R_OUT = 8, R_IN = 6;                  // 外棱 / 内腔倒角
 const FACE = -D / 2, BACK = D / 2;          // 前壁外面 / 后壁外面 y 坐标
-const HOLE_R = 30, HOLE_Z = 80;             // 入口 Ø60
+const HOLE_R = 30, HOLE_Z = 45;             // 入口 Ø60，下沿离地 15（鸟从笼底迈进）
 const FLOOR_HOLE_X = 74, FLOOR_HOLE_Y = 69; // 底孔 148×138（留 3mm 圈边）
 const VENT_D = 6, VENT_Z = 132;             // 侧壁透气孔
 // 翻板门
@@ -35,7 +35,7 @@ const LAX_Y = BACK + 5, LAX_Z = H + 8;      // 顶盖铰链轴（后沿上方 y=
 const LID_EAR_X0 = 65, LID_EAR_X1 = 68;     // 铰链耳 x=±65..68
 const LID_KNU_X0 = 58, LID_KNU_X1 = 63;     // 盖铰链筒 x=±58..63
 const RING_FLANGE_R = 40;                   // 门框圈法兰 Ø80
-const M4_POS: [number, number][] = [[24, 104], [-24, 56]]; // M4 凸台/底孔位（洞口外侧实体墙上）
+const M4_POS: [number, number][] = [[25, 68], [-25, 68]]; // M4 凸台/底孔位（洞顶上方、法兰内实体区）
 
 const kernel = await (Module as unknown as () => Promise<ManifoldToplevel>)();
 kernel.setup();
@@ -390,7 +390,7 @@ writeBinarySTL(join(printDir, "翻盖.stl"), dropToBed(meshes.get("翻盖")!.pos
 const note = `牡丹鹦鹉挡风窝（双向翻板门 + 铰链翻盖）打印与装配
 
 外形 170×160×165，壁 3、底 4；内腔 164×154×161。外壳全部 R8 倒圆角，内腔底角 R6。
-正面入口 Ø60（中心高 80），内装「门框圈 + 翻板」：
+正面入口 Ø60（中心高 45，下沿离地 15，鸟从笼底一步迈进），内装「门框圈 + 翻板」：
 - 翻板 Ø54 顶部铰链，鸟从外顶开进、从内顶开出，松手自然垂下挡风；
 - 翻板与框内孔 Ø56 之间留 1mm 边缝保证摆动，挡风靠板面遮挡而非密封；
 - 销轴 Ø2.4×22 为打印件：翻板先斜着放进框孔，对准耳筒后从圈外缘右侧
