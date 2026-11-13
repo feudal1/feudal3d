@@ -75,16 +75,16 @@ try {
     pin = solids.get("门销-1")!, lid = solids.get("翻盖-1")!, perch = solids.get("站棍-1")!;
 
   check("窝体内腔开口且入口孔贯通", () => {
-    assert(probe(body, 0, -57, 62) < 0.01, "入口未贯通");
-    assert(probe(body, 0, 0, 60) < 0.01, "内腔未掏空");
+    assert(probe(body, 0, -68, 72) < 0.01, "入口未贯通");
+    assert(probe(body, 0, 0, 70) < 0.01, "内腔未掏空");
     assert(probe(body, 0, 0, 2) > 0.99, "底被切穿");
-    assert(probe(body, 0, -57, 22) < 0.01, "站棍孔未贯通");
-    assert(probe(body, -57, 0, 95) < 0.01 && probe(body, 57, 0, 95) < 0.01, "透气孔未贯通");
+    assert(probe(body, 0, -68, 24) < 0.01, "站棍孔未贯通");
+    assert(probe(body, -73, 0, 118) < 0.01 && probe(body, 73, 0, 118) < 0.01, "透气孔未贯通");
   });
   check("翻板盖住洞口中心，销轴穿过铰链", () => {
-    assert(probe(flap, 0, -57, 62) > 0.9, "翻板未盖住洞口");
-    assert(probe(pin, 0, -57, 86) > 0.9, "销轴未就位");
-    assert(probe(ring, 0, -60, 62) < 0.01, "门框圈内孔被堵");
+    assert(probe(flap, 0, -68, 71) > 0.9, "翻板未盖住洞口");
+    assert(probe(pin, 0, -68, 99) > 0.9, "销轴未就位");
+    assert(probe(ring, 0, -71, 72) < 0.01, "门框圈内孔被堵");
   });
   check("关门状态零实体干涉", () => {
     const skip = (id: string) => id.startsWith("螺丝");
@@ -101,7 +101,7 @@ try {
     const matrix = worldMatrix(comp.transformSI).elements.slice();
     const blockers = [ring, body];
     for (const deg of [-150, -120, -90, -60, -30, 30, 60, 90, 120, 150]) {
-      const moved = solidOf(mesh, matrix, { y: -57, z: 86, deg });
+      const moved = solidOf(mesh, matrix, { y: -68, z: 99, deg });
       try {
         for (const b of blockers) {
           const v = overlap(moved, b);
@@ -115,7 +115,7 @@ try {
     const comp = snapshot.components.find((c: { id: string }) => c.id === "翻盖-1");
     const matrix = worldMatrix(comp.transformSI).elements.slice();
     for (const deg of [30, 60, 90, 120, 150, 170]) {
-      const moved = solidOf(mesh, matrix, { y: 64, z: 120, deg });
+      const moved = solidOf(mesh, matrix, { y: 75, z: 148, deg });
       try {
         const v = overlap(moved, body);
         assert(v < 1e-3, `翻盖 ${deg}° 与窝体干涉 ${v.toFixed(4)} mm³`);

@@ -1,8 +1,8 @@
 // 牡丹鹦鹉挡风窝（双向翻板门 + 铰链翻盖）→ Feudal3D 装配 + 分件 STL
-// 窝体 118×118×112 外壳 R8 全倒圆角，壁 4 底 4；内腔 110×110，壁底交界 R6。
-// 正面入口 Ø57（中心 z=62），装「门框圈 + 翻板」：翻板 Ø47×3 顶部铰链，
-// 鸟从外顶开进、从内顶开出，平时自然垂下挡风；销轴为打印件 Ø2.4。
-// 顶盖 118×118×10 R5，后边两只铰链耳配 M3×10 自攻（耳孔 Ø3.4、盖孔 Ø2.6）。
+// 窝体 150×140×140 外壳 R8 全倒圆角，壁 4 底 4；内腔 142×132，壁底交界 R6。
+// 正面入口 Ø64，装「门框圈 + 翻板」：翻板 Ø54 顶部铰链，鸟从外顶开进、
+// 从内顶开出，平时垂下挡风；销轴 Ø2.4 打印件从圈外缘推入。
+// 顶盖 150×140×10 R5，后沿双铰链耳配 M3×10 自攻（耳孔 Ø3.4、盖孔 Ø2.6）。
 // 门框圈用 2× M4×10 固定到前壁（法兰+凸台过孔 Ø4.3，壁上攻丝底孔 Ø3.4）。
 // 正面下方带站棍（Ø10，止口环），两侧壁各 3 个 Ø6 透气孔，后壁两条扎带槽。
 // 用法：npx tsx scripts/build-lovebird-hut.mts <输出.f3d.json>
@@ -15,23 +15,26 @@ import type { NativeBody } from "../src/feudal3dNative.ts";
 import { evaluateNativeBody } from "../src/feudal3dSolidKernel.ts";
 
 // —— 尺寸（mm）——
-const W = 118, D = 118, H = 112;      // 窝体外形
-const WALL = 4, FLOOR = 4;            // 壁厚 / 底厚
-const R_OUT = 8, R_IN = 6;            // 外棱 / 内腔倒角
-const HOLE_R = 28.5, HOLE_Z = 62;     // 入口 Ø57
-const PERCH_Z = 22, PERCH_D = 10.3;   // 站棍孔
-const VENT_D = 6, VENT_Z = 95;        // 侧壁透气孔
+const W = 150, D = 140, H = 140;            // 窝体外形
+const WALL = 4, FLOOR = 4;                  // 壁厚 / 底厚
+const R_OUT = 8, R_IN = 6;                  // 外棱 / 内腔倒角
+const FACE = -D / 2, BACK = D / 2;          // 前壁外面 / 后壁外面 y 坐标
+const HOLE_R = 32, HOLE_Z = 72;             // 入口 Ø64
+const PERCH_Z = 24, PERCH_D = 10.3;         // 站棍孔
+const VENT_D = 6, VENT_Z = 118;             // 侧壁透气孔
 // 翻板门
-const BORE_R = 24.5;                  // 门框圈内孔 Ø49
-const FLAP_R = 23.5, FLAP_T = 3;      // 翻板 Ø47
-const FLAP_Y = -57;                   // 翻板平面（壁厚中线内）
-const HINGE_Y = -57, HINGE_Z = 86;    // 翻板铰链轴（门圈内孔顶）
-const PIN_D = 2.4, PIN_CH = 2.6;      // 销轴 / 销孔
+const BORE_R = 28;                          // 门框圈内孔 Ø56
+const FLAP_R = 27, FLAP_T = 3.5;            // 翻板 Ø54
+const FLAP_Y = FACE + 2;                    // 翻板平面（壁厚中线内，-68）
+const HINGE_Y = FLAP_Y, HINGE_Z = HOLE_Z + BORE_R - 1; // 翻板铰链轴（门圈内孔顶 z=99）
+const PIN_D = 2.4, PIN_CH = 2.6;            // 销轴 / 销孔
 // 顶盖铰链
-const LID_Z0 = H, LID_T = 10;         // 盖底 z=112，厚 10
-const LAX_Y = 64, LAX_Z = 120;        // 顶盖铰链轴（后沿上方）
-const LID_EAR_X0 = 45, LID_EAR_X1 = 48;
-const LID_KNU_X0 = 38, LID_KNU_X1 = 43;
+const LID_Z0 = H, LID_T = 10;               // 盖底 z=140，厚 10
+const LAX_Y = BACK + 5, LAX_Z = H + 8;      // 顶盖铰链轴（后沿上方 y=75 z=148）
+const LID_EAR_X0 = 57, LID_EAR_X1 = 60;     // 铰链耳 x=±57..60
+const LID_KNU_X0 = 50, LID_KNU_X1 = 55;     // 盖铰链筒 x=±50..55
+const RING_FLANGE_R = 40;                   // 门框圈法兰 Ø80
+const M4_POS: [number, number][] = [[25, 95], [-25, 49]]; // M4 凸台/底孔位（圈心相对）
 
 const kernel = await (Module as unknown as () => Promise<ManifoldToplevel>)();
 kernel.setup();
@@ -103,62 +106,62 @@ function buildBody(): Manifold {
   const adds: Manifold[] = [outer.subtract(inner)];
   outer.delete(); inner.delete();
   const cuts: Manifold[] = [];
-  // 入口 Ø57（前面 y=-59）
-  cuts.push(cylAt(0, -75, HOLE_Z, [0, 1, 0], 30, HOLE_R));
+  // 入口 Ø64（前面）
+  cuts.push(cylAt(0, FACE - 15, HOLE_Z, [0, 1, 0], 30, HOLE_R));
   // 站棍孔
-  cuts.push(cylAt(0, -75, PERCH_Z, [0, 1, 0], 30, PERCH_D / 2));
+  cuts.push(cylAt(0, FACE - 15, PERCH_Z, [0, 1, 0], 30, PERCH_D / 2));
   // 两侧壁各 3 个透气孔（一刀穿两壁）
-  for (const y of [-20, 0, 20]) cuts.push(cylAt(-75, y, VENT_Z, [1, 0, 0], 150, VENT_D / 2, 32));
+  for (const y of [-20, 0, 20]) cuts.push(cylAt(-W / 2 - 5, y, VENT_Z, [1, 0, 0], W + 10, VENT_D / 2, 32));
   // 门框圈 M4 攻丝底孔 Ø3.4（与法兰凸台对位）
-  for (const [x, z] of [[22, 82], [-22, 42]]) cuts.push(cylAt(x, -70, z, [0, 1, 0], 15, 1.7));
-  // 后壁两条扎带槽（胶囊形 5×15，中心 x=±30）
+  for (const [x, z] of M4_POS) cuts.push(cylAt(x, FACE - 10, z, [0, 1, 0], 15, 1.7));
+  // 后壁两条扎带槽（胶囊形 5×15，中心 x=±40）
   for (const sx of [-1, 1]) {
-    const x = sx * 30;
-    cuts.push(box(x - 2.5, 50, 80, x + 2.5, 70, 90));
-    cuts.push(cylAt(x, 50, 80, [0, 1, 0], 20, 2.5, 24));
-    cuts.push(cylAt(x, 50, 90, [0, 1, 0], 20, 2.5, 24));
+    const x = sx * 40;
+    cuts.push(box(x - 2.5, BACK - 10, 105, x + 2.5, BACK + 10, 115));
+    cuts.push(cylAt(x, BACK - 10, 105, [0, 1, 0], 20, 2.5, 24));
+    cuts.push(cylAt(x, BACK - 10, 115, [0, 1, 0], 20, 2.5, 24));
   }
-  // 顶盖铰链耳（后壁顶部，x=±45..48，轴 y=64 z=120）
+  // 顶盖铰链耳（后壁顶部，x=±57..60，轴 y=75 z=148）
   for (const sx of [-1, 1]) {
     const [x0, x1] = sx > 0 ? [LID_EAR_X0, LID_EAR_X1] : [-LID_EAR_X1, -LID_EAR_X0];
-    adds.push(box(x0, 56, 100, x1, 68, 108));            // 底座（咬进后壁顶部）
-    adds.push(box(x0, 59.5, 108, x1, 68, 122.5));        // 立板（盖背沿以外）
-    adds.push(cylAt(sx * 45, LAX_Y, LAX_Z, [sx, 0, 0], 3, 4.8)); // 顶部圆头
-    cuts.push(cylAt(sx * 40, LAX_Y, LAX_Z, [sx, 0, 0], 15, 1.7)); // M3 过孔 Ø3.4
+    adds.push(box(x0, BACK - 3, H - 12, x1, BACK + 9, H - 4));       // 底座（咬进后壁顶部）
+    adds.push(box(x0, BACK + 0.5, H - 6, x1, BACK + 9, H + 10.5));   // 立板（盖背沿以外，与底座咬 2mm）
+    adds.push(cylAt(sx * LID_EAR_X0, LAX_Y, LAX_Z, [sx, 0, 0], 3, 4.8)); // 顶部圆头
+    cuts.push(cylAt(sx * (LID_EAR_X0 - 4), LAX_Y, LAX_Z, [sx, 0, 0], 15, 1.7)); // M3 过孔 Ø3.4
   }
   return subtractAll(unionAll(adds), cuts);
 }
 
 // ========== 门框圈（翻板门的框，M4×10 固定，打印件先装好再粘进洞口）==========
 function buildRing(): Manifold {
-  const tube = cylAt(0, -60, HOLE_Z, [0, 1, 0], 6, HOLE_R - 0.3);   // 外圈 Ø56.4，伸进法兰 1mm 咬合
-  const flange = cylAt(0, -61, HOLE_Z, [0, 1, 0], 2, 30.5);         // 法兰 Ø61
+  const tube = cylAt(0, FACE - 1, HOLE_Z, [0, 1, 0], 6, HOLE_R - 0.3); // 外圈 Ø63.4，伸进法兰 1mm 咬合
+  const flange = cylAt(0, FACE - 2, HOLE_Z, [0, 1, 0], 2, RING_FLANGE_R); // 法兰 Ø80
   const pads: Manifold[] = [];
-  for (const [x, z] of [[22, 82], [-22, 42]])                       // M4 凸台（外鼓，咬进法兰）
-    pads.push(cylAt(x, -65, z, [0, 1, 0], 5.8, 4.5));
+  for (const [x, z] of M4_POS)                                     // M4 凸台（外鼓，咬进法兰）
+    pads.push(cylAt(x, FACE - 6, z, [0, 1, 0], 5.8, 4.5));
   const ring = unionAll([tube, flange, ...pads]);
   const cuts: Manifold[] = [];
-  cuts.push(cylAt(0, -70, HOLE_Z, [0, 1, 0], 20, BORE_R));          // 内孔 Ø49
+  cuts.push(cylAt(0, FACE - 10, HOLE_Z, [0, 1, 0], 20, BORE_R));     // 内孔 Ø56
   // 翻板铰链凹槽（让翻板耳转进来，凹槽藏在壁孔里；切穿法兰顶免碎渣）
-  cuts.push(box(-9, -63, 82, 9, -51, 96));
+  cuts.push(box(-10, FACE - 4, HINGE_Z - 4, 10, FACE + 9, HINGE_Z + 10));
   // 销轴通道：右侧通孔（从圈外缘插入，销与圈外缘齐平），左侧盲孔座
-  // （z=86 处圈壁仅 |x|≈5..15 宽，放不下沉头；无头销靠摩擦/点胶防脱）
-  cuts.push(cylAt(4.5, HINGE_Y, HINGE_Z, [1, 0, 0], 11, PIN_CH / 2));
-  cuts.push(cylAt(-12, HINGE_Y, HINGE_Z, [1, 0, 0], 8, PIN_CH / 2));
+  // （铰链轴高度处圈壁仅 |x|≈7..17 宽，放不下沉头；无头销靠摩擦/点胶防脱）
+  cuts.push(cylAt(6.5, HINGE_Y, HINGE_Z, [1, 0, 0], 11, PIN_CH / 2));
+  cuts.push(cylAt(-14, HINGE_Y, HINGE_Z, [1, 0, 0], 8, PIN_CH / 2));
   // M4 过孔 Ø4.3（穿透凸台+法兰，壁上攻丝）
-  for (const [x, z] of [[22, 82], [-22, 42]])
-    cuts.push(cylAt(x, -70, z, [0, 1, 0], 15, 2.15));
+  for (const [x, z] of M4_POS)
+    cuts.push(cylAt(x, FACE - 10, z, [0, 1, 0], 15, 2.15));
   return subtractAll(ring, cuts);
 }
 
 // ========== 翻板（圆片 + 顶部耳板 + 铰链筒）==========
 function buildFlap(): Manifold {
   const parts: Manifold[] = [];
-  parts.push(cylAt(0, FLAP_Y - FLAP_T / 2, 61, [0, 1, 0], FLAP_T, FLAP_R)); // 圆片 Ø47
-  parts.push(box(-8, FLAP_Y - FLAP_T / 2, 80, 8, FLAP_Y + FLAP_T / 2, 86.5)); // 顶耳板
-  parts.push(cylAt(-7, HINGE_Y, HINGE_Z, [1, 0, 0], 14, 3.5));              // 铰链筒 Ø7
+  parts.push(cylAt(0, FLAP_Y - FLAP_T / 2, HOLE_Z - 1, [0, 1, 0], FLAP_T, FLAP_R)); // 圆片 Ø54
+  parts.push(box(-8, FLAP_Y - FLAP_T / 2, HOLE_Z + 21, 8, FLAP_Y + FLAP_T / 2, HINGE_Z + 0.5)); // 顶耳板
+  parts.push(cylAt(-8, HINGE_Y, HINGE_Z, [1, 0, 0], 16, 3.8));                        // 铰链筒 Ø7.6（避开洞沿）
   const flap = unionAll(parts);
-  const cuts = [cylAt(-9, HINGE_Y, HINGE_Z, [1, 0, 0], 18, PIN_CH / 2)];    // 销孔 Ø2.6
+  const cuts = [cylAt(-9, HINGE_Y, HINGE_Z, [1, 0, 0], 18, PIN_CH / 2)];              // 销孔 Ø2.6
   return subtractAll(flap, cuts);
 }
 
@@ -172,20 +175,19 @@ function buildLid(): Manifold {
   const parts: Manifold[] = [roundedBox(W, D, LID_T, 5).translate([0, 0, LID_Z0 + LID_T / 2])];
   for (const sx of [-1, 1]) {
     const [x0, x1] = sx > 0 ? [LID_KNU_X0, LID_KNU_X1] : [-LID_KNU_X1, -LID_KNU_X0];
-    parts.push(box(x0, 58.5, 112, x1, 64.5, 119));                 // 铰链臂（咬盖后沿）
-    parts.push(cylAt(sx * 38, LAX_Y, LAX_Z, [sx, 0, 0], 5, 4.5));  // 铰链筒 Ø9
+    parts.push(box(x0, BACK - 1.5, LID_Z0 + 2, x1, LAX_Y + 0.5, LAX_Z - 1)); // 铰链臂（咬盖后沿，底抬高避开 R5 弧面）
+    parts.push(cylAt(sx * LID_KNU_X0, LAX_Y, LAX_Z, [sx, 0, 0], 5, 4.5)); // 铰链筒 Ø9
   }
-  parts.push(box(-12, -63, 118, 12, -55, 124));                    // 前缘捏手
+  parts.push(box(-12, FACE - 4, LID_Z0 + 6, 12, FACE + 4, LID_Z0 + 12));  // 前缘捏手
   const lid = unionAll(parts);
   const cuts: Manifold[] = [];
   for (const sx of [-1, 1]) {
-    const [x0] = sx > 0 ? [LID_KNU_X0] : [-LID_KNU_X1];
-    cuts.push(cylAt(sx * 36, LAX_Y, LAX_Z, [sx, 0, 0], 9, 1.3)); // M3 攻丝 Ø2.6
+    cuts.push(cylAt(sx * (LID_KNU_X0 - 4), LAX_Y, LAX_Z, [sx, 0, 0], 9, 1.3)); // M3 攻丝 Ø2.6
   }
   // 盖底后沿 45° 倒角（开盖扫掠让位）
-  const chamfer = M.cube([130, 5, 5]);
+  const chamfer = M.cube([W + 12, 5, 5]);
   const cm = new THREE.Matrix4().makeRotationX(Math.PI / 4);
-  cm.setPosition(0, 59.5, 111);
+  cm.setPosition(0, BACK + 0.5, LID_Z0 - 1);
   const chamferTool = chamfer.transform(cm.elements as Mat4);
   chamfer.delete();
   cuts.push(chamferTool);
@@ -232,7 +234,7 @@ for (const [name, solid] of solids) {
   } finally { solid.delete(); }
 }
 
-// —— 装配（transformSI = 3×3 旋转 + 平移，米）——
+// —— 装配（transformSI = 列主序 3×3 旋转 + 平移（米）+ 缩放）——
 const tId = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1];
 const ID9 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 const rotY180 = [-1, 0, 0, 0, 1, 0, 0, 0, -1];
@@ -244,13 +246,13 @@ const components = [
   { id: "窝体-1", parentId: "", name: "窝体", path: "feudal3d:窝体", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
   { id: "门框圈-1", parentId: "", name: "门框圈", path: "feudal3d:门框圈", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tId },
   { id: "翻板-1", parentId: "", name: "翻板", path: "feudal3d:翻板", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tId },
-  { id: "门销-1", parentId: "", name: "门销", path: "feudal3d:门销", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(ID9, -11, HINGE_Y, HINGE_Z) }, // 销身 -11..14
+  { id: "门销-1", parentId: "", name: "门销", path: "feudal3d:门销", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(ID9, -11, HINGE_Y, HINGE_Z) }, // 销身 -11..13
   { id: "翻盖-1", parentId: "", name: "翻盖", path: "feudal3d:翻盖", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tId },
-  { id: "站棍-1", parentId: "", name: "站棍", path: "feudal3d:站棍", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(ID9, 0, -94, PERCH_Z) },
-  { id: "螺丝M3-右", parentId: "", name: "螺丝M3-右", path: "feudal3d:螺丝M3", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(rotY180, 48, LAX_Y, LAX_Z) },
-  { id: "螺丝M3-左", parentId: "", name: "螺丝M3-左", path: "feudal3d:螺丝M3", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(ID9, -48, LAX_Y, LAX_Z) },
-  { id: "螺丝M4-上", parentId: "", name: "螺丝M4-上", path: "feudal3d:螺丝M4", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(rotZ90, 22, -65, 82) },
-  { id: "螺丝M4-下", parentId: "", name: "螺丝M4-下", path: "feudal3d:螺丝M4", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(rotZ90, -22, -65, 42) },
+  { id: "站棍-1", parentId: "", name: "站棍", path: "feudal3d:站棍", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(ID9, 0, FACE - 35, PERCH_Z) },
+  { id: "螺丝M3-右", parentId: "", name: "螺丝M3-右", path: "feudal3d:螺丝M3", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(rotY180, LID_EAR_X1, LAX_Y, LAX_Z) },
+  { id: "螺丝M3-左", parentId: "", name: "螺丝M3-左", path: "feudal3d:螺丝M3", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(ID9, -LID_EAR_X1, LAX_Y, LAX_Z) },
+  { id: "螺丝M4-上", parentId: "", name: "螺丝M4-上", path: "feudal3d:螺丝M4", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(rotZ90, M4_POS[0][0], FACE - 6, M4_POS[0][1]) },
+  { id: "螺丝M4-下", parentId: "", name: "螺丝M4-下", path: "feudal3d:螺丝M4", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(rotZ90, M4_POS[1][0], FACE - 6, M4_POS[1][1]) },
 ];
 
 // —— 各零件 evaluated 缓存（内核重算，保证与显示一致）——
@@ -334,7 +336,7 @@ writeBinarySTL(join(printDir, "翻板.stl"), dropToBed(meshes.get("翻板")!.pos
 // 门销：平放
 writeBinarySTL(join(printDir, "门销.stl"), dropToBed(meshes.get("门销")!.positions), meshes.get("门销")!.indices);
 // 翻盖：顶面朝下放床（铰链筒朝上）
-const lidMap = (x: number, y: number, z: number): [number, number, number] => [x, y, 236 - z];
+const lidMap = (x: number, y: number, z: number): [number, number, number] => [x, y, 310 - z];
 writeBinarySTL(join(printDir, "翻盖.stl"), dropToBed(meshes.get("翻盖")!.positions, lidMap), meshes.get("翻盖")!.indices);
 // 站棍：止口端面贴床，棍身朝上
 const perchMap = (x: number, y: number, z: number): [number, number, number] => [x, z, -y];
@@ -342,19 +344,19 @@ writeBinarySTL(join(printDir, "站棍.stl"), dropToBed(meshes.get("站棍")!.pos
 
 const note = `牡丹鹦鹉挡风窝（双向翻板门 + 铰链翻盖）打印与装配
 
-外形 118×118×112，壁 4、底 4；内腔 110×110×108。外壳全部 R8 倒圆角，内腔底角 R6。
-正面入口 Ø57（中心高 62），内装「门框圈 + 翻板」：
-- 翻板 Ø47 顶部铰链，鸟从外顶开进、从内顶开出，松手自然垂下挡风；
-- 翻板与框内孔 Ø49 之间留 1mm 边缝保证摆动，挡风靠板面遮挡而非密封；
-- 销轴 Ø2.4×25 为打印件：翻板先斜着放进框孔，对准耳筒后从圈外缘右侧
+外形 150×140×140，壁 4、底 4；内腔 142×132×136。外壳全部 R8 倒圆角，内腔底角 R6。
+正面入口 Ø64（中心高 72），内装「门框圈 + 翻板」：
+- 翻板 Ø54 顶部铰链，鸟从外顶开进、从内顶开出，松手自然垂下挡风；
+- 翻板与框内孔 Ø56 之间留 1mm 边缝保证摆动，挡风靠板面遮挡而非密封；
+- 销轴 Ø2.4×24 为打印件：翻板先斜着放进框孔，对准耳筒后从圈外缘右侧
   通道推入销轴，端面与圈外缘齐平即可（松了点一滴胶）。
-顶盖 118×118×10 全 R5 倒圆角，后沿两只铰链筒：
+顶盖 150×140×10 全 R5 倒圆角，后沿两只铰链筒：
 - M3×10 自攻从外向内穿过铰链耳（Ø3.4 过孔）拧进盖耳筒（Ø2.6），
   盖即可向后翻开；捏前缘小舌掀开。
 门框圈固定：法兰两个 Ø9 凸台处用 M4×10 自攻拧进前壁（壁底孔 Ø3.4，
 螺丝头不外凸）；也可在圈外缘点胶辅助。
-站棍 Ø10×41 带 Ø16 止口环，插入前壁 Ø10.3 孔（中心高 22），点胶固定。
-两侧壁各 3 个 Ø6 透气孔（高 95），后壁两条 5×15 扎带槽可挂笼固定。
+站棍 Ø10×41 带 Ø16 止口环，插入前壁 Ø10.3 孔（中心高 24），点胶固定。
+两侧壁各 3 个 Ø6 透气孔（高 118），后壁两条 5×15 扎带槽可挂笼固定。
 
 打印摆放（STL 已摆正，底面在 Z=0，均免支撑）：
 - 窝体：开口朝上原样打。
