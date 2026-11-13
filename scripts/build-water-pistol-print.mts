@@ -233,7 +233,7 @@ const frameOps: NativeOperation[] = [
   cylOp("screw-b", "握把卡孔B", 34, -25, 0, Y, 8, 4.6, "cutCylinder"),
 ];
 const frame: NativeBody = {
-  type: "extrusion", name: "底板", color: "#243044",
+  type: "extrusion", name: "握把", color: "#243044",
   origin: [21, -24.3, 0], x: X, y: Z, axis: Y, depth: 4,
   loops: [rectLoop(2, 0, 42, 32)],
   operations: frameOps,
