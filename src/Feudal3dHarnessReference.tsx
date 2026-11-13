@@ -266,6 +266,8 @@ export default function Feudal3dHarnessReference({ suppressThumb = false }: { su
   const dismissThumb = () => {
     writeStorage(DISMISS_KEY, referenceIdentity(model?.name, ref?.id) || "hidden");
     setThumbHidden(true);
+    // 收起参考窗口 = 查看窗（居中大窗/右侧停靠）一起关，别只藏卡片留着大窗
+    setOpen(false);
   };
 
   const switchViewMode = () => {
@@ -286,7 +288,7 @@ export default function Feudal3dHarnessReference({ suppressThumb = false }: { su
   return (
     <>
       <div style={cornerStyle} onDragOver={(event) => event.preventDefault()} onDrop={onDrop}>
-        {!suppressThumb && !thumbHidden && model ? (
+        {!open && !suppressThumb && !thumbHidden && model ? (
           <div style={thumbWrapStyle}>
             <button type="button" style={thumbButtonStyle} title="查看参考模型（手柄三杠 / Start，打开后左摇杆旋转）" onClick={() => setOpen(true)}>
               <img src={model.thumbUrl} alt={model.name} style={thumbImageStyle} />
@@ -301,7 +303,7 @@ export default function Feudal3dHarnessReference({ suppressThumb = false }: { su
               ✕
             </button>
           </div>
-        ) : !suppressThumb && !thumbHidden && ref ? (
+        ) : !open && !suppressThumb && !thumbHidden && ref ? (
           <div style={thumbWrapStyle}>
             <button type="button" style={thumbButtonStyle} title="查看参考图（手柄三杠 / Start）" onClick={() => setOpen(true)}>
               <img src={ref.imageUrl} alt={ref.title || "参考图"} style={thumbImageStyle} />
