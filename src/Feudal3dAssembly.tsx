@@ -5514,14 +5514,17 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
               { id: "mate", section: "配合", label: mateDraft ? "取消新建配合" : "新建配合", title: mateDraft ? "正在新建配合，再点可取消" : "先选择配合类型；重合配合点两个平面，所属装配体整组贴合", disabled: busy || !hasParts, primary: !!mateDraft, run: () => { if (mateDraft) cancelCreateMate(); else beginCreateMate(); } },
               { id: "measure", section: "配合", label: measurePlanes ? "完成测量" : "测量", title: "点面测量。单个圆柱面显示直径；打开「选线」后改为选边线（快捷键 K，再按退出）", disabled: !root || busy, primary: measurePlanes, run: () => toggleMeasurePlanes() },
               { id: "gap", section: "配合", label: measuringDistance ? "测量中…" : "测量间距", title: "测量所选两件模型三角网格表面之间的最近距离", disabled: busy || measuringDistance || multiSelectedIds.size !== 2 || !root, run: () => { void measureSelectedDistance(); } },
-              ...MODEL_REF_SITES.map((site) => ({
-                id: `ref-site-${site.id}`,
-                section: "参考站点",
-                label: site.label,
-                title: `${site.tip || site.url}；在右半屏新窗口打开`,
-                run: () => openRefSitePopup(site.url, site.embed === "lazystones" ? "feudal3d-lazystones" : `feudal3d-ref-${site.id}`),
-              })),
             ]}
+          />
+          <Feudal3dOverflowMenu
+            label="参考站点"
+            title="3D 模型/图纸参考网页：懒石网等，在右半屏新窗口打开"
+            items={MODEL_REF_SITES.map((site) => ({
+              id: `ref-site-${site.id}`,
+              label: site.label,
+              title: `${site.tip || site.url}；在右半屏新窗口打开`,
+              run: () => openRefSitePopup(site.url, site.embed === "lazystones" ? "feudal3d-lazystones" : `feudal3d-ref-${site.id}`),
+            }))}
           />
       </div>
       {treeOpen ? (
