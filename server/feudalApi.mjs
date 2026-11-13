@@ -758,6 +758,13 @@ async function saveFeudal3dReferenceModel(name, buf) {
   return feudal3dReferenceModelPublic(meta);
 }
 
+async function clearFeudal3dReferenceModel() {
+  feudal3dRefModel = null;
+  await fs.rm(FEUDAL3D_REF_MODEL_DIR, { recursive: true, force: true }).catch(() => undefined);
+  feudal3dCmdQueue.push("reference-model");
+  flushFeudal3dCaptureWaiters();
+}
+
 async function loadFeudal3dReferenceModelMeasures() {
   try {
     const data = JSON.parse(await fs.readFile(FEUDAL3D_REF_MODEL_MEASURES, "utf8"));
@@ -1396,6 +1403,11 @@ export async function handleFeudal3dApi(req, res) {
       } catch (err) {
         json(res, 400, { success: false, message: err instanceof Error ? err.message : String(err) });
       }
+      return true;
+    }
+    if (feudal3dPath === "/api/feudal3d-reference/model" && req.method === "DELETE") {
+      await clearFeudal3dReferenceModel();
+      json(res, 200, { success: true, empty: true });
       return true;
     }
     if (feudal3dPath === "/api/feudal3d-reference/model" && req.method === "GET") {

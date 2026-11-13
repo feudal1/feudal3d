@@ -24,13 +24,14 @@ export function onFeudal3dReferenceState(listener: () => void): () => void {
   return () => { referenceStateListeners.delete(listener); };
 }
 
-/** 事件明细：url = 现场下载；bytes = 恢复缓存直接给字节；restore = 启动恢复，别自动弹大窗；reveal = 新推送，重新展开已收起的缩略卡。 */
+/** 事件明细：url = 现场下载；bytes = 恢复缓存直接给字节；restore = 启动恢复，别自动弹大窗；reveal = 新推送，重新展开已收起的缩略卡；cleared = 存档被清，丢掉本地模型。 */
 export type Feudal3dReferenceModelDetail = {
   name?: string;
   url?: string;
   bytes?: ArrayBuffer;
   restore?: boolean;
   reveal?: boolean;
+  cleared?: boolean;
 };
 
 /** 拉已有参考：默认是启动恢复。reveal 表示顾问刚推了一份新的，要重新展开缩略卡。 */
@@ -183,6 +184,21 @@ function modelDetail(name: string, payload: { url?: string; bytes?: ArrayBuffer 
   };
 }
 
+/** 「清除」参考模型：删服务端存档 + 本地 appCache，删完刷新不会再被恢复回来。 */
+export async function clearFeudal3dReferenceModelCache(): Promise<void> {
+  try {
+    const origin = getChatProxyDefaultOrigin();
+    await fetch(`${origin}/api/feudal3d-reference/model`, {
+      method: "DELETE",
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch {
+    /* 服务端不可用时本地照清，身份靠 DISMISS 记忆 */
+  }
+  await removeAppCache(MODEL_CACHE_KEY).catch(() => undefined);
+  await removeAppCache(MEASURES_CACHE_KEY).catch(() => undefined);
+}
+
 /** 启动恢复：服务端有存档就拉，没有（或连不上）再看本地 appCache；restore 标记避免自动弹大窗。 */
 export async function pullFeudal3dReferenceModel(opts?: ReferencePullOptions): Promise<void> {
   const origin = getChatProxyDefaultOrigin();
@@ -195,6 +211,16 @@ export async function pullFeudal3dReferenceModel(opts?: ReferencePullOptions): P
         window.dispatchEvent(new CustomEvent(FEUDAL3D_REFERENCE_MODEL_EVENT, {
           detail: modelDetail(data.name, { url }, opts),
         }));
+        return;
+      }
+      if (data.empty) {
+        // 服务端明确空了：本地缓存是旧档，一并清掉；reveal 拉取时同步清掉各窗口已展示的模型
+        await removeAppCache(MODEL_CACHE_KEY).catch(() => undefined);
+        if (opts?.reveal) {
+          window.dispatchEvent(new CustomEvent(FEUDAL3D_REFERENCE_MODEL_EVENT, {
+            detail: { cleared: true } satisfies Feudal3dReferenceModelDetail,
+          }));
+        }
         return;
       }
     }

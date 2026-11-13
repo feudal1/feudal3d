@@ -13,6 +13,7 @@ import {
   FEUDAL3D_REFERENCE_EVENT,
   FEUDAL3D_REFERENCE_MODEL_EVENT,
   FEUDAL3D_REFERENCE_OPEN_EVENT,
+  clearFeudal3dReferenceModelCache,
   pullFeudal3dReference,
   pullFeudal3dReferenceModel,
   reportFeudal3dReferenceState,
@@ -206,6 +207,14 @@ export default function Feudal3dHarnessReference({ suppressThumb = false }: { su
   useEffect(() => {
     const onModel = (event: Event) => {
       const detail = ((event as CustomEvent).detail ?? null) as Feudal3dReferenceModelDetail | null;
+      if (detail?.cleared) {
+        // 另一窗口/端清了存档：本地模型同步丢掉
+        setModel((prev) => {
+          if (prev) disposeReferenceObject(prev.root);
+          return null;
+        });
+        return;
+      }
       const name = detail?.name;
       if (!name) return;
       void (async () => {
@@ -244,11 +253,14 @@ export default function Feudal3dHarnessReference({ suppressThumb = false }: { su
   };
 
   const clearModel = () => {
-    setModel((prev) => {
-      if (prev) disposeReferenceObject(prev.root);
-      return null;
-    });
+    const prev = modelRef.current;
+    if (prev) disposeReferenceObject(prev.root);
+    setModel(null);
     if (!ref) setOpen(false);
+    // 清的是存档不是收起：服务端/本地缓存一起删，身份也记下——删失败时恢复回来也保持收起
+    writeStorage(DISMISS_KEY, referenceIdentity(prev?.name, ref?.id) || "hidden");
+    setThumbHidden(true);
+    void clearFeudal3dReferenceModelCache();
   };
 
   const dismissThumb = () => {
