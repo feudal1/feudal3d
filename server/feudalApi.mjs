@@ -755,7 +755,7 @@ const FEUDAL3D_REF_MODEL_DIR = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_reference_
 const FEUDAL3D_REF_MODEL_FILE = path.join(FEUDAL3D_REF_MODEL_DIR, "model.bin");
 const FEUDAL3D_REF_MODEL_META = path.join(FEUDAL3D_REF_MODEL_DIR, "meta.json");
 const FEUDAL3D_REF_MODEL_MEASURES = path.join(FEUDAL3D_REF_MODEL_DIR, "measures.json");
-const FEUDAL3D_REF_MODEL_MAX = 32 * 1024 * 1024;
+const FEUDAL3D_REF_MODEL_MAX = 64 * 1024 * 1024;
 let feudal3dRefModel = null;
 
 function feudal3dReferenceModelPublic(meta) {
@@ -788,7 +788,7 @@ async function saveFeudal3dReferenceModel(name, buf) {
   const safe = String(name || "model.stl").replace(/[\\/:*?"<>|]/g, "_").slice(0, 120);
   if (!/\.(step|stp|stl|glb|gltf)$/i.test(safe)) throw new Error("只接受 step、stp、stl、glb、gltf");
   if (!buf?.length) throw new Error("模型是空的");
-  if (buf.length > FEUDAL3D_REF_MODEL_MAX) throw new Error("模型超过 32MB");
+  if (buf.length > FEUDAL3D_REF_MODEL_MAX) throw new Error("模型超过 64MB");
   const meta = { id: randomUUID(), name: safe, bytes: buf.length, updatedAt: Date.now() };
   await fs.mkdir(FEUDAL3D_REF_MODEL_DIR, { recursive: true });
   await fs.writeFile(FEUDAL3D_REF_MODEL_FILE, buf);
