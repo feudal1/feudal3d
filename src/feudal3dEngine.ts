@@ -92,6 +92,8 @@ export type Feudal3dState = {
   /** Ctrl 加选的原生实体序号 */
   selectedBodyIndexes: number[];
   selectedSurface?:CadSurface["kind"];
+  /** 选中面所属的特征/实体名（建模页底栏显示）；多选时为第一个面的归属 */
+  selectedFeatureName: string | null;
   /** 草图多边形顶点数 */
   sketchPoints: number;
   /** 当前草图工具 */
@@ -4091,6 +4093,26 @@ export class Feudal3dEngine {
       return index < 0 ? order.length : index;
     };
     return [...ids].filter((id) => this.findFeature(id)).sort((a, b) => rank(a) - rank(b));
+  }
+
+  /** 选中面归属的特征/实体名：原生零件取 nativeBodies[bodyIndex].name，特征件取宿主特征名 */
+  private selectedFeatureNameOf(): string | null {
+    const faces = this.selectedFaces.length ? this.selectedFaces : this.selected ? [this.selected] : [];
+    if (this.nativeGroup) {
+      const idx = faces.length ? faces[0].solid.mesh.userData.bodyIndex : this.selectedBodyIndexes[0];
+      return typeof idx === "number" && this.nativeBodies[idx] ? this.nativeBodies[idx].name ?? null : null;
+    }
+    for (const face of faces) {
+      if (this.sheetSolid && face.solid === this.sheetSolid) {
+        const id = this.sheetFeatureIdAtFace(face.faceId);
+        if (id != null) return this.findFeature(id)?.name ?? null;
+        continue;
+      }
+      const host = this.features.find(f => f.solid === face.solid && (f.type === "box" || f.type === "extrude" || f.type === "baseFlange"));
+      if (host) return host.name;
+    }
+    if (this.selectedFeatureId != null) return this.findFeature(this.selectedFeatureId)?.name ?? null;
+    return null;
   }
 
   /** 原生零件里，选中面和特征树加选对应的实体序号 */
@@ -13495,6 +13517,7 @@ export class Feudal3dEngine {
       selectedFeatureIds: [...this.selectedFeatureIds],
       selectedBodyIndexes: this.selectedNativeBodies(),
       selectedSurface:this.selected?.solid.surfaces?.get(this.selected.faceId)?.kind,
+      selectedFeatureName: this.selectedFeatureNameOf(),
       sketchPoints: (() => {
         const loops = this.sketchExtrudeLoops();
         if (loops.length) return loops.reduce((n, l) => n + l.length, 0);

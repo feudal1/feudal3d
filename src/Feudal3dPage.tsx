@@ -93,6 +93,7 @@ const initialState: Feudal3dState = {
   selectedBodyCount: 0,
   selectedFeatureIds: [],
   selectedBodyIndexes: [],
+  selectedFeatureName: null,
   sketchPoints: 0,
   tool: "free",
   primKind: "none",
@@ -3149,11 +3150,7 @@ export default function Feudal3dPage() {
                   ? `已选中 ${st.selectedFaceCount} 个面${st.selectedBodyCount > 1 ? `、${st.selectedBodyCount} 个实体` : ""}`
                   : st.selectedFaceCount === 0 && st.selectedBodyCount > 1
                     ? `已选中 ${st.selectedBodyCount} 个实体`
-                  : st.selectedSurface === "cylinder"
-                    ? "已选中圆柱面"
-                    : st.selectedSurface === "curved"
-                      ? "已选中曲面"
-                      : "已选中一个面"}
+                  : `已选中${st.selectedFeatureName ? `「${st.selectedFeatureName}」的` : ""}${st.selectedSurface === "cylinder" ? "圆柱面" : st.selectedSurface === "curved" ? "曲面" : "面"}`}
               </span>
               {st.hasSelection && st.selectedFaceCount <= 1 ? (
                 <button
