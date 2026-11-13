@@ -235,6 +235,39 @@ for (const [name, solid] of solids) {
   } finally { solid.delete(); }
 }
 
+// 翻板/翻盖网格改烤到「铰链轴 = 局部原点」：电机绕世界 X 轴过组件原点转 = 绕销轴转
+const PIVOT_FLAP: [number, number, number] = [0, HINGE_Y, HINGE_Z];
+const PIVOT_LID: [number, number, number] = [0, LAX_Y, LAX_Z];
+function shiftMesh(name: string, dx: number, dy: number, dz: number) {
+  const p = meshes.get(name)!.positions;
+  for (let i = 0; i < p.length; i += 3) { p[i] += dx; p[i + 1] += dy; p[i + 2] += dz; }
+}
+shiftMesh("翻板", -PIVOT_FLAP[0], -PIVOT_FLAP[1], -PIVOT_FLAP[2]);
+shiftMesh("翻盖", -PIVOT_LID[0], -PIVOT_LID[1], -PIVOT_LID[2]);
+
+// —— 参考件：三面原点基准面（半透明薄板）+ 两根铰链轴心线 ——
+const refColors: Record<string, { color: string; opacity: number }> = {
+  "基准面·上视": { color: "#60a5fa", opacity: 0.12 },
+  "基准面·前视": { color: "#f472b6", opacity: 0.12 },
+  "基准面·右视": { color: "#34d399", opacity: 0.12 },
+  "轴心线·翻板": { color: "#ef4444", opacity: 0.55 },
+  "轴心线·翻盖": { color: "#ef4444", opacity: 0.55 },
+};
+const refSolids: [string, Manifold][] = [
+  ["基准面·上视", box(-130, -130, -0.25, 130, 130, 0.25)],
+  ["基准面·前视", box(-130, -0.25, -25, 130, 0.25, 215)],
+  ["基准面·右视", box(-0.25, -130, -25, 0.25, 130, 215)],
+  ["轴心线·翻板", cylAt(-105, HINGE_Y, HINGE_Z, [1, 0, 0], 210, 0.8, 12)],
+  ["轴心线·翻盖", cylAt(-105, LAX_Y, LAX_Z, [1, 0, 0], 210, 0.8, 12)],
+];
+for (const [name, solid] of refSolids) {
+  try {
+    const m = meshOf(solid);
+    meshes.set(name, m);
+    console.log(`${name}（参考件）`);
+  } finally { solid.delete(); }
+}
+
 // —— 装配（transformSI = 列主序 3×3 旋转 + 平移（米）+ 缩放）——
 const tId = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1];
 const ID9 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
@@ -246,14 +279,34 @@ const configuration = "默认";
 const components = [
   { id: "窝体-1", parentId: "", name: "窝体", path: "feudal3d:窝体", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
   { id: "门框圈-1", parentId: "", name: "门框圈", path: "feudal3d:门框圈", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tId },
-  { id: "翻板-1", parentId: "", name: "翻板", path: "feudal3d:翻板", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tId },
+  { id: "翻板-1", parentId: "", name: "翻板", path: "feudal3d:翻板", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(ID9, ...PIVOT_FLAP) }, // 原点在销轴上，电机绕世界X转
   { id: "门销-1", parentId: "", name: "门销", path: "feudal3d:门销", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(ID9, -10, HINGE_Y, HINGE_Z) }, // 销身 -10..12
-  { id: "翻盖-1", parentId: "", name: "翻盖", path: "feudal3d:翻盖", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tId },
+  { id: "翻盖-1", parentId: "", name: "翻盖", path: "feudal3d:翻盖", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(ID9, ...PIVOT_LID) }, // 原点在铰链轴上
   { id: "站棍-1", parentId: "", name: "站棍", path: "feudal3d:站棍", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(ID9, 0, FACE - 35, PERCH_Z) },
   { id: "螺丝M3-右", parentId: "", name: "螺丝M3-右", path: "feudal3d:螺丝M3", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(rotY180, LID_EAR_X1, LAX_Y, LAX_Z) },
   { id: "螺丝M3-左", parentId: "", name: "螺丝M3-左", path: "feudal3d:螺丝M3", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(ID9, -LID_EAR_X1, LAX_Y, LAX_Z) },
   { id: "螺丝M4-上", parentId: "", name: "螺丝M4-上", path: "feudal3d:螺丝M4", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(rotZ90, M4_POS[0][0], FACE - 7, M4_POS[0][1]) },
   { id: "螺丝M4-下", parentId: "", name: "螺丝M4-下", path: "feudal3d:螺丝M4", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(rotZ90, M4_POS[1][0], FACE - 7, M4_POS[1][1]) },
+  // 参考件：三面原点基准面 + 两根铰链轴心线（半透明，不打印）
+  { id: "基准面上视", parentId: "", name: "基准面·上视", path: "feudal3d:基准面·上视", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
+  { id: "基准面前视", parentId: "", name: "基准面·前视", path: "feudal3d:基准面·前视", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
+  { id: "基准面右视", parentId: "", name: "基准面·右视", path: "feudal3d:基准面·右视", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
+  { id: "轴心线翻板", parentId: "", name: "轴心线·翻板", path: "feudal3d:轴心线·翻板", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
+  { id: "轴心线翻盖", parentId: "", name: "轴心线·翻盖", path: "feudal3d:轴心线·翻盖", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
+];
+
+// —— 铰链配合（记录意图；单转轴不成四杆，求解器自动忽略）+ 电机仿真 ——
+const refEnt = (componentId: string, x: number, y: number) => ({ componentId, type: "reference", parametersSI: [x / 1000, y / 1000], parametersFrame: "local" });
+const mates = [
+  { id: "@mate/翻板铰链", scope: "", name: "翻板铰链", type: "feudal3dHINGE", alignment: "swMateAlignALIGNED", suppressed: false,
+    entities: [refEnt("窝体-1", 0, HINGE_Y), refEnt("翻板-1", 0, 0)] },
+  { id: "@mate/翻盖铰链", scope: "", name: "翻盖铰链", type: "feudal3dHINGE", alignment: "swMateAlignALIGNED", suppressed: false,
+    entities: [refEnt("窝体-1", 0, LAX_Y), refEnt("翻盖-1", 0, 0)] },
+];
+// 电机绕「过组件原点的世界轴」转：翻板/翻盖原点都烤在销轴上 → axis x = 销轴方向
+const motors = [
+  { id: "motor-翻板", name: "翻板（双向推门）", componentId: "翻板-1", axis: "x", angleDeg: 0, speedDegPerSec: -60, baseTransformSI: tAt(ID9, ...PIVOT_FLAP) },
+  { id: "motor-翻盖", name: "翻盖（向后掀开）", componentId: "翻盖-1", axis: "x", angleDeg: 0, speedDegPerSec: -30, baseTransformSI: tAt(ID9, ...PIVOT_LID) },
 ];
 
 // —— 各零件 evaluated 缓存（内核重算，保证与显示一致）——
@@ -268,6 +321,12 @@ for (const name of Object.keys(colors)) {
   const evaluated = evaluateNativeBody(kernel, body);
   parts[`feudal3d:${name}|默认`] = { nativeBodies: [{ ...body, evaluated }] };
 }
+for (const [name, rc] of Object.entries(refColors)) {
+  const mesh = meshes.get(name)!;
+  const body: NativeBody = { type: "importedBody", name, color: rc.color, opacity: rc.opacity, positions: mesh.positions, indices: mesh.indices, scale: [1, 1, 1] };
+  const evaluated = evaluateNativeBody(kernel, body);
+  parts[`feudal3d:${name}|默认`] = { nativeBodies: [{ ...body, evaluated }] };
+}
 
 const snapshot = {
   format: "feudal3d-assembly-2",
@@ -276,7 +335,8 @@ const snapshot = {
   configuration,
   capturedAt: new Date().toISOString(),
   components,
-  mates: [],
+  mates,
+  motors,
   warnings: [],
   parts,
 };

@@ -87,8 +87,8 @@ try {
     assert(probe(ring, 0, -80, 80) < 0.01, "门框圈内孔被堵");
   });
   check("关门状态零实体干涉", () => {
-    const skip = (id: string) => id.startsWith("螺丝");
-    const ids = [...solids.keys()];
+    const skip = (id: string) => id.startsWith("螺丝") || id.startsWith("基准面") || id.startsWith("轴心线");
+    const ids = [...solids.keys()].filter(id => !id.startsWith("基准面") && !id.startsWith("轴心线"));
     for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) {
       if (skip(ids[i]) && skip(ids[j])) continue;
       const v = overlap(solids.get(ids[i])!, solids.get(ids[j])!);
@@ -101,7 +101,7 @@ try {
     const matrix = worldMatrix(comp.transformSI).elements.slice();
     const blockers = [ring, body];
     for (const deg of [-150, -120, -90, -60, -30, 30, 60, 90, 120, 150]) {
-      const moved = solidOf(mesh, matrix, { y: -78, z: 104, deg });
+      const moved = solidOf(mesh, matrix, { y: 0, z: 0, deg }); // 翻板网格已烤到销轴=局部原点
       try {
         for (const b of blockers) {
           const v = overlap(moved, b);
@@ -115,7 +115,7 @@ try {
     const comp = snapshot.components.find((c: { id: string }) => c.id === "翻盖-1");
     const matrix = worldMatrix(comp.transformSI).elements.slice();
     for (const deg of [30, 60, 90, 120, 150, 170]) {
-      const moved = solidOf(mesh, matrix, { y: 85, z: 173, deg });
+      const moved = solidOf(mesh, matrix, { y: 0, z: 0, deg }); // 翻盖网格已烤到铰链轴=局部原点
       try {
         const v = overlap(moved, body);
         assert(v < 1e-3, `翻盖 ${deg}° 与窝体干涉 ${v.toFixed(4)} mm³`);
