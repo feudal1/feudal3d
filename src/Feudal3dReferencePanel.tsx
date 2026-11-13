@@ -64,13 +64,6 @@ export const MODEL_REF_SITES: ModelRefSite[] = [
     tip: "GitHub 零件库",
   },
   {
-    id: "contentcentral",
-    label: "3D ContentCentral",
-    url: "https://www.3dcontentcentral.com/",
-    embed: "external",
-    tip: "厂商认证 CAD 模型",
-  },
-  {
     id: "traceparts",
     label: "TraceParts",
     url: "https://www.traceparts.com/",
