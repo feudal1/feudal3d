@@ -77,16 +77,16 @@ try {
     pin = solids.get("门销-1")!, lid = solids.get("翻盖-1")!;
 
   check("窝体内腔开口、入口孔与底孔贯通", () => {
-    assert(probe(body, 0, -78, 45) < 0.01, "入口未贯通");
+    assert(probe(body, 0, -78, 48) < 0.01, "入口未贯通");
     assert(probe(body, 0, 0, 82) < 0.01, "内腔未掏空");
     assert(probe(body, 0, 0, 1) < 0.01, "底孔未贯通");
     assert(probe(body, 75.5, 70.5, 1) > 0.9, "底框圈边缺失");
     assert(probe(body, -83, 0, 132) < 0.01 && probe(body, 83, 0, 132) < 0.01, "透气孔未贯通");
   });
   check("翻板盖住洞口中心，销轴穿过铰链", () => {
-    assert(probe(flap, 0, -78, 44) > 0.9, "翻板未盖住洞口");
-    assert(probe(pin, 0, -78, 69) > 0.9, "销轴未就位");
-    assert(probe(ring, 0, -80, 45) < 0.01, "门框圈内孔被堵");
+    assert(probe(flap, 0, -78, 47) > 0.9, "翻板未盖住洞口");
+    assert(probe(pin, 0, -78, 76) > 0.9, "销轴未就位");
+    assert(probe(ring, 0, -80, 48) < 0.01, "门框圈内孔被堵");
   });
   check("关门状态零实体干涉", () => {
     const skip = (id: string) => id.startsWith("螺丝") || id.startsWith("基准面") || id.startsWith("轴心线");
