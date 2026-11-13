@@ -4410,11 +4410,19 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       ? `已选类型「${opt.label}」。请在模型上选择平面${opt.type === "feudal3dCENTER" ? "（先同一零件两个面，再另一零件两个面）" : ""}`
       : `已选类型「${opt.label}」，请点选第一个零件`);
   }
+  /** 面属于零件里哪个实体/特征（nativeBodies[bodyIndex].name），用于点面后的归属显示 */
+  function faceBodyName(face: MateFacePick | undefined): string {
+    if (!face) return "";
+    const comp = snapshot?.components.find(c => c.id === face.componentId);
+    const bodies = comp ? snapshot?.parts?.[docKeyOf(comp)]?.nativeBodies : undefined;
+    return bodies?.[face.bodyIndex ?? 0]?.name ?? "";
+  }
   function faceSlotText(face: MateFacePick | undefined) {
     if (!face) return "未选择";
     const name = snapshot?.components.find(c => c.id === face.componentId)?.name ?? face.componentId;
+    const body = faceBodyName(face);
     const kind = face.kind === "plane" ? "平面" : face.kind === "cylinder" ? "圆柱面" : "曲面";
-    return `${name} · ${kind}`;
+    return `${name}${body && body !== name ? ` · ${body}` : ""} · ${kind}`;
   }
   function clearMateFace(which: number | "all") {
     if (!mateDraft) return;
@@ -4591,7 +4599,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   }
   function describeMeasure(items: MeasureItem[]) {
     const nameOf = (id: string) => snapshot?.components.find(c => c.id === id)?.name ?? "零件";
-    const label = (item: MeasureItem) => item.kind === "line" ? `「${nameOf(item.line.componentId)}」的边线` : `「${nameOf(item.face.componentId)}」的${item.face.kind === "plane" ? "平面" : item.face.kind === "cylinder" ? "圆柱面" : "面"}`;
+    const label = (item: MeasureItem) => item.kind === "line" ? `「${nameOf(item.line.componentId)}」的边线` : `「${nameOf(item.face.componentId)}${(() => { const b = faceBodyName(item.face); return b && b !== nameOf(item.face.componentId) ? `·${b}` : ""; })()}」的${item.face.kind === "plane" ? "平面" : item.face.kind === "cylinder" ? "圆柱面" : "面"}`;
     if (!items.length) return measurePickLines ? "已取消，请点边线" : "已取消，请点平面或圆柱面";
     if (items.length < 2) {
       const dia = items[0].kind === "face" ? cylinderDiameterText(items[0].face) : "";
@@ -4657,12 +4665,12 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       const faces = [...mateDraft.faces, face];
       setMateDraft({ ...mateDraft, picks: [...new Set(faces.map(f => f.componentId))], faces });
       const prompts = ["请在同一个零件或子装配体内再选第二个面", "请在另一可移动零件或子装配体上选择第一个面", "请在第二组同一零件或子装配体内再选一个面", "四个面已选好，可创建居中配合"];
-      setMessage(`已选「${c.name}」的第 ${count + 1} 个面。${prompts[count]}`);
+      setMessage(`已选${faceSlotText(face)}（第 ${count + 1} 面）。${prompts[count]}`);
       return;
     }
     if (!mateDraft.faces[0]) {
       setMateDraft({ ...mateDraft, picks: [face.componentId, mateDraft.faces[1]?.componentId].filter(Boolean) as string[], faces: mateDraft.faces[1] ? [face, mateDraft.faces[1]] : [face] });
-      setMessage(`第一面：${c.name} · 平面。请点选第二个平面`);
+      setMessage(`第一面：${faceSlotText(face)}。请点选第二个平面`);
       return;
     }
     if (mateDraft.faces[0].componentId === face.componentId) {
@@ -4670,7 +4678,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       return;
     }
     setMateDraft({ ...mateDraft, picks: [mateDraft.faces[0].componentId, face.componentId], faces: [mateDraft.faces[0], face] });
-    setMessage(`第二面：${c.name} · 平面。可点「确定配合」，或清空后重选`);
+    setMessage(`第二面：${faceSlotText(face)}。可点「确定配合」，或清空后重选`);
   }
   async function insertOrdinary() {
     if (busy) return;
@@ -5669,7 +5677,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
             {measureItems.map((item, i) => (
               <div key={item.kind === "line" ? `line-${item.line.componentId}-${item.line.key}` : `face-${item.face.componentId}-${item.face.bodyIndex}-${item.face.faceId}`} style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 4 }}>
                 <span style={{ width: 10, height: 10, borderRadius: 2, flexShrink: 0, background: MATE_FACE_COLORS[i] ?? "#94a3b8" }} />
-                <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{i === 0 ? "第一项" : "第二项"} · {item.kind === "line" ? "边线" : item.face.kind === "cylinder" ? `圆柱面${cylinderDiameterText(item.face) ? ` ${cylinderDiameterText(item.face)}` : ""}` : "平面"} · {snapshot?.components.find(c => c.id === (item.kind === "line" ? item.line.componentId : item.face.componentId))?.name ?? ""}</span>
+                <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{i === 0 ? "第一项" : "第二项"} · {item.kind === "line" ? "边线" : item.face.kind === "cylinder" ? `圆柱面${cylinderDiameterText(item.face) ? ` ${cylinderDiameterText(item.face)}` : ""}` : "平面"} · {snapshot?.components.find(c => c.id === (item.kind === "line" ? item.line.componentId : item.face.componentId))?.name ?? ""}{item.kind === "face" ? (() => { const b = faceBodyName(item.face); return b ? ` · ${b}` : ""; })() : ""}</span>
                 <button type="button" style={compactBtn} onClick={() => { const next = measureItems.filter((_, index) => index !== i); setMeasureItems(next); setMessage(describeMeasure(next)); }}>清空</button>
               </div>
             ))}
