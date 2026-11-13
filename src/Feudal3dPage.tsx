@@ -31,8 +31,9 @@ import { getFeudal3dLog, subscribeFeudal3dLog, appendFeudal3dLog, copyFeudal3dTe
 import { FEUDAL3D_VIEW_EVENT, setAgentPageState, type Feudal3dView } from "./agentPageApi";
 import { FEUDAL3D_DEMO_DOCUMENT, feudal3dDocId, feudal3dDocKey, feudal3dDocKeyFromSessionPath, feudal3dDocSessionPath, loadLastFeudal3dDocument, saveLastFeudal3dDocument, setFeudal3dDocKey } from "./feudal3dDocument";
 import { checkFeudal3dUpdate, openFeudal3dUpdateDownload, type Feudal3dUpdate } from "./feudal3dUpdateCheck";
-import { claimFeudal3dOpenPending, feudal3dWindowMenuLabel, leaveFeudal3dOpenWindow, openSessionProjectSig, saveFeudal3dOpenSession, touchFeudal3dOpenWindow, type Feudal3dLiveWindow, type Feudal3dOpenSession } from "./feudal3dOpenSession";
-import { anotherFeudal3dWindowUrl, consumeFreshWindowFlag, getInstanceId, openAnotherFeudal3dWindow } from "./instanceScope";
+import { claimFeudal3dOpenPending, leaveFeudal3dOpenWindow, openSessionProjectSig, saveFeudal3dOpenSession, touchFeudal3dOpenWindow, type Feudal3dLiveWindow, type Feudal3dOpenSession } from "./feudal3dOpenSession";
+import { consumeFreshWindowFlag, getInstanceId, openAnotherFeudal3dWindow } from "./instanceScope";
+import { Feudal3dMenuItems, sharedClipboardOverflowItems, sharedMeasureOverflowItem, sharedPurchasedOverflowItem, sharedRecentOverflowItem, sharedRefSitesOverflowItem, sharedSketchTo3dOverflowItem, sharedWindowOverflowItems } from "./feudal3dSharedMenu";
 import { reconstructBody, type SourceMesh } from "./feudal3dNative";
 import { onDocChanged } from "./docBus";
 import { sheetKFactor } from "./feudal3dSheet";
@@ -235,6 +236,13 @@ const moreSubGroupStyle: CSSProperties = {
   padding: "2px 0 4px 8px",
   borderLeft: "2px solid #e5e7eb",
   margin: "0 0 2px 4px",
+};
+/** 共用按钮（窗口/复制粘贴/参考站点等，见 feudal3dSharedMenu）渲染样式 */
+const moreSharedStyles = {
+  item: topMoreItemStyle,
+  itemPrimary: topMoreItemPrimaryStyle,
+  section: menuSectionStyle,
+  subGroup: moreSubGroupStyle,
 };
 
 
@@ -2203,18 +2211,22 @@ export default function Feudal3dPage() {
       { id: "more-buy", label: "外购清单", group: "文件", run: () => { setTopMoreOpen(false); setCaptureAssembly(false); setPurchasedOnAssembly(true); if (nativePart) nativeActions.current?.persist(true); else setAssemblyOpen(true); } },
       { id: "more-recent", label: "最近项目", group: "文件", run: () => { setTopMoreOpen(false); setCaptureAssembly(false); setRecentOnAssembly(true); setAssemblyOpen(true); } },
       { id: "more-new-window", label: "新窗口", group: "窗口", run: () => { setTopMoreOpen(false); if (!openAnotherFeudal3dWindow()) setClipNote("浏览器拦住了新窗口"); } },
-      ...[...otherWindowsRef.current].sort((a, b) => (a.instance === selfInstance ? -1 : b.instance === selfInstance ? 1 : 0)).map((row) => {
-        const self = row.instance === selfInstance;
-        const own = getFeudal3dProjectFilePath();
-        const same = !self && !!own && row.path !== "feudal3d:last" && projectPathKey(row.path) === projectPathKey(own);
-        return {
-          id: `more-win-${row.instance}`,
-          label: feudal3dWindowMenuLabel(row, selfInstance, same),
-          group: "窗口" as const,
-          disabled: self,
-          run: () => { setTopMoreOpen(false); openListedWindowRef.current(row); },
-        };
-      }),
+      ...sharedWindowOverflowItems({
+        windows: otherWindowsRef.current,
+        selfInstance,
+        includeNewWindow: false,
+        sameDoc: (row) => {
+          const own = getFeudal3dProjectFilePath();
+          return !!own && row.path !== "feudal3d:last" && projectPathKey(row.path) === projectPathKey(own);
+        },
+        openWindow: (row) => { setTopMoreOpen(false); openListedWindowRef.current(row); },
+      }).map((item) => ({
+        id: `more-${item.id}`,
+        label: item.label,
+        group: "窗口" as const,
+        disabled: item.disabled,
+        run: item.run,
+      })),
       { id: "more-copy", label: "复制模型", group: "文件", run: () => { void copyModel(); } },
       { id: "more-paste", label: "粘贴模型", group: "文件", run: () => { void pasteModel(); } },
       { id: "more-step", label: showStep ? "关闭 STEP 预览" : "STEP 预览", group: "文件", run: () => { setTopMoreOpen(false); setShowStep((open) => !open); } },
@@ -2586,22 +2598,23 @@ export default function Feudal3dPage() {
                   </>}
                   <div style={{ height: 1, background: "#e5eaf1", margin: "2px 0" }} />
                   <button type="button" role="menuitem" style={hintOpen ? topMoreItemPrimaryStyle : topMoreItemStyle} title="展开/收起随模式变化的操作说明" onClick={() => { setTopMoreOpen(false); setHintOpen((v) => !v); }}>{hintOpen ? "说明 ✓" : "操作说明"}</button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    style={sketchTo3dOpen ? topMoreItemPrimaryStyle : topMoreItemStyle}
-                    title="手绘转 3D：在白板画封闭外形，AI（或几何回退）拉伸成实体放进当前模型"
-                    onClick={() => {
-                      setTopMoreOpen(false);
-                      setSketchTo3dOpen((v) => {
-                        const next = !v;
-                        if (next) { setPracticeOpen(false); setRefPanelOpen(false); }
-                        return next;
-                      });
-                    }}
-                  >
-                    手绘转 3D{sketchTo3dOpen ? " ✓" : ""}
-                  </button>
+                  <Feudal3dMenuItems
+                    styles={moreSharedStyles}
+                    onDone={() => setTopMoreOpen(false)}
+                    items={[
+                      sharedSketchTo3dOverflowItem({
+                        open: sketchTo3dOpen,
+                        labelOpen: "手绘转 3D ✓",
+                        onToggle: () => {
+                          setSketchTo3dOpen((v) => {
+                            const next = !v;
+                            if (next) { setPracticeOpen(false); setRefPanelOpen(false); }
+                            return next;
+                          });
+                        },
+                      }),
+                    ]}
+                  />
                   <button
                     type="button"
                     role="menuitem"
@@ -2651,26 +2664,55 @@ export default function Feudal3dPage() {
                   ) : null}
                   <button type="button" role="menuitem" style={treeOpen ? topMoreItemPrimaryStyle : topMoreItemStyle} title="展开/收起特征树（快捷键 F9）" onClick={() => { setTopMoreOpen(false); setTreeOpen((v) => !v); }}>特征树（{nativeSnap ? nativeSnap.nodes.length : st.features.length + st.sketchNodes.length}）</button>
                   <button type="button" role="menuitem" style={topMoreItemStyle} title="打开草图工具/视图菜单栏（适应窗口/正交/移动/透明/绘制工具/导入到模型空间都在里面；手柄可用 LT）" onClick={() => { setTopMoreOpen(false); toggleFeudal3dGamepadLtMenu(); }}>草图菜单 / 工具</button>
-                  <button type="button" role="menuitem" style={st.mode === "measure" ? topMoreItemPrimaryStyle : topMoreItemStyle} title="点选两个平面，测量垂直距离（快捷键 K，再按退出）" onClick={() => { setTopMoreOpen(false); eng()?.enterMeasure(); }}>测量{st.mode === "measure" ? " ✓" : ""}</button>
+                  <Feudal3dMenuItems
+                    styles={moreSharedStyles}
+                    onDone={() => setTopMoreOpen(false)}
+                    items={[
+                      sharedMeasureOverflowItem({
+                        on: st.mode === "measure",
+                        labelOn: "测量 ✓",
+                        title: "点选两个平面，测量垂直距离（快捷键 K，再按退出）",
+                        onToggle: () => eng()?.enterMeasure(),
+                      }),
+                    ]}
+                  />
                   <div style={{ height: 1, background: "#e5eaf1", margin: "2px 0" }} />
                   <div style={menuSectionStyle}>项目</div>
                   {nativePart ? <button type="button" role="menuitem" style={topMoreItemPrimaryStyle} title="把当前零件写回项目" disabled={nativeSnap?.blocked} onClick={() => { setTopMoreOpen(false); nativeActions.current?.persist(); }}>保存到项目</button> : null}
                   {nativePart ? null : <button type="button" role="menuitem" style={topMoreItemPrimaryStyle} onClick={() => { setTopMoreOpen(false); setCaptureAssembly(true); setAssemblyOpen(true); }}>复刻当前 SW</button>}
                   <button type="button" role="menuitem" style={topMoreItemStyle} title={nativePart ? "保存并返回装配" : undefined} disabled={!!nativePart && !!nativeSnap?.blocked} onClick={() => { setTopMoreOpen(false); if (nativePart) nativeActions.current?.persist(true); else { setCaptureAssembly(false); setAssemblyOpen(true); } }}>装配</button>
-                  <button type="button" role="menuitem" style={topMoreItemStyle} title="打开外购清单，写下螺丝、轴承、电机等不在模型里画的零件" disabled={!!nativePart && !!nativeSnap?.blocked} onClick={() => { setTopMoreOpen(false); setCaptureAssembly(false); setPurchasedOnAssembly(true); if (nativePart) nativeActions.current?.persist(true); else setAssemblyOpen(true); }}>外购清单</button>
-                  <button type="button" role="menuitem" style={topMoreItemStyle} title="打开最近打开过的 Feudal3D 项目" onClick={() => { setTopMoreOpen(false); setCaptureAssembly(false); setRecentOnAssembly(true); setAssemblyOpen(true); }}>最近项目</button>
-                  <div style={menuSectionStyle}>窗口</div>
-                  <a role="menuitem" href="#new-window" target="_blank" rel="noopener" style={{ ...topMoreItemStyle, textDecoration: "none" }} title="开一个独立模型窗口：建模页 + 自己的模型文档，互不覆盖" onMouseDown={(event) => { event.currentTarget.href = anotherFeudal3dWindowUrl(); }} onClick={() => setTopMoreOpen(false)}>新窗口</a>
-                  {[...listedWindows].sort((a, b) => (a.instance === selfInstance ? -1 : b.instance === selfInstance ? 1 : 0)).map((row) => {
-                    const self = row.instance === selfInstance;
-                    const own = getFeudal3dProjectFilePath();
-                    const same = !self && (row.path === feudal3dDocSessionPath() || (!!own && !row.path.startsWith("feudal3d:") && projectPathKey(row.path) === projectPathKey(own)));
-                    return (
-                      <button key={row.instance} type="button" role="menuitem" disabled={self} style={topMoreItemStyle} title={self ? "这个窗口" : same ? "同一份文档，修改会写到这一份文件" : row.path} onClick={() => { setTopMoreOpen(false); openListedWindowRef.current(row); }}>{feudal3dWindowMenuLabel(row, selfInstance, same)}</button>
-                    );
-                  })}
-                  <button type="button" role="menuitem" style={topMoreItemStyle} title="把当前零件或已打开的项目复制到剪贴板，公网和本地可以互相粘贴" onClick={() => { void copyModel(); }}>复制模型</button>
-                  <button type="button" role="menuitem" style={topMoreItemStyle} title="从剪贴板读入另一台 Feudal3D 复制的模型，保存进最近项目并打开" onClick={() => { void pasteModel(); }}>粘贴模型</button>
+                  <Feudal3dMenuItems
+                    styles={moreSharedStyles}
+                    onDone={() => setTopMoreOpen(false)}
+                    items={[
+                      sharedPurchasedOverflowItem({
+                        disabled: !!nativePart && !!nativeSnap?.blocked,
+                        title: "打开外购清单，写下螺丝、轴承、电机等不在模型里画的零件",
+                        onToggle: () => { setCaptureAssembly(false); setPurchasedOnAssembly(true); if (nativePart) nativeActions.current?.persist(true); else setAssemblyOpen(true); },
+                      }),
+                      sharedRecentOverflowItem({
+                        title: "打开最近打开过的 Feudal3D 项目",
+                        onRecent: () => { setCaptureAssembly(false); setRecentOnAssembly(true); setAssemblyOpen(true); },
+                      }),
+                      ...sharedWindowOverflowItems({
+                        windows: listedWindows,
+                        selfInstance,
+                        newWindowTitle: "开一个独立模型窗口：建模页 + 自己的模型文档，互不覆盖",
+                        sameDoc: (row) => {
+                          const own = getFeudal3dProjectFilePath();
+                          return row.path === feudal3dDocSessionPath() || (!!own && !row.path.startsWith("feudal3d:") && projectPathKey(row.path) === projectPathKey(own));
+                        },
+                        openWindow: (row) => { openListedWindowRef.current(row); },
+                      }),
+                      ...sharedClipboardOverflowItems({
+                        keepOpen: true,
+                        copyTitle: "把当前零件或已打开的项目复制到剪贴板，公网和本地可以互相粘贴",
+                        pasteTitle: "从剪贴板读入另一台 Feudal3D 复制的模型，保存进最近项目并打开",
+                        onCopy: () => { void copyModel(); },
+                        onPaste: () => { void pasteModel(); },
+                      }),
+                    ]}
+                  />
                   <div style={menuSectionStyle}>出图</div>
                   <button type="button" role="menuitem" style={topMoreItemStyle} title="打开 STEP/STP 文件预览（本地 OpenCascade 解析，首次使用才加载内核）" onClick={() => { setTopMoreOpen(false); setShowStep(true); }}>STEP 预览</button>
                   <button type="button" role="menuitem" style={topMoreItemStyle} title="按当前模型出 A4 工程图（四视图 + 钣金下料展开），可下载 SVG/PNG" onClick={() => { setTopMoreOpen(false); setShowDrawing(true); }}>工程图</button>
@@ -2703,55 +2745,29 @@ export default function Feudal3dPage() {
                       移出导入模型
                     </button>
                   ) : null}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    style={refPanelOpen || moreSub === "sites" ? topMoreItemPrimaryStyle : topMoreItemStyle}
-                    title="机械模型/图纸参考站：懒石网可内嵌，其它站在右半屏打开"
-                    aria-expanded={moreSub === "sites"}
-                    onClick={() => setMoreSub(moreSub === "sites" ? null : "sites")}
-                  >
-                    模型参考站点{moreSub === "sites" ? "▴" : "▾"}
-                  </button>
-                  {moreSub === "sites" ? (
-                    <div role="group" aria-label="模型参考站点列表" style={moreSubGroupStyle}>
-                      {refPanelOpen ? (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          style={topMoreItemStyle}
-                          title="关闭右侧参考面板"
-                          onClick={() => { setTopMoreOpen(false); setRefPanelOpen(false); }}
-                        >
-                          关闭参考面板
-                        </button>
-                      ) : null}
-                      {MODEL_REF_SITES.map((site) => {
-                        const active = refPanelOpen && refSiteId === site.id;
-                        return (
-                          <button
-                            key={site.id}
-                            type="button"
-                            role="menuitem"
-                            style={active ? topMoreItemPrimaryStyle : topMoreItemStyle}
-                            title={site.tip || site.url}
-                            onClick={() => {
-                              setRefSiteId(site.id);
-                              try { window.localStorage.setItem("feudal3d.modelRef.siteId", site.id); } catch { /* ignore */ }
-                              setPracticeOpen(false);
-                              setRefPanelOpen(true);
-                              setTopMoreOpen(false);
-                              if (site.embed === "external") {
-                                openRefSitePopup(site.url, `feudal3d-ref-${site.id}`);
-                              }
-                            }}
-                          >
-                            {site.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ) : null}
+                  <Feudal3dMenuItems
+                    styles={moreSharedStyles}
+                    onDone={() => setTopMoreOpen(false)}
+                    items={[
+                      sharedRefSitesOverflowItem({
+                        active: refPanelOpen,
+                        activeSiteId: refPanelOpen ? refSiteId : undefined,
+                        title: "机械模型/图纸参考站：懒石网可内嵌，其它站在右半屏打开",
+                        extraChildren: refPanelOpen
+                          ? [{ id: "ref-close", label: "关闭参考面板", title: "关闭右侧参考面板", run: () => setRefPanelOpen(false) }]
+                          : [],
+                        onOpenSite: (site) => {
+                          setRefSiteId(site.id);
+                          try { window.localStorage.setItem("feudal3d.modelRef.siteId", site.id); } catch { /* ignore */ }
+                          setPracticeOpen(false);
+                          setRefPanelOpen(true);
+                          if (site.embed === "external") {
+                            openRefSitePopup(site.url, `feudal3d-ref-${site.id}`);
+                          }
+                        },
+                      }),
+                    ]}
+                  />
                   <button
                     type="button"
                     role="menuitem"

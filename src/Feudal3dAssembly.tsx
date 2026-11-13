@@ -24,13 +24,14 @@ import { getChatProxyDefaultOrigin, isCapacitorNative } from "./chatProxyUrl";
 import { fetchFeudal3dProjectSize, getFeudal3dProjectFilePath, noteFeudal3dFileStat, notePublishedProject, projectPathKey, publishOpenFeudal3dProject, readFeudal3dProjectText, resolveOpenedFeudal3dProjectPath, savePastedFeudal3dProject, setFeudal3dProjectFilePath, writeOpenFeudal3dProject } from "./feudal3dProjectFile";
 import type { InterferenceCheckResult, InterferenceMesh } from "./feudal3dSolidKernel";
 import Feudal3dPurchasedPanel, { normalizePurchased, type PurchasedItem } from "./Feudal3dPurchasedPanel";
-import { feudal3dWindowMenuLabel, partsFromAssembly, saveFeudal3dOpenSession, type Feudal3dLiveWindow, type Feudal3dOpenSession } from "./feudal3dOpenSession";
+import { partsFromAssembly, saveFeudal3dOpenSession, type Feudal3dLiveWindow, type Feudal3dOpenSession } from "./feudal3dOpenSession";
 import { onDocChanged } from "./docBus";
 import Feudal3dRecentProjectsDialog from "./Feudal3dRecentProjectsDialog";
 import Feudal3dRegionScreenshot from "./Feudal3dRegionScreenshot";
-import { MODEL_REF_SITES, openRefSitePopup } from "./Feudal3dReferencePanel";
+import { openRefSitePopup } from "./Feudal3dReferencePanel";
 import { registerScreenshotRegionPicker } from "./feudal3dScreenshotPicker";
-import { anotherFeudal3dWindowUrl, feudal3dPartWindowUrl, getInstanceId, openAnotherFeudal3dWindow } from "./instanceScope";
+import { feudal3dPartWindowUrl, getInstanceId, openAnotherFeudal3dWindow } from "./instanceScope";
+import { sharedClipboardOverflowItems, sharedMeasureOverflowItem, sharedPurchasedOverflowItem, sharedRecentOverflowItem, sharedRefSitesOverflowItem, sharedShotOverflowItem, sharedSketchTo3dOverflowItem, sharedViewOverflowItems, sharedWindowOverflowItems } from "./feudal3dSharedMenu";
 import {cardStyle,hintChipStyle,miniBtnStyle,miniDangerBtnStyle,miniPrimaryBtnStyle,msgStyle,treeItemNameStyle,treeItemSelectedStyle,treeItemStyle,treeItemTypeStyle,treeListStyle,treePanelStyle,treeTabBtnStyle,treeTabRowStyle,popupMenuStyle,popupMenuItemStyle,popupMenuPrimaryItemStyle,popupMenuSectionStyle} from "./feudal3dPanelStyles";
 import { claimFeudal3dGamepad, FEUDAL3D_GAMEPAD_HINT, Feudal3dGamepadCrosshair, Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, feudal3dAimClient, feudal3dAimNdc, feudal3dGamepadTyping, handleFeudal3dGamepadMenu, readFeudal3dGamepad, registerFeudal3dGamepadBack, registerFeudal3dGamepadMenu, stepFeudal3dPointer, type Feudal3dGamepadMenuAction } from "./feudal3dGamepad";
 import { assemblyAxisProbe, hingeAxisMoves, rigidDeltaMoves, solvePlanarHinges, type AssemblyAxisChannel } from "./feudal3dHinge";
@@ -3450,28 +3451,25 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     const own = getFeudal3dProjectFilePath() || projectFilePath;
     return !!own && !!path && path !== "feudal3d:last" && projectPathKey(path) === projectPathKey(own);
   }
+  function openWindowRow(row: Feudal3dLiveWindow) {
+    if (row.instance === selfInstance) return;
+    if (sameOpenDoc(row.path)) {
+      if (row.activePartId) setSelected(row.activePartId);
+      setMessage(row.kind === "part" ? "同一份模型文档，改动会一起变" : "同一份装配文档，改动会一起变");
+      return;
+    }
+    if (row.path === "feudal3d:last") { setMessage("那是建模页的模型文档"); return; }
+    void openProjectAt(row.path);
+  }
   function windowItems(section: string) {
-    const rows = [...otherWindows].sort((a, b) => (a.instance === selfInstance ? -1 : b.instance === selfInstance ? 1 : 0));
-    return rows.filter((row) => row.path).map((row) => {
-      const self = row.instance === selfInstance;
-      const same = !self && sameOpenDoc(row.path);
-      return {
-        id: `win-${row.instance}`,
-        section,
-        label: feudal3dWindowMenuLabel(row, selfInstance, same),
-        title: self ? "这个窗口" : same ? "同一份文档，修改会写到这一份文件" : row.path,
-        disabled: self || busy,
-        run: () => {
-          if (self) return;
-          if (same) {
-            if (row.activePartId) setSelected(row.activePartId);
-            setMessage(row.kind === "part" ? "同一份模型文档，改动会一起变" : "同一份装配文档，改动会一起变");
-            return;
-          }
-          if (row.path === "feudal3d:last") { setMessage("那是建模页的模型文档"); return; }
-          void openProjectAt(row.path);
-        },
-      };
+    return sharedWindowOverflowItems({
+      windows: otherWindows,
+      selfInstance,
+      includeNewWindow: false,
+      section,
+      rowsDisabled: busy,
+      sameDoc: (row) => sameOpenDoc(row.path),
+      openWindow: openWindowRow,
     });
   }
   async function recordOpen(snap: AssemblySnapshot, activePartId: string) {
@@ -5465,18 +5463,30 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
             title="项目 / 模型 / 视图 / 配合"
             hint={[snapshot?.name || "未打开", [projectFilePath, formatFileSize(projectFileSize)].filter(Boolean).join(" · "), message].filter(Boolean).join("\n")}
             items={[
-              { id: "sketch-to-3d", label: sketchTo3dOpen ? "关闭手绘转 3D" : "手绘转 3D", title: "手绘转 3D：白板画封闭外形，AI（或几何回退）拉伸成实体；生成后回到建模查看", primary: sketchTo3dOpen, run: () => { onToggleSketchTo3d?.(); } },
+              sharedSketchTo3dOverflowItem({ open: sketchTo3dOpen, onToggle: () => { onToggleSketchTo3d?.(); } }),
               { id: "new-project", section: "项目", label: "新建项目", title: "新建一个空项目，不覆盖当前已保存的文件", disabled: busy, primary: true, run: () => { void createProject(); } },
               { id: "capture", section: "项目", label: busy ? "读取中…" : "读取 SW 装配", disabled: busy, run: () => { void capture(); } },
               { id: "open", section: "项目", label: "打开项目", disabled: busy, run: () => { void openProjectFromDisk(); } },
-              { id: "recent", section: "项目", label: "最近项目", title: "打开最近打开过的 .f3d.json，以及项目目录里的文件", disabled: busy, run: () => setRecentOpen(true) },
-              { id: "new-window", section: "窗口", label: "新窗口", title: "开一个独立模型窗口（建模页 + 自己的模型文档），这个窗口的项目留在这里", hrefOnClick: anotherFeudal3dWindowUrl, run: () => undefined },
-              ...windowItems("窗口"),
+              sharedRecentOverflowItem({ section: "项目", disabled: busy, onRecent: () => setRecentOpen(true) }),
+              ...sharedWindowOverflowItems({
+                windows: otherWindows,
+                selfInstance,
+                rowsDisabled: busy,
+                newWindowTitle: "开一个独立模型窗口（建模页 + 自己的模型文档），这个窗口的项目留在这里",
+                sameDoc: (row) => sameOpenDoc(row.path),
+                openWindow: openWindowRow,
+              }),
               { id: "save", section: "项目", label: "保存项目", disabled: !snapshot || busy, run: () => { void saveProjectToDisk(); } },
               { id: "close-project", section: "项目", label: "关闭项目", title: "关闭当前项目但保留项目文件和最近项目记录", disabled: busy || (!snapshot && !projectFilePath), run: () => { void closeProject(); } },
-              { id: "purchased", section: "项目", label: purchasedOpen ? "关闭外购清单" : `外购清单（${snapshot?.purchased?.length ?? 0}）`, title: "写下螺丝、轴承、电机等外购件，记在当前项目里", primary: purchasedOpen, disabled: busy, run: () => setPurchasedOpen(open => !open) },
-              { id: "copy", section: "项目", label: "复制模型", title: "复制当前项目到剪贴板，另一台 Feudal3D 可粘贴", disabled: !snapshot || busy, run: () => onCopyModel?.() },
-              { id: "paste", section: "项目", label: "粘贴模型", title: "从剪贴板粘贴另一台复制的 Feudal3D 模型", disabled: busy, run: () => onPasteModel?.() },
+              sharedPurchasedOverflowItem({ section: "项目", open: purchasedOpen, count: snapshot?.purchased?.length ?? 0, disabled: busy, onToggle: () => setPurchasedOpen(open => !open) }),
+              ...sharedClipboardOverflowItems({
+                section: "项目",
+                copyTitle: "复制当前项目到剪贴板，另一台 Feudal3D 可粘贴",
+                copyDisabled: !snapshot || busy,
+                onCopy: () => onCopyModel?.(),
+                pasteDisabled: busy,
+                onPaste: () => onPasteModel?.(),
+              }),
               { id: "back", section: "项目", label: "返回建模", run: () => onClose() },
               { id: "models", section: "模型", label: `项目模型列表（${projectModels.length}）`, title: "列出当前项目隶属的所有模型，新建的模型会自动加进列表", primary: modelsOpen, run: () => setModelsOpen(open => !open) },
               { id: "tree", section: "模型", label: treeOpen ? "收起模型树" : "模型树", title: "展开左侧模型树（装配层级，含子装配分组），配合「项目模型列表」用", primary: treeOpen, run: () => setTreeOpen(open => !open) },
@@ -5499,26 +5509,33 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
               { id: "undo", section: "模型", label: "还原上一步", title: "撤销最近一次项目更改（读取 SW / 打开 / 新建 / 插入 / 删除），可连续还原，Ctrl+Z", disabled: busy || !history.length, run: () => { void undoStep(); } },
               { id: "redo", section: "模型", label: "恢复上一步", title: "把刚才还原掉的项目更改加回来，Ctrl+Y", disabled: busy || !future.length, run: () => { void redoStep(); } },
               ...(multiSelectedIds.size > 0 ? [{ id: "clear-multi", section: "模型", label: "清空多选", disabled: busy, run: () => { setMultiSelectedIds(new Set()); setSelected(""); setMateId(""); setMessage("已清空多选"); } }] : []),
-              { id: "fit", section: "视图", label: "适应窗口", run: () => setFit(f => f + 1) },
-              { id: "views", section: "视图", label: "视图定向", title: "空格。前视、上视、等轴测、正视于", run: () => window.dispatchEvent(new Event(FEUDAL3D_OPEN_VIEWS)) },
-              { id: "proj", section: "视图", label: persp ? "正交" : "透视", title: persp ? "当前透视投影，点击切换正交" : "当前正交投影，点击切换透视", run: () => setPersp(p => !p) },
-              { id: "studio", section: "视图", label: "影棚渲染", title: "深色影棚渲染：渐变背景 + 环境反射 + 轮廓光，适合展示截图；与建模页共用开关", primary: studio, run: () => setStudio(s => !s) },
+              ...sharedViewOverflowItems({
+                section: "视图",
+                onFit: () => setFit(f => f + 1),
+                views: true,
+                proj: { persp, onToggle: () => setPersp(p => !p) },
+                studio: { on: studio, onToggle: () => setStudio(s => !s) },
+              }),
               { id: "view", section: "视图", label: "查看模式", title: "默认模式：拖动转视角，滚轮缩放", primary: !moveMode && !motorMode, run: () => { exitMoveMode(); exitMotorMode(); } },
-              { id: "move", section: "视图", label: "移动模式", title: "进入后点选可动零件按住拖动，或用右上角 XYZ 按钮精确平移/旋转；青绿色可动、灰色已固定；Esc 退出", primary: moveMode, run: () => { if (moveMode) exitMoveMode(); else enterMoveMode(); } },
+              ...sharedViewOverflowItems({
+                section: "视图",
+                move: { on: moveMode, onToggle: () => { if (moveMode) exitMoveMode(); else enterMoveMode(); } },
+              }),
               { id: "motor-mode", section: "视图", label: "电机模式", title: "点浮动零件绑定旋转变量并自动运转做仿真；停止后回到原姿态；Esc 退出", primary: motorMode, run: () => { if (motorMode) exitMotorMode(); else enterMotorMode(); } },
               ...((snapshot?.motors?.length ?? 0) ? [{ id: "motor-run", section: "视图", label: motorPlaying ? "停止仿真" : "运行仿真", title: "运行/停止电机仿真；停止后零件回到原姿态", primary: motorPlaying, run: () => { if (motorPlaying) stopMotorSim(); else startMotorSim(); } }] : []),
-              { id: "ghost", section: "视图", label: ghostIds().length && ghostIds().every(id => ghost.has(id)) ? "取消透明" : "透明所选", title: "把选中的零件或子装配画成半透明，方便看内部；选中子装配会连同下级一起透明，再点一次恢复", disabled: !ghostIds().length, primary: ghostIds().length > 0 && ghostIds().every(id => ghost.has(id)), run: () => toggleGhostSelected() },
-              ...(ghost.size ? [{ id: "ghost-clear", section: "视图", label: "恢复全部", title: "取消所有零件的透明", run: () => { setGhost(new Set()); setMessage("已恢复全部实体"); } }] : []),
-              { id: "shot", section: "视图", label: "框选截图", run: () => setAsmShot(true) },
+              ...sharedViewOverflowItems({
+                section: "视图",
+                ghost: { active: ghostIds().length > 0 && ghostIds().every(id => ghost.has(id)), disabled: !ghostIds().length, onToggle: () => toggleGhostSelected() },
+                ghostClear: ghost.size ? { onClear: () => { setGhost(new Set()); setMessage("已恢复全部实体"); } } : undefined,
+              }),
+              sharedShotOverflowItem({ section: "视图", onShot: () => setAsmShot(true) }),
               { id: "reference", section: "视图", label: referenceState.open ? "关闭参考窗口" : "参考窗口", title: "右上角参考图/参考模型的查看窗；装配页里缩略卡收进这个菜单，手柄三杠 / Start 同样开关", disabled: !referenceState.available, primary: referenceState.open, run: () => window.dispatchEvent(new Event(FEUDAL3D_REFERENCE_OPEN_EVENT)) },
-              { id: "ref-sites", section: "视图", label: "模型参考站点", title: "3D 模型/图纸参考网页：懒石网等，在右半屏新窗口打开", run: () => undefined, children: MODEL_REF_SITES.map((site) => ({
-                id: `ref-site-${site.id}`,
-                label: site.label,
-                title: `${site.tip || site.url}；在右半屏新窗口打开`,
-                run: () => openRefSitePopup(site.url, site.embed === "lazystones" ? "feudal3d-lazystones" : `feudal3d-ref-${site.id}`),
-              })) },
+              sharedRefSitesOverflowItem({
+                section: "视图",
+                onOpenSite: (site) => openRefSitePopup(site.url, site.embed === "lazystones" ? "feudal3d-lazystones" : `feudal3d-ref-${site.id}`),
+              }),
               { id: "mate", section: "配合", label: mateDraft ? "取消新建配合" : "新建配合", title: mateDraft ? "正在新建配合，再点可取消" : "先选择配合类型；重合配合点两个平面，所属装配体整组贴合", disabled: busy || !hasParts, primary: !!mateDraft, run: () => { if (mateDraft) cancelCreateMate(); else beginCreateMate(); } },
-              { id: "measure", section: "配合", label: measurePlanes ? "完成测量" : "测量", title: "点面测量。单个圆柱面显示直径；打开「选线」后改为选边线（快捷键 K，再按退出）", disabled: !root || busy, primary: measurePlanes, run: () => toggleMeasurePlanes() },
+              sharedMeasureOverflowItem({ section: "配合", on: measurePlanes, disabled: !root || busy, onToggle: () => toggleMeasurePlanes() }),
               { id: "gap", section: "配合", label: measuringDistance ? "测量中…" : "测量间距", title: "测量所选两件模型三角网格表面之间的最近距离", disabled: busy || measuringDistance || multiSelectedIds.size !== 2 || !root, run: () => { void measureSelectedDistance(); } },
             ]}
           />
