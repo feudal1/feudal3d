@@ -5472,7 +5472,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
                 windows: otherWindows,
                 selfInstance,
                 rowsDisabled: busy,
-                newWindowTitle: "开一个独立模型文档（建模页 + 自己的文档），在本标签页打开，浏览器返回回到这个项目",
+                newWindowTitle: "开一个装配页新窗口（不带这个项目），在本标签页打开，浏览器返回回到这里",
                 sameDoc: (row) => sameOpenDoc(row.path),
                 openWindow: openWindowRow,
               }),

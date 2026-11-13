@@ -49,8 +49,8 @@ export function consumeFreshWindowFlag(): boolean {
 }
 
 /** 新窗口地址：本标签页直接跳转，不另开标签。
- *  统一落建模页（view=model）+ 独立模型文档（doc=窗口 id）：不继承当前窗口的
- *  view/doc/project 等参数，各实例各画各的、页面形态一致、互不覆盖。 */
+ *  统一落装配页（不带 view 即默认装配页）+ 新实例 id + 独立模型文档（doc=窗口 id，
+ *  切去建模也不撞共享档）：不继承当前窗口的 view/doc/project 等参数，互不覆盖。 */
 export function anotherFeudal3dWindowUrl(): string {
   const url = new URL(window.location.href);
   url.search = "";
@@ -59,7 +59,6 @@ export function anotherFeudal3dWindowUrl(): string {
   url.searchParams.set(WIN_QUERY, id);
   url.searchParams.set("fresh", "1");
   url.searchParams.set("doc", id);
-  url.searchParams.set("view", "model");
   return url.toString();
 }
 

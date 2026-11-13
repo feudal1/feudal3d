@@ -40,7 +40,7 @@ export function sharedWindowOverflowItems(o: {
       id: "new-window",
       section,
       label: "新窗口",
-      title: o.newWindowTitle ?? "开一个独立模型文档（建模页 + 自己的文档），在本标签页打开",
+      title: o.newWindowTitle ?? "开一个装配页新窗口（不带当前项目），在本标签页打开",
       hrefOnClick: anotherFeudal3dWindowUrl,
       run: () => undefined,
     });
