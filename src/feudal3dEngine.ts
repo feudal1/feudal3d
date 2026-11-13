@@ -4099,7 +4099,12 @@ export class Feudal3dEngine {
   private selectedFeatureNameOf(): string | null {
     const faces = this.selectedFaces.length ? this.selectedFaces : this.selected ? [this.selected] : [];
     if (this.nativeGroup) {
-      const idx = faces.length ? faces[0].solid.mesh.userData.bodyIndex : this.selectedBodyIndexes[0];
+      const face = faces[0];
+      if (face) {
+        const feature = this.nativeFeatureNameOf(face.solid, face.faceId);
+        if (feature) return feature;
+      }
+      const idx = face?.solid.mesh.userData.bodyIndex ?? this.selectedBodyIndexes[0];
       return typeof idx === "number" && this.nativeBodies[idx] ? this.nativeBodies[idx].name ?? null : null;
     }
     for (const face of faces) {
@@ -4113,6 +4118,42 @@ export class Feudal3dEngine {
     }
     if (this.selectedFeatureId != null) return this.findFeature(this.selectedFeatureId)?.name ?? null;
     return null;
+  }
+
+  /** 选中面在原生实体内归属的特征名：实体名·操作名；基体/无法归属时返回实体名 */
+  private nativeFeatureNameOf(solid: Solid, faceId: number): string | null {
+    const bodyIndex = solid.mesh.userData.bodyIndex;
+    const body = typeof bodyIndex === "number" ? this.nativeBodies[bodyIndex] : undefined;
+    if (!body) return null;
+    const ops = body.operations ?? [];
+    if (!ops.length) return body.name ?? null;
+    const surface = solid.surfaces?.get(faceId);
+    let opId: string | undefined;
+    if (surface?.kind === "plane") {
+      const plane = this.sketchPlaneOf(solid, faceId);
+      if (plane) opId = nativeFeatureOnPlane(body, plane.normal.toArray(), plane.origin.toArray())?.opId;
+    } else if (surface?.kind === "cylinder") {
+      // 圆柱面按半径+轴线匹配 add/cutCylinder；同轴取范围内最深的一个
+      const sAxis = surface.axis, sOrigin = surface.origin, sR = surface.radius;
+      let bestDepth = -1;
+      for (const op of ops) {
+        if (op.type !== "addCylinder" && op.type !== "cutCylinder") continue;
+        if (Math.abs(op.diameter / 2 - sR) > 0.02) continue;
+        const oa = op.axis, len = Math.hypot(oa[0], oa[1], oa[2]);
+        if (len < 1e-8) continue;
+        const u = [oa[0] / len, oa[1] / len, oa[2] / len];
+        const d = [sOrigin[0] - op.origin[0], sOrigin[1] - op.origin[1], sOrigin[2] - op.origin[2]];
+        const along = d[0] * u[0] + d[1] * u[1] + d[2] * u[2];
+        const off = Math.hypot(d[0] - u[0] * along, d[1] - u[1] * along, d[2] - u[2] * along);
+        if (off > 0.05) continue;
+        if (along < -op.depth - 0.05 || along > op.depth + 0.05) continue;
+        if (op.depth > bestDepth) { bestDepth = op.depth; opId = op.id; }
+      }
+    }
+    const op = opId ? ops.find((item) => item.id === opId) : undefined;
+    const base = body.type === "extrusion" ? "拉伸" : body.type === "sprocket" ? "链轮" : body.type === "revolve" ? "旋转" : body.name || "实体";
+    const opName = op?.name ?? base;
+    return body.name && body.name !== opName ? `${body.name}·${opName}` : opName;
   }
 
   /** 原生零件里，选中面和特征树加选对应的实体序号 */
