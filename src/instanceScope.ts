@@ -48,11 +48,34 @@ export function consumeFreshWindowFlag(): boolean {
   }
 }
 
-/** 新窗口地址。用在真实链接上，避免 window.open 被浏览器拦住。 */
+/** 新窗口地址。用在真实链接上，避免 window.open 被浏览器拦住。
+ *  统一落建模页（view=model）+ 独立模型文档（doc=窗口 id）：不继承当前窗口的
+ *  view/doc/project 等参数，各窗口各画各的、页面形态一致、互不覆盖。 */
 export function anotherFeudal3dWindowUrl(): string {
   const url = new URL(window.location.href);
-  url.searchParams.set(WIN_QUERY, crypto.randomUUID());
+  url.search = "";
+  url.hash = "";
+  const id = crypto.randomUUID();
+  url.searchParams.set(WIN_QUERY, id);
   url.searchParams.set("fresh", "1");
+  url.searchParams.set("doc", id);
+  url.searchParams.set("view", "model");
+  return url.toString();
+}
+
+/** 装配零件「新窗口编辑」地址：建模页直接进零件编辑，写回共享项目文件。
+ *  doc 给独立草稿档，零件改动画不到别的窗口的模型文档。 */
+export function feudal3dPartWindowUrl(projectPath: string, partKey: string): string {
+  const url = new URL(window.location.href);
+  url.search = "";
+  url.hash = "";
+  const id = crypto.randomUUID();
+  url.searchParams.set(WIN_QUERY, id);
+  url.searchParams.set("fresh", "1");
+  url.searchParams.set("doc", id);
+  url.searchParams.set("view", "part");
+  url.searchParams.set("project", projectPath);
+  url.searchParams.set("part", partKey);
   return url.toString();
 }
 

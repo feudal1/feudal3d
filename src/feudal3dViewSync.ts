@@ -1,6 +1,8 @@
 import { capturePageScreenshot, requestFeudal3dView } from "./agentPageApi";
 import { getChatProxyDefaultOrigin } from "./chatProxyUrl";
+import { feudal3dDocumentApiPath } from "./feudal3dDocument";
 import { pullFeudal3dReference, pullFeudal3dReferenceModel } from "./feudal3dReference";
+import { getInstanceId } from "./instanceScope";
 
 /** 仅在 Agent GET /api/feudal3d-view 或下发 command 时动作，不轮询实况 */
 /** 截图回传时附带 UI/存储实况，远程诊断「关了又弹」这类持久化问题 */
@@ -56,6 +58,8 @@ export function startFeudal3dViewSync(): () => void {
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
   const loop = async () => {
+    // 截图请求/命令按 win 路由：报上自己的窗口 id，只接点给自己的活
+    const win = encodeURIComponent(getInstanceId());
     try {
       await pullFeudal3dReference();
       await pullFeudal3dReferenceModel();
@@ -65,7 +69,7 @@ export function startFeudal3dViewSync(): () => void {
     while (!cancelled) {
       try {
         const origin = getChatProxyDefaultOrigin();
-        const wait = await fetch(`${origin}/api/feudal3d-view/wait-capture`, { signal: AbortSignal.timeout(35000) });
+        const wait = await fetch(`${origin}/api/feudal3d-view/wait-capture?win=${win}`, { signal: AbortSignal.timeout(35000) });
         if (!wait.ok) throw new Error(`截图请求失败 HTTP ${wait.status}`);
         const waitJson = (await wait.json()) as { needCapture?: boolean; command?: string | null };
         if (cancelled) return;
@@ -79,9 +83,9 @@ export function startFeudal3dViewSync(): () => void {
           window.location.reload();
           await sleep(1500);
         } else if (command === "reloadLast") {
-          // ZCode 等外部工具改完 feudal3d_last.json 后推送重载（PUT /api/feudal3d-document → POST command）
+          // ZCode 等外部工具改完文档后推送重载（PUT /api/feudal3d-document?doc= → POST command）；各窗口只拉自己那份
           try {
-            const res = await fetch(`${origin}/api/feudal3d-document`);
+            const res = await fetch(`${origin}${feudal3dDocumentApiPath()}`);
             const data = (await res.json()) as { document?: unknown };
             const ws = data.document ? (data.document as { workspace?: string }).workspace : undefined;
             if (ws === "sheet" || ws === "solid") {
@@ -119,7 +123,7 @@ export function startFeudal3dViewSync(): () => void {
         const response = await fetch(`${origin}/api/feudal3d-view`, {
           method: "POST",
           headers: { "Content-Type": "application/json; charset=utf-8" },
-          body: JSON.stringify({ dataUrl, debug }),
+          body: JSON.stringify({ dataUrl, debug, win: getInstanceId() }),
           signal: AbortSignal.timeout(10000),
         });
         if (!response.ok) throw new Error(`截图回传失败 HTTP ${response.status}: ${await response.text()}`);

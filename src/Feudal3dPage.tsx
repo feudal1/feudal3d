@@ -29,10 +29,11 @@ import { Feudal3dStandaloneView } from "./endfield/Feudal3dStandaloneView";
 import { clearFeudal3dMeshHandoff, FEUDAL3D_EDIT_EVENT, peekFeudal3dMesh, takeFeudal3dEdit, type Feudal3dEditRequest } from "./endfield/showInFeudal3d";
 import { getFeudal3dLog, subscribeFeudal3dLog, appendFeudal3dLog, copyFeudal3dText, feudal3dPartNameOf } from "./feudal3dLog";
 import { FEUDAL3D_VIEW_EVENT, setAgentPageState, type Feudal3dView } from "./agentPageApi";
-import { FEUDAL3D_DEMO_DOCUMENT, loadLastFeudal3dDocument, saveLastFeudal3dDocument } from "./feudal3dDocument";
+import { FEUDAL3D_DEMO_DOCUMENT, feudal3dDocId, feudal3dDocKey, feudal3dDocKeyFromSessionPath, feudal3dDocSessionPath, loadLastFeudal3dDocument, saveLastFeudal3dDocument, setFeudal3dDocKey } from "./feudal3dDocument";
 import { checkFeudal3dUpdate, openFeudal3dUpdateDownload, type Feudal3dUpdate } from "./feudal3dUpdateCheck";
 import { claimFeudal3dOpenPending, feudal3dWindowMenuLabel, leaveFeudal3dOpenWindow, openSessionProjectSig, saveFeudal3dOpenSession, touchFeudal3dOpenWindow, type Feudal3dLiveWindow, type Feudal3dOpenSession } from "./feudal3dOpenSession";
 import { anotherFeudal3dWindowUrl, consumeFreshWindowFlag, getInstanceId, openAnotherFeudal3dWindow } from "./instanceScope";
+import { reconstructBody, type SourceMesh } from "./feudal3dNative";
 import { onDocChanged } from "./docBus";
 import { sheetKFactor } from "./feudal3dSheet";
 import {
@@ -1150,17 +1151,27 @@ export default function Feudal3dPage() {
   openListedWindowRef.current = (row) => {
     if (row.instance === selfInstance) return;
     const own = getFeudal3dProjectFilePath();
-    const same = !!own && row.path !== "feudal3d:last" && projectPathKey(row.path) === projectPathKey(own);
-    if (row.path === "feudal3d:last") {
+    const same = !!own && row.path !== "feudal3d:last" && !row.path.startsWith("feudal3d:doc/") && projectPathKey(row.path) === projectPathKey(own);
+    const rowDoc = feudal3dDocKeyFromSessionPath(row.path);
+    if (rowDoc !== null) {
+      // 模型文档行：点过去 = 开同一份（docBus + CAS 实时同步），用于看对方进度/一起改
+      const wasPart = !!nativePartRef.current;
+      const sameDoc = rowDoc === feudal3dDocKey();
       setNativePart(null);
       setPendingPart(null);
       setAssemblyOpen(false);
-      void loadLastFeudal3dDocument().then((last) => {
-        if (!last?.fromServer) return;
-        suppressNextAutosaveRef.current = true;
-        engineRef.current?.applyDocument(last.doc, "已打开模型文档");
-      });
-      setClipNote("已打开模型文档");
+      if (!sameDoc || wasPart) {
+        if (!sameDoc) {
+          setFeudal3dDocKey(rowDoc);
+          setDocKeyState(rowDoc);
+        }
+        void loadLastFeudal3dDocument().then((last) => {
+          if (!last?.fromServer) return;
+          suppressNextAutosaveRef.current = true;
+          engineRef.current?.applyDocument(last.doc, "已打开模型文档");
+        });
+      }
+      setClipNote(sameDoc ? "同一份模型文档，改动会一起变" : "已打开对方窗口的模型文档，改动互相同步");
       return;
     }
     if (same) {
@@ -1172,6 +1183,8 @@ export default function Feudal3dPage() {
   };
   const [nativePart,setNativePart]=useState<Feudal3dPartHandoff|null>(null);
   nativePartRef.current = nativePart;
+  // 本窗口的模型文档档（?doc=）：切换后重发打开记录/重算「同一文档」
+  const [docKey, setDocKeyState] = useState(() => feudal3dDocKey());
   const nativeActions = useRef<NativePartActions | null>(null);
   const [nativeSnap, setNativeSnap] = useState<NativePartSnap | null>(null);
   const onNativeSnap = useCallback((snap: NativePartSnap | null) => setNativeSnap(snap), []);
@@ -1191,12 +1204,12 @@ export default function Feudal3dPage() {
       focused: true,
       kind: nativePart || !assemblyOpen ? "part" : "assembly",
       name: nativePart?.name || st.partName || (assemblyOpen ? "装配" : "模型"),
-      path: /\.f3d\.json$/i.test(openPath) ? openPath : "feudal3d:last",
+      path: /\.f3d\.json$/i.test(openPath) ? openPath : feudal3dDocSessionPath(),
       activePartId: nativePart?.partKey || "",
       parts: [],
     };
     return [selfRow, ...otherWindows];
-  }, [otherWindows, selfInstance, nativePart, assemblyOpen, st.partName, openPath]);
+  }, [otherWindows, selfInstance, nativePart, assemblyOpen, st.partName, openPath, docKey]);
   otherWindowsRef.current = listedWindows;
   const [sketchXform, setSketchXform] = useState<SketchXformKind | null>(null);
   /** 特征树默认收起，入口在「更多」菜单 */
@@ -1565,7 +1578,7 @@ export default function Feudal3dPage() {
   // ZCode 等外部工具「打开装配项目」：server 收 POST 快照，这里轮询弹出并切到装配页打开
   useEffect(() => {
     return onDocChanged((id) => {
-      if (id === "feudal3d_last") {
+      if (id === feudal3dDocId()) {
         if (nativePartRef.current) return;
         void loadLastFeudal3dDocument().then((last) => {
           if (!last?.fromServer) return;
@@ -1623,7 +1636,9 @@ export default function Feudal3dPage() {
         if (boot) {
           let own = getFeudal3dProjectFilePath();
           if (!own && !fresh) own = adoptLegacyFeudal3dProjectPath();
-          if (own) setAssemblyOpen(true);
+          // view=part 零件窗深链：留在建模页编辑零件，不弹装配页（项目路径由深链效果写入）
+          const partLink = new URLSearchParams(window.location.search).get("view") === "part";
+          if (own && !partLink) setAssemblyOpen(true);
           setOpenBooted(true);
         } else if (index.pending && document.hasFocus() && document.visibilityState === "visible") {
           const claim = await claimFeudal3dOpenPending(instance, index.pending.requestId);
@@ -1669,7 +1684,7 @@ export default function Feudal3dPage() {
   useEffect(() => {
     if (assemblyOpen) return;
     const path = getFeudal3dProjectFilePath();
-    const filePath = /\.f3d\.json$/i.test(path) ? path : "feudal3d:last";
+    const filePath = /\.f3d\.json$/i.test(path) ? path : feudal3dDocSessionPath();
     const name = nativePart?.name || st.partName || "模型";
     const timer = window.setTimeout(() => {
       void saveFeudal3dOpenSession({
@@ -1682,7 +1697,7 @@ export default function Feudal3dPage() {
       }).catch(() => undefined);
     }, 400);
     return () => window.clearTimeout(timer);
-  }, [assemblyOpen, nativePart, st.partName, selfInstance]);
+  }, [assemblyOpen, nativePart, st.partName, selfInstance, docKey]);
 
   // 装配页反向建模的零件 → 载入特征树，保存路径预填为零件名
   useEffect(() => {
@@ -1695,6 +1710,79 @@ export default function Feudal3dPage() {
     setSwPath(`C:\\my_data\\feudal3d_models\\F3D-${safeName}-${stamp}.sldprt`);
     setPendingPart(null);
   }, [pendingPart]);
+
+  // ?view=part&project=<项目路径>&part=<零件 key> 深链：新窗口建模页直接编辑装配里的零件，写回共享项目文件
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    if (q.get("view") !== "part") return;
+    const project = (q.get("project") ?? "").trim();
+    const partKey = (q.get("part") ?? "").trim();
+    if (!project || !partKey) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        // 等建模引擎挂好（含文档档恢复）再覆盖成零件
+        for (let i = 0; i < 200 && !cancelled && !hydratedRef.current; i += 1) {
+          await new Promise((r) => window.setTimeout(r, 100));
+        }
+        const engine = engineRef.current;
+        if (cancelled || !engine) return;
+        const text = await readFeudal3dProjectText(project);
+        if (cancelled) return;
+        const snap = JSON.parse(text) as AssemblySnapshot;
+        const row = (snap.parts ?? {})[partKey] as {
+          nativeBodies?: Feudal3dPartHandoff["nativeBodies"];
+          sheet?: Feudal3dPartHandoff["sheet"];
+          mesh?: SourceMesh;
+          bodyMeshes?: SourceMesh[];
+        } | undefined;
+        const comp = (snap.components ?? []).find((c) => `${c.path}|${c.configuration}` === partKey);
+        if (!row) {
+          setClipNote("项目里找不到这个零件，可能改名或删掉了");
+          return;
+        }
+        holdDiskReloadRef.current = true;
+        setFeudal3dProjectFilePath(project);
+        const handoffName = feudal3dPartNameOf(comp?.name || partKey.split("|")[0]?.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "") || "零件");
+        // 与装配页同款还原：原生体直接用，网格零件重建成原生体进编辑器
+        const nativeBodies = Array.isArray(row.nativeBodies)
+          ? row.nativeBodies
+          : row.mesh
+            ? (row.bodyMeshes?.length ? row.bodyMeshes : [row.mesh]).map((m, i) => reconstructBody(m, `实体 ${i + 1}`))
+            : undefined;
+        const part: Feudal3dPartHandoff = {
+          name: comp?.name || handoffName,
+          features: [],
+          nativeBodies,
+          sheet: row.sheet,
+          partKey,
+          sourcePath: snap.sourcePath,
+          capturedAt: snap.capturedAt,
+        };
+        setAssemblyOpen(false);
+        if (part.sheet && engineRef.current) {
+          // 钣金件：与装配页「钣金编辑」同款装载
+          engineRef.current.applyDocument({
+            ...FEUDAL3D_DEMO_DOCUMENT,
+            savedAt: Date.now(),
+            workspace: "sheet",
+            partName: handoffName,
+            thickness: part.sheet.thickness,
+            kFactor: part.sheet.kFactor,
+            dir: part.sheet.dir,
+            sheet: part.sheet,
+          }, `已载入钣金零件：${part.name}`);
+          return;
+        }
+        engine.setWorkspace("solid");
+        engine.setPartName(handoffName);
+        if (part.nativeBodies) setNativePart(part); else setPendingPart(part);
+      } catch (err) {
+        setClipNote(`打不开零件：${err instanceof Error ? err.message : String(err)}`);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
 
   // 当前选中待编辑的特征（随特征树快照刷新，删除后自动消失）
   const selFeat =
@@ -2561,11 +2649,11 @@ export default function Feudal3dPage() {
                   <button type="button" role="menuitem" style={topMoreItemStyle} title="打开外购清单，写下螺丝、轴承、电机等不在模型里画的零件" disabled={!!nativePart && !!nativeSnap?.blocked} onClick={() => { setTopMoreOpen(false); setCaptureAssembly(false); setPurchasedOnAssembly(true); if (nativePart) nativeActions.current?.persist(true); else setAssemblyOpen(true); }}>外购清单</button>
                   <button type="button" role="menuitem" style={topMoreItemStyle} title="打开最近打开过的 Feudal3D 项目" onClick={() => { setTopMoreOpen(false); setCaptureAssembly(false); setRecentOnAssembly(true); setAssemblyOpen(true); }}>最近项目</button>
                   <div style={menuSectionStyle}>窗口</div>
-                  <a role="menuitem" href="#new-window" target="_blank" rel="noopener" style={{ ...topMoreItemStyle, textDecoration: "none" }} title="再开一个 Feudal3D，各自打开项目" onMouseDown={(event) => { event.currentTarget.href = anotherFeudal3dWindowUrl(); }} onClick={() => setTopMoreOpen(false)}>新窗口</a>
+                  <a role="menuitem" href="#new-window" target="_blank" rel="noopener" style={{ ...topMoreItemStyle, textDecoration: "none" }} title="开一个独立模型窗口：建模页 + 自己的模型文档，互不覆盖" onMouseDown={(event) => { event.currentTarget.href = anotherFeudal3dWindowUrl(); }} onClick={() => setTopMoreOpen(false)}>新窗口</a>
                   {[...listedWindows].sort((a, b) => (a.instance === selfInstance ? -1 : b.instance === selfInstance ? 1 : 0)).map((row) => {
                     const self = row.instance === selfInstance;
                     const own = getFeudal3dProjectFilePath();
-                    const same = !self && !!own && row.path !== "feudal3d:last" && projectPathKey(row.path) === projectPathKey(own);
+                    const same = !self && (row.path === feudal3dDocSessionPath() || (!!own && !row.path.startsWith("feudal3d:") && projectPathKey(row.path) === projectPathKey(own)));
                     return (
                       <button key={row.instance} type="button" role="menuitem" disabled={self} style={topMoreItemStyle} title={self ? "这个窗口" : same ? "同一份文档，修改会写到这一份文件" : row.path} onClick={() => { setTopMoreOpen(false); openListedWindowRef.current(row); }}>{feudal3dWindowMenuLabel(row, selfInstance, same)}</button>
                     );

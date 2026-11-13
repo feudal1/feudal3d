@@ -109,6 +109,12 @@ const FEUDAL3D_VIEW_DIR = (process.env.SW_DATA_DIR ?? "E:\\my_data").trim() || "
 const FEUDAL3D_VIEW_IMAGE = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_view.png");
 const FEUDAL3D_VIEW_JSON = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_view.json");
 const FEUDAL3D_LAST_JSON = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_last.json");
+/** ?doc=<key> 模型文档分档：各窗口各画各的存 feudal3d_doc_<key>.json；空/非法 key 落共享档 */
+function feudal3dDocFile(raw) {
+  const key = String(raw ?? "").trim();
+  if (!/^[A-Za-z0-9_-]{1,80}$/.test(key)) return FEUDAL3D_LAST_JSON;
+  return path.join(FEUDAL3D_VIEW_DIR, `feudal3d_doc_${key}.json`);
+}
 /** 浏览器没有本机读盘能力时，经 chat-proxy 列出这几处的 .f3d.json。models 与 ts-assistant 仓库放在一起。 */
 const FEUDAL3D_PROJECT_DIRS = ["C:\\my_data\\feudal3d_projects", "E:\\my_data\\feudal3d_projects"];
 const FEUDAL3D_MODELS_DIR = path.resolve(__dirname, "../../ts-assistant/models");
@@ -419,6 +425,8 @@ async function publishOpenIndex(instance) {
 function sessionFilePath(raw) {
   const text = String(raw ?? "").trim();
   if (text === "feudal3d:last") return "feudal3d:last";
+  // 分档模型文档：feudal3d:doc/<key> 虚拟路径，窗口菜单凭它认同一文档
+  if (/^feudal3d:doc\/[A-Za-z0-9_-]{1,80}$/.test(text)) return text;
   const filePath = path.resolve(text);
   if (!path.isAbsolute(filePath) || !/\.f3d\.json$/i.test(filePath)) {
     const err = new Error("path 须为 .f3d.json 绝对路径");
@@ -430,7 +438,9 @@ function sessionFilePath(raw) {
 
 async function withSourceMtime(session) {
   let sourceMtime = 0;
-  const statPath = session.path === "feudal3d:last" ? FEUDAL3D_LAST_JSON : session.path;
+  const statPath = session.path === "feudal3d:last" ? FEUDAL3D_LAST_JSON
+    : session.path.startsWith("feudal3d:doc/") ? feudal3dDocFile(session.path.slice("feudal3d:doc/".length))
+    : session.path;
   if (statPath) {
     try {
       sourceMtime = (await fs.stat(statPath)).mtimeMs;
@@ -499,12 +509,36 @@ async function persistAssemblyOpen(snapshot, requestedPath, activePartId) {
 
 /** feudal3d 装配项目「打开」待办：外部工具（ZCode 等）POST 快照进来，同时写入打开记录 */
 let feudal3dOpenRequest = null;
+// 截图/命令按 win 路由：view waiter.win = 想要的目标窗口（"" = 任意），capture waiter.win = 轮询窗口自己
 const feudal3dViewWaiters = [];
 const feudal3dCaptureWaiters = [];
-const feudal3dCmdQueue = [];
+const feudal3dCmdQueue = []; // {cmd, win, at, taken:Set} win 非空 = 只给那个窗口；空 = 广播，每个窗口各领一次
 let feudal3dViewLast = { at: 0, imagePath: "", mime: "image/png", debug: null, buf: null };
 
-async function captureLiveView({ settleMs = 0, timeoutMs = 22_000 } = {}) {
+function captureNeededFor(win) {
+  return feudal3dViewWaiters.some((v) => !v.win || v.win === win);
+}
+
+function commandPendingFor(win) {
+  return feudal3dCmdQueue.some((c) => (!c.win || c.win === win) && !c.taken.has(win));
+}
+
+function takeFeudal3dCommand(win) {
+  const now = Date.now();
+  while (feudal3dCmdQueue.length && now - feudal3dCmdQueue[0].at > 60_000) feudal3dCmdQueue.shift();
+  const idx = feudal3dCmdQueue.findIndex((c) => (!c.win || c.win === win) && !c.taken.has(win));
+  if (idx < 0) return null;
+  const entry = feudal3dCmdQueue[idx];
+  if (entry.win) {
+    feudal3dCmdQueue.splice(idx, 1); // 点名命令：那个窗口领走即出队
+    return entry.cmd;
+  }
+  entry.taken.add(win || "?");
+  if (entry.taken.size >= 32) feudal3dCmdQueue.splice(idx, 1); // 窗口数上限兜底
+  return entry.cmd;
+}
+
+async function captureLiveView({ settleMs = 0, timeoutMs = 22_000, win = "" } = {}) {
   const settle = Math.max(0, Number(settleMs) || 0);
   if (settle > 0) {
     await new Promise((resolve) => setTimeout(resolve, settle));
@@ -515,7 +549,7 @@ async function captureLiveView({ settleMs = 0, timeoutMs = 22_000 } = {}) {
       if (idx >= 0) feudal3dViewWaiters.splice(idx, 1);
       resolve(null);
     }, Math.max(1000, Number(timeoutMs) || 22_000));
-    const entry = { resolve, timer };
+    const entry = { resolve, timer, win: normalizeInstance(win) };
     feudal3dViewWaiters.push(entry);
     flushFeudal3dCaptureWaiters();
   });
@@ -524,18 +558,27 @@ async function captureLiveView({ settleMs = 0, timeoutMs = 22_000 } = {}) {
 function flushFeudal3dCaptureWaiters() {
   const pending = feudal3dCaptureWaiters.splice(0);
   for (const w of pending) {
-    try {
-      clearTimeout(w.timer);
-      w.resolve(true);
-    } catch {
-      /* ignore */
+    if (captureNeededFor(w.win) || commandPendingFor(w.win)) {
+      try {
+        clearTimeout(w.timer);
+        w.resolve(true);
+      } catch {
+        /* ignore */
+      }
+    } else {
+      feudal3dCaptureWaiters.push(w); // 没它的活，继续睡
     }
   }
 }
 
 function flushFeudal3dViewWaiters(payload) {
+  const srcWin = String(payload?.win ?? "");
   const pending = feudal3dViewWaiters.splice(0);
   for (const w of pending) {
+    if (w.win && srcWin && w.win !== srcWin) {
+      feudal3dViewWaiters.push(w); // 点名别的窗口的截图请求继续等
+      continue;
+    }
     try {
       clearTimeout(w.timer);
       w.resolve(payload);
@@ -555,7 +598,7 @@ function parseDataUrlImage(dataUrl) {
   return { mime, buf };
 }
 
-async function saveFeudal3dViewCapture(dataUrl, debug) {
+async function saveFeudal3dViewCapture(dataUrl, debug, win = "") {
   const parsed = parseDataUrlImage(dataUrl);
   if (!parsed) throw new Error("缺少有效的 data URL 截图");
   await fs.mkdir(FEUDAL3D_VIEW_DIR, { recursive: true });
@@ -575,7 +618,7 @@ async function saveFeudal3dViewCapture(dataUrl, debug) {
     debug: snapshot.debug,
     buf: parsed.buf,
   };
-  flushFeudal3dViewWaiters({ ok: true, fresh: true, ...feudal3dViewLast });
+  flushFeudal3dViewWaiters({ ok: true, fresh: true, win: normalizeInstance(win), ...feudal3dViewLast });
   return snapshot;
 }
 
@@ -617,7 +660,7 @@ function feudal3dReferencePublic(meta) {
 }
 
 function queueFeudal3dReferencePing() {
-  feudal3dCmdQueue.push("reference");
+  feudal3dCmdQueue.push({ cmd: "reference", win: "", at: Date.now(), taken: new Set() });
   flushFeudal3dCaptureWaiters();
 }
 
@@ -753,7 +796,7 @@ async function saveFeudal3dReferenceModel(name, buf) {
   // 换了模型，旧模型上保存的测量随之作废
   await fs.rm(FEUDAL3D_REF_MODEL_MEASURES, { force: true }).catch(() => undefined);
   feudal3dRefModel = { ...meta, buf };
-  feudal3dCmdQueue.push("reference-model");
+  feudal3dCmdQueue.push({ cmd: "reference-model", win: "", at: Date.now(), taken: new Set() });
   flushFeudal3dCaptureWaiters();
   return feudal3dReferenceModelPublic(meta);
 }
@@ -761,7 +804,7 @@ async function saveFeudal3dReferenceModel(name, buf) {
 async function clearFeudal3dReferenceModel() {
   feudal3dRefModel = null;
   await fs.rm(FEUDAL3D_REF_MODEL_DIR, { recursive: true, force: true }).catch(() => undefined);
-  feudal3dCmdQueue.push("reference-model");
+  feudal3dCmdQueue.push({ cmd: "reference-model", win: "", at: Date.now(), taken: new Set() });
   flushFeudal3dCaptureWaiters();
 }
 
@@ -1114,21 +1157,23 @@ export async function handleFeudal3dApi(req, res) {
     }
     if (feudal3dPath === "/api/feudal3d-document" && req.method === "GET") {
       try {
-        const document = attachRev(await readJsonFileOrNull(FEUDAL3D_LAST_JSON));
+        const docFile = feudal3dDocFile(feudal3dUrl.searchParams.get("doc"));
+        const document = attachRev(await readJsonFileOrNull(docFile));
         const rev = document && Number.isFinite(document.rev) ? document.rev : 0;
         json(res, 200, {
           success: Boolean(document),
           document,
           rev,
-          path: FEUDAL3D_LAST_JSON,
+          path: docFile,
         });
       } catch {
-        json(res, 200, { success: false, document: null, rev: 0, path: FEUDAL3D_LAST_JSON });
+        json(res, 200, { success: false, document: null, rev: 0 });
       }
       return true;
     }
     if (feudal3dPath === "/api/feudal3d-document" && req.method === "PUT") {
       try {
+        const docFile = feudal3dDocFile(feudal3dUrl.searchParams.get("doc"));
         const body = await readJsonBody(req);
         const baseRev = body?.baseRev;
         const document = body?.document ?? body;
@@ -1138,13 +1183,13 @@ export async function handleFeudal3dApi(req, res) {
         }
         const stored = { ...document };
         delete stored.baseRev;
-        const result = await casWrite(FEUDAL3D_LAST_JSON, baseRev, async (currentRev) => {
+        const result = await casWrite(docFile, baseRev, async (currentRev) => {
           const rev = currentRev + 1;
-          await writeJsonAtomic(FEUDAL3D_LAST_JSON, { ...stored, rev });
+          await writeJsonAtomic(docFile, { ...stored, rev });
           return { rev };
         });
         if (!result.ok) {
-          const current = await readJsonFileOrNull(FEUDAL3D_LAST_JSON);
+          const current = await readJsonFileOrNull(docFile);
           json(res, 409, {
             success: false,
             reason: "stale",
@@ -1154,7 +1199,7 @@ export async function handleFeudal3dApi(req, res) {
           });
           return true;
         }
-        json(res, 200, { success: true, rev: result.rev, path: FEUDAL3D_LAST_JSON });
+        json(res, 200, { success: true, rev: result.rev, path: docFile });
       } catch (err) {
         json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
       }
@@ -1298,7 +1343,7 @@ export async function handleFeudal3dApi(req, res) {
           const next = slotFromCandidate(prev, candidate, now);
           doc.windows[instance] = next;
           await writeOpenDoc(doc);
-          if (candidate.path && candidate.path !== "feudal3d:last" && next.rev !== prev?.rev) await rememberFeudal3dRecentPaths([candidate.path], now);
+          if (candidate.path && !candidate.path.startsWith("feudal3d:") && next.rev !== prev?.rev) await rememberFeudal3dRecentPaths([candidate.path], now);
         });
         const index = await publishOpenIndex(instance);
         json(res, 200, { success: true, path: FEUDAL3D_OPEN_JSON, ...index, claimed, claimedPath, claimedActivePartId });
@@ -1433,12 +1478,12 @@ export async function handleFeudal3dApi(req, res) {
       return true;
     }
     if (feudal3dPath === "/api/feudal3d-view/wait-capture" && req.method === "GET") {
-      const takeCmd = () => (feudal3dCmdQueue.length ? feudal3dCmdQueue.shift() : null);
-      if (feudal3dViewWaiters.length > 0 || feudal3dCmdQueue.length > 0) {
+      const myWin = normalizeInstance(feudal3dUrl.searchParams.get("win"));
+      if (captureNeededFor(myWin) || commandPendingFor(myWin)) {
         json(res, 200, {
           success: true,
-          needCapture: feudal3dViewWaiters.length > 0,
-          command: takeCmd(),
+          needCapture: captureNeededFor(myWin),
+          command: takeFeudal3dCommand(myWin),
         });
         return true;
       }
@@ -1448,13 +1493,13 @@ export async function handleFeudal3dApi(req, res) {
           if (idx >= 0) feudal3dCaptureWaiters.splice(idx, 1);
           resolve(false);
         }, 25_000);
-        const entry = { resolve, timer };
+        const entry = { resolve, timer, win: myWin };
         feudal3dCaptureWaiters.push(entry);
       });
       json(res, 200, {
         success: true,
-        needCapture: Boolean(need) || feudal3dViewWaiters.length > 0,
-        command: takeCmd(),
+        needCapture: Boolean(need) || captureNeededFor(myWin),
+        command: takeFeudal3dCommand(myWin),
       });
       return true;
     }
@@ -1462,11 +1507,12 @@ export async function handleFeudal3dApi(req, res) {
       try {
         const body = await readJsonBody(req);
         if (body?.command) {
-          feudal3dCmdQueue.push(String(body.command));
+          // commandWin 点名目标窗口（空 = 广播，每个窗口各领一次）；win 在截图回传里是来源窗口
+          feudal3dCmdQueue.push({ cmd: String(body.command), win: normalizeInstance(body?.commandWin ?? ""), at: Date.now(), taken: new Set() });
           flushFeudal3dCaptureWaiters();
         }
         if (body?.dataUrl) {
-          const snapshot = await saveFeudal3dViewCapture(body.dataUrl, body.debug);
+          const snapshot = await saveFeudal3dViewCapture(body.dataUrl, body.debug, body?.win);
           json(res, 200, { success: true, queued: Boolean(body?.command), ...snapshot });
           return true;
         }
@@ -1485,13 +1531,14 @@ export async function handleFeudal3dApi(req, res) {
       req.method === "GET"
     ) {
       const wantJson = feudal3dUrl.searchParams.get("format") === "json";
+      const targetWin = normalizeInstance(feudal3dUrl.searchParams.get("win"));
       const capture = await new Promise((resolve) => {
         const timer = setTimeout(() => {
           const idx = feudal3dViewWaiters.indexOf(entry);
           if (idx >= 0) feudal3dViewWaiters.splice(idx, 1);
           resolve(null);
         }, 22_000);
-        const entry = { resolve, timer };
+        const entry = { resolve, timer, win: targetWin };
         feudal3dViewWaiters.push(entry);
         flushFeudal3dCaptureWaiters();
       });

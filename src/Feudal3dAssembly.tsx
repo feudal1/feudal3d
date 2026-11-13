@@ -30,7 +30,7 @@ import Feudal3dRecentProjectsDialog from "./Feudal3dRecentProjectsDialog";
 import Feudal3dRegionScreenshot from "./Feudal3dRegionScreenshot";
 import { MODEL_REF_SITES, openRefSitePopup } from "./Feudal3dReferencePanel";
 import { registerScreenshotRegionPicker } from "./feudal3dScreenshotPicker";
-import { anotherFeudal3dWindowUrl, getInstanceId, openAnotherFeudal3dWindow } from "./instanceScope";
+import { anotherFeudal3dWindowUrl, feudal3dPartWindowUrl, getInstanceId, openAnotherFeudal3dWindow } from "./instanceScope";
 import {cardStyle,hintChipStyle,miniBtnStyle,miniDangerBtnStyle,miniPrimaryBtnStyle,msgStyle,treeItemNameStyle,treeItemSelectedStyle,treeItemStyle,treeItemTypeStyle,treeListStyle,treePanelStyle,treeTabBtnStyle,treeTabRowStyle,popupMenuStyle,popupMenuItemStyle,popupMenuPrimaryItemStyle,popupMenuSectionStyle} from "./feudal3dPanelStyles";
 import { claimFeudal3dGamepad, FEUDAL3D_GAMEPAD_HINT, Feudal3dGamepadCrosshair, Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, feudal3dAimClient, feudal3dAimNdc, feudal3dGamepadTyping, handleFeudal3dGamepadMenu, readFeudal3dGamepad, registerFeudal3dGamepadBack, registerFeudal3dGamepadMenu, stepFeudal3dPointer, type Feudal3dGamepadMenuAction } from "./feudal3dGamepad";
 import { assemblyAxisProbe, hingeAxisMoves, rigidDeltaMoves, solvePlanarHinges, type AssemblyAxisChannel } from "./feudal3dHinge";
@@ -5470,7 +5470,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
               { id: "capture", section: "项目", label: busy ? "读取中…" : "读取 SW 装配", disabled: busy, run: () => { void capture(); } },
               { id: "open", section: "项目", label: "打开项目", disabled: busy, run: () => { void openProjectFromDisk(); } },
               { id: "recent", section: "项目", label: "最近项目", title: "打开最近打开过的 .f3d.json，以及项目目录里的文件", disabled: busy, run: () => setRecentOpen(true) },
-              { id: "new-window", section: "窗口", label: "新窗口", title: "再开一个 Feudal3D，这个窗口的项目留在这里", hrefOnClick: anotherFeudal3dWindowUrl, run: () => undefined },
+              { id: "new-window", section: "窗口", label: "新窗口", title: "开一个独立模型窗口（建模页 + 自己的模型文档），这个窗口的项目留在这里", hrefOnClick: anotherFeudal3dWindowUrl, run: () => undefined },
               ...windowItems("窗口"),
               { id: "save", section: "项目", label: "保存项目", disabled: !snapshot || busy, run: () => { void saveProjectToDisk(); } },
               { id: "close-project", section: "项目", label: "关闭项目", title: "关闭当前项目但保留项目文件和最近项目记录", disabled: busy || (!snapshot && !projectFilePath), run: () => { void closeProject(); } },
@@ -5759,6 +5759,13 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
                 {fitted?.sheet ? <button type="button" style={compactPrimaryBtn} onClick={() => onOpenPart?.({ name: component.name, features: [], sheet: fitted.sheet, partKey: docKeyOf(component), sourcePath: snapshot!.sourcePath, capturedAt: snapshot!.capturedAt })}>钣金编辑</button> : null}
                 {fitted?.nativeBodies ? <button type="button" style={fitted?.sheet ? compactBtn : compactPrimaryBtn} onClick={() => onOpenPart?.({ name: component.name, features: [], nativeBodies: fitted.nativeBodies!.map(copyNativeBody), partKey: docKeyOf(component), sourcePath: snapshot!.sourcePath, capturedAt: snapshot!.capturedAt })}>去建模编辑</button> : null}
                 {fitted && !fitted.nativeBodies && !fitted.sheet ? <button type="button" style={compactBtn} onClick={() => onOpenPart?.({ name: component.name, features: fitted.features })}>去建模编辑</button> : null}
+                {fitted ? <a
+                  href={/\.f3d\.json$/i.test(projectFilePath) ? feudal3dPartWindowUrl(projectFilePath, docKeyOf(component)) : undefined}
+                  target="_blank"
+                  rel="noopener"
+                  style={{ ...compactBtn, textDecoration: "none", textAlign: "center", cursor: /\.f3d\.json$/i.test(projectFilePath) ? "pointer" : "not-allowed", opacity: /\.f3d\.json$/i.test(projectFilePath) ? 1 : 0.45 }}
+                  title={/\.f3d\.json$/i.test(projectFilePath) ? "新窗口建模页里编辑这个零件：同一个项目文件，两边改动互相同步，不占这个窗口" : "先把项目保存成 .f3d.json，才能在新窗口编辑零件"}
+                >新窗口编辑</a> : null}
                 <button type="button" style={compactDangerBtn} disabled={busy} title={multiSelectedIds.size > 1 ? `从项目中批量删除已选的 ${multiSelectedIds.size} 个模型；子装配的子件和相关配合也会一并移除（也可按 Delete 键）` : "从项目中删除该组件；子装配连子件、相关配合一并移除（也可按 Delete 键）"} onClick={() => { void deleteSelected(); }}>{multiSelectedIds.size > 1 ? `删除所选模型（${multiSelectedIds.size}）` : component.assembly ? "删除子装配" : "删除零件"}</button>
                 <button type="button" style={compactBtn} onClick={() => { setSelected(""); setMultiSelectedIds(new Set()); setIsolated(null); }}>取消选择</button>
               </> },
