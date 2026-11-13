@@ -3307,6 +3307,8 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const [busy, setBusy] = useState(false); const [message, setMessage] = useState("正在读取已保存的装配…");
   const [rebuildVersion, setRebuildVersion] = useState(0);
   const [selected, setSelected] = useState(""); const [mateId, setMateId] = useState(""); const [hidden, setHidden] = useState(new Set<string>()); const [ghost, setGhost] = useState<Set<string>>(() => new Set());
+  const datumIds = (snapshot?.components ?? []).filter(c => c.name.startsWith("基准面")).map(c => c.id);
+  const datumShown = datumIds.some(id => !hidden.has(id));
   const [multiSelectMode, setMultiSelectMode] = useState(false);
   const [multiSelectedIds, setMultiSelectedIds] = useState<Set<string>>(() => new Set());
   const [measuringDistance, setMeasuringDistance] = useState(false);
@@ -5610,6 +5612,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
                 studio: { on: studio, onToggle: () => setStudio(s => !s) },
               }),
               { id: "view", section: "视图", label: "查看模式", title: "默认模式：拖动转视角，滚轮缩放", primary: !moveMode && !motorMode, run: () => { exitMoveMode(); exitMotorMode(); } },
+              { id: "datum", section: "视图", label: "基准面", title: "显示/隐藏基准面参考件（半透明薄板，不参与打印与碰撞）", disabled: busy || !datumIds.length, primary: datumShown && !!datumIds.length, run: () => { const show = !datumShown; setHidden(old => { const next = new Set(old); for (const id of datumIds) { if (show) next.delete(id); else next.add(id); } return next; }); setMessage(show ? "已显示基准面" : "已隐藏基准面"); } },
               ...sharedViewOverflowItems({
                 section: "视图",
                 move: { on: moveMode, onToggle: () => { if (moveMode) exitMoveMode(); else enterMoveMode(); } },

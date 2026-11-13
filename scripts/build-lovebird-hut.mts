@@ -245,18 +245,14 @@ function shiftMesh(name: string, dx: number, dy: number, dz: number) {
 shiftMesh("翻板", -PIVOT_FLAP[0], -PIVOT_FLAP[1], -PIVOT_FLAP[2]);
 shiftMesh("翻盖", -PIVOT_LID[0], -PIVOT_LID[1], -PIVOT_LID[2]);
 
-// —— 参考件：三面原点基准面（半透明薄板）+ 两根铰链轴心线 ——
+// —— 参考件：地面基准面（半透明薄板）+ 两根铰链轴心线 ——
 const refColors: Record<string, { color: string; opacity: number }> = {
-  "基准面·上视": { color: "#60a5fa", opacity: 0.12 },
-  "基准面·前视": { color: "#f472b6", opacity: 0.12 },
-  "基准面·右视": { color: "#34d399", opacity: 0.12 },
+  "基准面·地面": { color: "#60a5fa", opacity: 0.12 },
   "轴心线·翻板": { color: "#ef4444", opacity: 0.55 },
   "轴心线·翻盖": { color: "#ef4444", opacity: 0.55 },
 };
 const refSolids: [string, Manifold][] = [
-  ["基准面·上视", box(-130, -130, -0.25, 130, 130, 0.25)],
-  ["基准面·前视", box(-130, -0.25, -25, 130, 0.25, 215)],
-  ["基准面·右视", box(-0.25, -130, -25, 0.25, 130, 215)],
+  ["基准面·地面", box(-130, -130, -0.25, 130, 130, 0.25)],
   ["轴心线·翻板", cylAt(-105, HINGE_Y, HINGE_Z, [1, 0, 0], 210, 0.8, 12)],
   ["轴心线·翻盖", cylAt(-105, LAX_Y, LAX_Z, [1, 0, 0], 210, 0.8, 12)],
 ];
@@ -287,10 +283,8 @@ const components = [
   { id: "螺丝M3-左", parentId: "", name: "螺丝M3-左", path: "feudal3d:螺丝M3", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(ID9, -LID_EAR_X1, LAX_Y, LAX_Z) },
   { id: "螺丝M4-上", parentId: "", name: "螺丝M4-上", path: "feudal3d:螺丝M4", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(rotZ90, M4_POS[0][0], FACE - 7, M4_POS[0][1]) },
   { id: "螺丝M4-下", parentId: "", name: "螺丝M4-下", path: "feudal3d:螺丝M4", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(rotZ90, M4_POS[1][0], FACE - 7, M4_POS[1][1]) },
-  // 参考件：三面原点基准面 + 两根铰链轴心线（半透明，不打印）
-  { id: "基准面上视", parentId: "", name: "基准面·上视", path: "feudal3d:基准面·上视", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
-  { id: "基准面前视", parentId: "", name: "基准面·前视", path: "feudal3d:基准面·前视", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
-  { id: "基准面右视", parentId: "", name: "基准面·右视", path: "feudal3d:基准面·右视", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
+  // 参考件：地面基准面 + 两根铰链轴心线（半透明，不打印）
+  { id: "基准面地面", parentId: "", name: "基准面·地面", path: "feudal3d:基准面·地面", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
   { id: "轴心线翻板", parentId: "", name: "轴心线·翻板", path: "feudal3d:轴心线·翻板", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
   { id: "轴心线翻盖", parentId: "", name: "轴心线·翻盖", path: "feudal3d:轴心线·翻盖", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
 ];
