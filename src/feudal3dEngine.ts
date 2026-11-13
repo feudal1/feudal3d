@@ -4100,10 +4100,7 @@ export class Feudal3dEngine {
     const faces = this.selectedFaces.length ? this.selectedFaces : this.selected ? [this.selected] : [];
     if (this.nativeGroup) {
       const idx = faces.length ? faces[0].solid.mesh.userData.bodyIndex : this.selectedBodyIndexes[0];
-      if (typeof idx !== "number" || !this.nativeBodies[idx]) return null;
-      // 单实体零件：实体名只是内部几何名（如「底板」），报零件名更符合直觉
-      if (this.nativeBodies.length === 1 && this.partName) return this.partName;
-      return this.nativeBodies[idx].name ?? null;
+      return typeof idx === "number" && this.nativeBodies[idx] ? this.nativeBodies[idx].name ?? null : null;
     }
     for (const face of faces) {
       if (this.sheetSolid && face.solid === this.sheetSolid) {
