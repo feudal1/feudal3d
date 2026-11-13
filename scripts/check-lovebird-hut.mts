@@ -1,0 +1,133 @@
+// 牡丹鹦鹉挡风窝离线验收：闭合实体、合盖/关门零干涉、翻板扫膛、翻盖让位。
+// 用法：npx tsx scripts/check-lovebird-hut.mts <快照.f3d.json>
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import Module from "manifold-3d";
+import type { Manifold, ManifoldToplevel, Mat4 } from "manifold-3d";
+import { worldMatrix, type NativeBody } from "../src/feudal3dNative.ts";
+import { evaluateNativeBody, type EvaluatedBody } from "../src/feudal3dSolidKernel.ts";
+
+const file = process.argv[2];
+assert(file, "请提供快照路径");
+const snapshot = JSON.parse(readFileSync(file, "utf8"));
+const kernel = await (Module as unknown as () => Promise<ManifoldToplevel>)();
+kernel.setup();
+const failures: string[] = [];
+function check(label: string, run: () => void) {
+  try { run(); console.log(`通过：${label}`); }
+  catch (error) { failures.push(label); console.error(`失败：${label}：${error instanceof Error ? error.message : String(error)}`); }
+}
+function probe(solid: Manifold, x: number, y: number, z: number) {
+  const cube = kernel.Manifold.cube([0.04, 0.04, 0.04], true);
+  const placed = cube.translate([x, y, z]);
+  const overlap = solid.intersect(placed);
+  try { return overlap.volume() / (0.04 ** 3); }
+  finally { overlap.delete(); placed.delete(); cube.delete(); }
+}
+// 网格→世界坐标实体（附加绕给定 X 向轴的旋转，角度 deg）
+function solidOf(mesh: EvaluatedBody, matrix: number[], hinge?: { y: number; z: number; deg: number }): Manifold {
+  const src = new kernel.Mesh({ numProp: 3, vertProperties: new Float32Array(mesh.positions), triVerts: new Uint32Array(mesh.indices), tolerance: 0.00001 });
+  src.merge();
+  const base = new kernel.Manifold(src);
+  if (hinge) {
+    const a = (hinge.deg * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+    // 绕 (y=hinge.y, z=hinge.z) 的 X 轴旋转：y' = y0 + dy·c - dz·s, z' = z0 + dy·s + dz·c
+    const rot = [1, 0, 0, 0, c, -s, 0, s, c, 0, -hinge.y * (1 - c) + hinge.z * s, -hinge.y * s - hinge.z * (1 - c)] as unknown as Mat4;
+    const t = base.transform(rot);
+    base.delete();
+    const w = t.transform(matrix as Mat4);
+    t.delete();
+    return w;
+  }
+  return base.transform(matrix as Mat4);
+}
+function overlap(a: Manifold, b: Manifold): number {
+  const o = a.intersect(b);
+  try { return o.volume(); }
+  finally { o.delete(); }
+}
+
+const meshes = new Map<string, EvaluatedBody>();
+const solids = new Map<string, Manifold>();
+try {
+  for (const component of snapshot.components) {
+    const bodies: NativeBody[] = snapshot.parts[`${component.path}|${component.configuration}`].nativeBodies;
+    for (const body of bodies) {
+      const mesh = evaluateNativeBody(kernel, body);
+      assert(body.evaluated, `${component.name} 缺少显示缓存`);
+      assert.deepEqual(body.evaluated, mesh, `${component.name} 显示缓存与特征不一致`);
+      if (body.name !== component.name && !body.name.startsWith("螺丝")) continue;
+      const solid = solidOf(mesh, worldMatrix(component.transformSI).elements.slice());
+      const key = component.id;
+      check(`${component.name} 为单个有效闭合实体`, () => {
+        assert.equal(solid.status(), "NoError");
+        const pieces = solid.decompose();
+        try { assert.equal(pieces.length, 1); }
+        finally { pieces.forEach(p => p.delete()); }
+        assert(mesh.volumeMm3 > 0);
+      });
+      meshes.set(key, mesh);
+      solids.set(key, solid);
+    }
+  }
+
+  const body = solids.get("窝体-1")!, ring = solids.get("门框圈-1")!, flap = solids.get("翻板-1")!,
+    pin = solids.get("门销-1")!, lid = solids.get("翻盖-1")!, perch = solids.get("站棍-1")!;
+
+  check("窝体内腔开口且入口孔贯通", () => {
+    assert(probe(body, 0, -57, 62) < 0.01, "入口未贯通");
+    assert(probe(body, 0, 0, 60) < 0.01, "内腔未掏空");
+    assert(probe(body, 0, 0, 2) > 0.99, "底被切穿");
+    assert(probe(body, 0, -57, 22) < 0.01, "站棍孔未贯通");
+    assert(probe(body, -57, 0, 95) < 0.01 && probe(body, 57, 0, 95) < 0.01, "透气孔未贯通");
+  });
+  check("翻板盖住洞口中心，销轴穿过铰链", () => {
+    assert(probe(flap, 0, -57, 62) > 0.9, "翻板未盖住洞口");
+    assert(probe(pin, 0, -57, 86) > 0.9, "销轴未就位");
+    assert(probe(ring, 0, -60, 62) < 0.01, "门框圈内孔被堵");
+  });
+  check("关门状态零实体干涉", () => {
+    const skip = (id: string) => id.startsWith("螺丝");
+    const ids = [...solids.keys()];
+    for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) {
+      if (skip(ids[i]) && skip(ids[j])) continue;
+      const v = overlap(solids.get(ids[i])!, solids.get(ids[j])!);
+      assert(v < 1e-3, `${ids[i]} × ${ids[j]} 干涉 ${v.toFixed(4)} mm³`);
+    }
+  });
+  check("翻板向内/向外扫膛无阻（穿过门框圈内孔）", () => {
+    const mesh = meshes.get("翻板-1")!;
+    const comp = snapshot.components.find((c: { id: string }) => c.id === "翻板-1");
+    const matrix = worldMatrix(comp.transformSI).elements.slice();
+    const blockers = [ring, body];
+    for (const deg of [-150, -120, -90, -60, -30, 30, 60, 90, 120, 150]) {
+      const moved = solidOf(mesh, matrix, { y: -57, z: 86, deg });
+      try {
+        for (const b of blockers) {
+          const v = overlap(moved, b);
+          assert(v < 1e-3, `翻板 ${deg}° 扫到障碍 ${v.toFixed(4)} mm³`);
+        }
+      } finally { moved.delete(); }
+    }
+  });
+  check("翻盖 30°~170° 翻开扫掠不碰窝体与铰链耳", () => {
+    const mesh = meshes.get("翻盖-1")!;
+    const comp = snapshot.components.find((c: { id: string }) => c.id === "翻盖-1");
+    const matrix = worldMatrix(comp.transformSI).elements.slice();
+    for (const deg of [30, 60, 90, 120, 150, 170]) {
+      const moved = solidOf(mesh, matrix, { y: 64, z: 120, deg });
+      try {
+        const v = overlap(moved, body);
+        assert(v < 1e-3, `翻盖 ${deg}° 与窝体干涉 ${v.toFixed(4)} mm³`);
+      } finally { moved.delete(); }
+    }
+  });
+  check("销轴/螺丝全部位于孔内且不与宿主干涉", () => {
+    assert(overlap(pin, ring) < 1e-3, "销轴与门框圈干涉");
+    for (const id of ["螺丝M3-右", "螺丝M3-左"]) assert(overlap(solids.get(id)!, lid) < 1e-3, `${id} 与翻盖干涉`);
+    for (const id of ["螺丝M3-右", "螺丝M3-左"]) assert(overlap(solids.get(id)!, body) < 1e-3, `${id} 与窝体干涉`);
+    for (const id of ["螺丝M4-上", "螺丝M4-下"]) assert(overlap(solids.get(id)!, body) < 1e-3, `${id} 与窝体干涉`);
+  });
+} finally { for (const s of solids.values()) s.delete(); }
+assert.equal(failures.length, 0, `${failures.length} 项验收失败`);
+console.log("挡风窝验收全部通过");
