@@ -100,7 +100,7 @@ try {
     const comp = snapshot.components.find((c: { id: string }) => c.id === "翻板-1");
     const matrix = worldMatrix(comp.transformSI).elements.slice();
     const blockers = [ring, body];
-    for (const deg of [-150, -120, -90, -60, -30, 30, 60, 90, 120, 150]) {
+    for (const deg of [-180, -165, -150, -135, -120, -105, -90, -75, -60, -45, -30, -15, 15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165]) {
       const moved = solidOf(mesh, matrix, { y: 0, z: 0, deg }); // 翻板网格已烤到销轴=局部原点
       try {
         for (const b of blockers) {
@@ -114,7 +114,7 @@ try {
     const mesh = meshes.get("翻盖-1")!;
     const comp = snapshot.components.find((c: { id: string }) => c.id === "翻盖-1");
     const matrix = worldMatrix(comp.transformSI).elements.slice();
-    for (const deg of [30, 60, 90, 120, 150, 170]) {
+    for (const deg of [30, 60, 90, 120, 150, 170, 180, 210, 240, 270, 300, 330]) {
       const moved = solidOf(mesh, matrix, { y: 0, z: 0, deg }); // 翻盖网格已烤到铰链轴=局部原点
       try {
         const v = overlap(moved, body);
