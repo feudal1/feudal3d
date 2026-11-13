@@ -1,10 +1,11 @@
 // 牡丹鹦鹉挡风窝（双向翻板门 + 铰链翻盖）→ Feudal3D 装配 + 分件 STL
 // 窝体 170×160×165 外壳 R8 全倒圆角，壁 3 底 4；内腔 164×154，壁底交界 R6。
+// 底面开 148×138 大孔（留 3mm 平底圈边）——窝坐笼底上，鸟直接站笼底。
 // 正面入口 Ø60，装「门框圈 + 翻板」：翻板 Ø54 顶部铰链，鸟从外顶开进、
 // 从内顶开出，平时垂下挡风；销轴 Ø2.4 打印件从圈外缘推入。
 // 顶盖 170×160×8 R4，后沿双铰链耳配 M3×10 自攻（耳孔 Ø3.4、盖孔 Ø2.6）。
 // 门框圈用 2× M4×10 固定到前壁（法兰+凸台过孔 Ø4.3，壁上攻丝底孔 Ø3.4）。
-// 正面下方带站棍（Ø12，止口环），两侧壁各 3 个 Ø6 透气孔，后壁两条扎带槽。
+// 两侧壁各 3 个 Ø6 透气孔，后壁上下各两条扎带槽（高处挂笼壁、低处绑笼底）。
 // 用法：npx tsx scripts/build-lovebird-hut.mts <输出.f3d.json>
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -20,7 +21,7 @@ const WALL = 3, FLOOR = 4;                  // 壁厚 / 底厚
 const R_OUT = 8, R_IN = 6;                  // 外棱 / 内腔倒角
 const FACE = -D / 2, BACK = D / 2;          // 前壁外面 / 后壁外面 y 坐标
 const HOLE_R = 30, HOLE_Z = 80;             // 入口 Ø60
-const PERCH_Z = 26, PERCH_D = 12.3;         // 站棍孔
+const FLOOR_HOLE_X = 74, FLOOR_HOLE_Y = 69; // 底孔 148×138（留 3mm 圈边）
 const VENT_D = 6, VENT_Z = 132;             // 侧壁透气孔
 // 翻板门
 const BORE_R = 28;                          // 门框圈内孔 Ø56
@@ -108,18 +109,20 @@ function buildBody(): Manifold {
   const cuts: Manifold[] = [];
   // 入口 Ø64（前面）
   cuts.push(cylAt(0, FACE - 15, HOLE_Z, [0, 1, 0], 30, HOLE_R));
-  // 站棍孔
-  cuts.push(cylAt(0, FACE - 15, PERCH_Z, [0, 1, 0], 30, PERCH_D / 2));
+  // 底面开孔：窝坐笼底，鸟站笼底（留 3mm 圈边防塌边）
+  cuts.push(box(-FLOOR_HOLE_X, -FLOOR_HOLE_Y, -10, FLOOR_HOLE_X, FLOOR_HOLE_Y, 10));
   // 两侧壁各 3 个透气孔（一刀穿两壁）
   for (const y of [-25, 0, 25]) cuts.push(cylAt(-W / 2 - 5, y, VENT_Z, [1, 0, 0], W + 10, VENT_D / 2, 32));
   // 门框圈 M4 攻丝底孔 Ø3.4（与法兰凸台对位）
   for (const [x, z] of M4_POS) cuts.push(cylAt(x, FACE - 10, z, [0, 1, 0], 15, 1.7));
-  // 后壁两条扎带槽（胶囊形 5×15，中心 x=±45）
+  // 后壁扎带槽（胶囊形 5×15，中心 x=±45）：高位挂笼壁 + 低位绑笼底
   for (const sx of [-1, 1]) {
     const x = sx * 45;
-    cuts.push(box(x - 2.5, BACK - 10, 125, x + 2.5, BACK + 10, 135));
-    cuts.push(cylAt(x, BACK - 10, 125, [0, 1, 0], 20, 2.5, 24));
-    cuts.push(cylAt(x, BACK - 10, 135, [0, 1, 0], 20, 2.5, 24));
+    for (const [z0, z1] of [[125, 135], [12, 24]] as const) {
+      cuts.push(box(x - 2.5, BACK - 10, z0, x + 2.5, BACK + 10, z1));
+      cuts.push(cylAt(x, BACK - 10, z0, [0, 1, 0], 20, 2.5, 24));
+      cuts.push(cylAt(x, BACK - 10, z1, [0, 1, 0], 20, 2.5, 24));
+    }
   }
   // 顶盖铰链耳（后壁顶部，x=±57..60，轴 y=75 z=148）
   for (const sx of [-1, 1]) {
@@ -195,14 +198,6 @@ function buildLid(): Manifold {
   return subtractAll(lid, cuts);
 }
 
-// ========== 站棍（Ø10 圆棍 + Ø16 止口环 + 圆头）==========
-function buildPerch(): Manifold {
-  const shaft = cylAt(0, 0, 0, [0, 1, 0], 41, 6);
-  const collar = cylAt(0, 31, 0, [0, 1, 0], 4, 9);
-  const tip = sphereAt(0, 0, 0, 6);
-  return unionAll([shaft, collar, tip]);
-}
-
 // ========== 螺丝（外购件模型，仅装配示意/校核；头在轴负端）==========
 function buildScrewM3(): Manifold {   // M3×10：模型轴按 Ø2.5
   const head = cylAt(-2.5, 0, 0, [1, 0, 0], 2.5, 2.75, 24);
@@ -222,7 +217,6 @@ const solids: [string, Manifold][] = [
   ["翻板", buildFlap()],
   ["门销", buildPin()],
   ["翻盖", buildLid()],
-  ["站棍", buildPerch()],
   ["螺丝M3", buildScrewM3()],
   ["螺丝M4", buildScrewM4()],
 ];
@@ -278,7 +272,6 @@ const components = [
   { id: "翻板-1", parentId: "", name: "翻板", path: "feudal3d:翻板", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(ID9, ...PIVOT_FLAP) }, // 原点在销轴上，电机绕世界X转
   { id: "门销-1", parentId: "", name: "门销", path: "feudal3d:门销", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(ID9, -10, HINGE_Y, HINGE_Z) }, // 销身 -10..12
   { id: "翻盖-1", parentId: "", name: "翻盖", path: "feudal3d:翻盖", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(ID9, ...PIVOT_LID) }, // 原点在铰链轴上
-  { id: "站棍-1", parentId: "", name: "站棍", path: "feudal3d:站棍", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(ID9, 0, FACE - 35, PERCH_Z) },
   { id: "螺丝M3-右", parentId: "", name: "螺丝M3-右", path: "feudal3d:螺丝M3", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(rotY180, LID_EAR_X1, LAX_Y, LAX_Z) },
   { id: "螺丝M3-左", parentId: "", name: "螺丝M3-左", path: "feudal3d:螺丝M3", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(ID9, -LID_EAR_X1, LAX_Y, LAX_Z) },
   { id: "螺丝M4-上", parentId: "", name: "螺丝M4-上", path: "feudal3d:螺丝M4", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(rotZ90, M4_POS[0][0], FACE - 7, M4_POS[0][1]) },
@@ -307,7 +300,7 @@ const motors = [
 // —— 各零件 evaluated 缓存（内核重算，保证与显示一致）——
 const colors: Record<string, string> = {
   窝体: "#c9a06c", 门框圈: "#8fb3d9", 翻板: "#e07b39", 门销: "#888888",
-  翻盖: "#8fbf6f", 站棍: "#b0875b", 螺丝M3: "#aaaaaa", 螺丝M4: "#999999",
+  翻盖: "#8fbf6f", 螺丝M3: "#aaaaaa", 螺丝M4: "#999999",
 };
 const parts: Record<string, { nativeBodies: NativeBody[] }> = {};
 for (const name of Object.keys(colors)) {
@@ -394,10 +387,6 @@ writeBinarySTL(join(printDir, "门销.stl"), dropToBed(meshes.get("门销")!.pos
 // 翻盖：顶面朝下放床（铰链筒朝上）
 const lidMap = (x: number, y: number, z: number): [number, number, number] => [x, y, 310 - z];
 writeBinarySTL(join(printDir, "翻盖.stl"), dropToBed(meshes.get("翻盖")!.positions, lidMap), meshes.get("翻盖")!.indices);
-// 站棍：止口端面贴床，棍身朝上
-const perchMap = (x: number, y: number, z: number): [number, number, number] => [x, z, -y];
-writeBinarySTL(join(printDir, "站棍.stl"), dropToBed(meshes.get("站棍")!.positions, perchMap), meshes.get("站棍")!.indices);
-
 const note = `牡丹鹦鹉挡风窝（双向翻板门 + 铰链翻盖）打印与装配
 
 外形 170×160×165，壁 3、底 4；内腔 164×154×161。外壳全部 R8 倒圆角，内腔底角 R6。
@@ -411,23 +400,25 @@ const note = `牡丹鹦鹉挡风窝（双向翻板门 + 铰链翻盖）打印与
   盖即可向后翻开；捏前缘小舌掀开。
 门框圈固定：法兰两个 Ø9 凸台处用 M4×10 自攻拧进前壁（壁底孔 Ø3.4，
 螺丝头不外凸）；也可在圈外缘点胶辅助。
-站棍 Ø12×41 带 Ø18 止口环，插入前壁 Ø12.3 孔（中心高 26），点胶固定。
-两侧壁各 3 个 Ø6 透气孔（高 132），后壁两条 5×15 扎带槽可挂笼固定。
+底面开 148×138 大孔（留 3mm 圈边）：窝直接坐笼底，鸟站笼子底板，
+不用再配站棍；想加站棍插根 Ø10~12 木棍横架笼内即可。
+两侧壁各 3 个 Ø6 透气孔（高 132）；后壁四条 5×15 扎带槽：
+高位两条挂笼壁、低位两条（z12~24）绑笼底网格防挪窝。
 
 打印摆放（STL 已摆正，底面在 Z=0，均免支撑）：
 - 窝体：开口朝上原样打。
 - 门框圈：内端面朝下，圈内朝上。
 - 翻板：圆片面朝下。
 - 翻盖：顶面（外观面）朝下，铰链筒朝上。
-- 门销、站棍：按摆放方向直接打；门销建议竖直打印或加 brim。
+- 门销：按摆放方向直接打；建议竖直打印或加 brim。
 
 外购/自备：
 - M3×10 自攻 ×2（翻盖铰链）；M4×10 自攻 ×2（门框圈固定）。头径别超过
   Ø8 / Ø10，螺丝长不够可换同径更长规格，别加垫片顶起铰链耳。
-- 站棍若鸟啃得快，可直接用 Ø10 木棍替换（长度自定）。
 
 装配顺序：翻板+门销装进门框圈 → 圈涂胶压入正面洞口（法兰贴墙面）
-→ M4×10 上对角两钉 → 翻盖对上铰链耳拧 M3×10 → 站棍点胶插入。
+→ M4×10 上对角两钉 → 翻盖对上铰链耳拧 M3×10 → 底孔坐上笼底、
+低位扎带槽绑笼底网格。
 `;
 writeFileSync(join(printDir, "打印说明.txt"), note, "utf8");
-console.log(`STL ${printDir}（窝体/门框圈/翻板/门销/翻盖/站棍 + 打印说明.txt）`);
+console.log(`STL ${printDir}（窝体/门框圈/翻板/门销/翻盖 + 打印说明.txt）`);

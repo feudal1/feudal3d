@@ -74,13 +74,13 @@ try {
   }
 
   const body = solids.get("窝体-1")!, ring = solids.get("门框圈-1")!, flap = solids.get("翻板-1")!,
-    pin = solids.get("门销-1")!, lid = solids.get("翻盖-1")!, perch = solids.get("站棍-1")!;
+    pin = solids.get("门销-1")!, lid = solids.get("翻盖-1")!;
 
-  check("窝体内腔开口且入口孔贯通", () => {
+  check("窝体内腔开口、入口孔与底孔贯通", () => {
     assert(probe(body, 0, -78, 80) < 0.01, "入口未贯通");
     assert(probe(body, 0, 0, 82) < 0.01, "内腔未掏空");
-    assert(probe(body, 0, 0, 2) > 0.99, "底被切穿");
-    assert(probe(body, 0, -78, 26) < 0.01, "站棍孔未贯通");
+    assert(probe(body, 0, 0, 1) < 0.01, "底孔未贯通");
+    assert(probe(body, 75.5, 70.5, 1) > 0.9, "底框圈边缺失");
     assert(probe(body, -83, 0, 132) < 0.01 && probe(body, 83, 0, 132) < 0.01, "透气孔未贯通");
   });
   check("翻板盖住洞口中心，销轴穿过铰链", () => {
