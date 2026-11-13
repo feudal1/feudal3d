@@ -2499,7 +2499,7 @@ export default function Feudal3dPage() {
               <button
                 type="button"
                 style={topMoreOpen ? miniPrimaryBtnStyle : miniBtnStyle}
-                title="更多：说明 / 测量 / 编辑 / 创建 / 导出 / 特征树 / 复刻SW / 装配 / 最近项目 / 工程图 / 日志"
+                title="更多：说明 / 手绘转3D / AI改模型 / 测量 / 编辑 / 创建 / 导出 / 特征树 / 复刻SW / 装配 / 最近项目 / 工程图 / 日志"
                 aria-haspopup="menu"
                 aria-expanded={topMoreOpen}
                 onClick={() => setTopMoreOpen((v) => !v)}
@@ -2601,6 +2601,15 @@ export default function Feudal3dPage() {
                     }}
                   >
                     手绘转 3D{sketchTo3dOpen ? " ✓" : ""}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    style={aiChatOpen ? topMoreItemPrimaryStyle : topMoreItemStyle}
+                    title="AI 对话改模型：右侧弹出对话窗，连续对话让 AI 改当前模型（可查网）"
+                    onClick={() => { setTopMoreOpen(false); setAiChatOpen((v) => !v); }}
+                  >
+                    AI 改模型{aiChatOpen ? " ✓" : ""}
                   </button>
                   <button type="button" role="menuitem" style={moreSub === "edit" ? topMoreItemPrimaryStyle : topMoreItemStyle} aria-expanded={moreSub === "edit"} onClick={() => setMoreSub(moreSub === "edit" ? null : "edit")}>编辑{moreSub === "edit" ? "▴" : "▸"}</button>
                   {moreSub === "edit" ? (
@@ -2766,14 +2775,6 @@ export default function Feudal3dPage() {
                 </div>
               ) : null}
             </div>
-            <button
-              type="button"
-              style={aiChatOpen ? miniPrimaryBtnStyle : miniBtnStyle}
-              title="AI 对话改模型：右侧弹出对话窗，连续对话让 AI 改当前模型（可查网）"
-              onClick={() => setAiChatOpen((v) => !v)}
-            >
-              AI 改模型{aiChatOpen ? " ✓" : ""}
-            </button>
           </div>
           {swResult ? (
             <div
