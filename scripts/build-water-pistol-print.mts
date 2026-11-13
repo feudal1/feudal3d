@@ -1,12 +1,12 @@
-// 纯打印机械水枪（零外购件）→ Feudal3D 装配 + 分件 STL
+// 纯打印机械水枪·拉栓版（零外购件、零弹簧）→ Feudal3D 装配 + 分件 STL
 // 目标：徒手一握，连贯水柱大约 2 m。缸径 Ø20、行程 30 mm、喷口 Ø2.2（收敛锥进口）。
-// 与 build-water-pistol.mts（买/剪两用版）同机构，差别仅在固定与弹性件全部改打印：
-//   橡皮筋 → 两条扁平蛇形回位簧（PETG，夹在导套与活塞横档之间，拆缸尾导套即取出）
+// 与 build-water-pistol.mts（买/剪两用版）同机构，差别仅在固定件全部改打印、取消回位簧：
+//   橡皮筋/回位簧 → 取消：活塞尾部双侧 T 型拉栓，打一发手动后拉复位（销钉顺带把扳机顶回）
 //   内胎胶垫/胶碗/平垫 → TPU 95A 打印件（阀胶垫、活塞胶碗、三处静密封垫，形状不变）
 //   M3 自攻螺丝 → 枞树倒扣卡销（一次压入）+ 阀盖两侧 U 型卡簧（可拆，方便伺候阀腔）
 //   活塞胶碗 M3 压片 → 打印垫片 + 活塞头倒扣卡柱压配
-//   缸尾新增打印导套（内凸脊卡进枪管环槽）：导杆、限程、防活塞脱出三合一
-// 活塞销后移到 x=-70（让开回位簧空间），扳机叉臂相应加长。
+//   缸尾打印导套（内凸脊卡进枪管环槽）：导杆、限程、防活塞脱出三合一
+// 活塞销后移到 x=-70，扳机叉臂相应加长。
 // 用法：npx tsx scripts/build-water-pistol-print.mts <输出.f3d.json>
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -48,26 +48,6 @@ function circleLoop(cx: number, cy: number, r: number, n = 48): number[][] {
   }
   return pts;
 }
-/** 蛇形条封闭轮廓：x0..x1 之间正弦往复，带宽 thick（mm） */
-function serpLoop(x0: number, x1: number, yc: number, amp: number, half: number, thick: number): number[][] {
-  const n = 80;
-  const c: number[][] = [];
-  for (let i = 0; i <= n; i++) {
-    const x = x0 + ((x1 - x0) * i) / n;
-    c.push([x, yc + amp * Math.sin((Math.PI * (x - x0)) / half)]);
-  }
-  const a: number[][] = [], b: number[][] = [];
-  for (let i = 0; i <= n; i++) {
-    const p = c[i];
-    const q = c[Math.min(n, i + 1)], s = c[Math.max(0, i - 1)];
-    let dx = q[0] - s[0], dy = q[1] - s[1];
-    const l = Math.hypot(dx, dy); dx /= l; dy /= l;
-    a.push([r3(p[0] - dy * thick / 2), r3(p[1] + dx * thick / 2)]);
-    b.push([r3(p[0] + dy * thick / 2), r3(p[1] - dx * thick / 2)]);
-  }
-  return [...a, ...b.reverse()];
-}
-
 function boxOp(
   id: string, name: string,
   cx: number, cy: number, cz: number,
@@ -165,10 +145,10 @@ const pistonOps: NativeOperation[] = [
   cylOp("land-r", "后台肩", -21, 0, 0, X, 4, 19.1),
   boxX("tang", "扁榫", -79, 0, 0, 44, 12, 4.6),
   cylOp("pin-boss", "销孔座", PIN.x - FACE, 0, -3.5, Z, 7, 9),
-  cylOp("knob", "拉环", -110, 0, 0, X, 14, 14),
-  boxX("ears", "弹簧横档", -109, 0, 0, 3, 30, 7),
-  cylOp("stud-l", "定位柱左", -107.5, 13.6, 0, X, 3, 5),
-  cylOp("stud-r", "定位柱右", -107.5, -13.6, 0, X, 3, 5),
+  cylOp("knob", "拉栓根", -110, 0, 0, X, 14, 14),
+  cylOp("bolt-stem", "拉栓杆", -100, 0, -26, Z, 52, 9),
+  cylOp("bolt-knob-l", "拉栓球左", -100, 0, 22, Z, 6, 15),
+  cylOp("bolt-knob-r", "拉栓球右", -100, 0, -30, Z, 6, 15),
   cylOp("pin-hole", "活塞销孔", PIN.x - FACE, 0, -6, Z, 12, 3.6, "cutCylinder"),
 ];
 const piston: NativeBody = {
@@ -307,22 +287,6 @@ const guideCap: NativeBody = {
   ],
 };
 
-// ========== 回位簧（扁平蛇形压缩簧，XY 平面往复，z 厚 10；一对夹导套与活塞横档）==========
-function springBody(name: string, yc: number): NativeBody {
-  return {
-    type: "extrusion", name, color: "#e8a13a",
-    origin: [0, 0, -5], x: X, y: Y, axis: Z, depth: 10,
-    loops: [serpLoop(-13.2, -87.3, yc, 4.6, 5.8, 1.4)],
-    operations: [
-      boxZ("pad-f", "前压板", -11.7, yc, 0, 3, 11.5, 10),
-      boxZ("pad-r", "后压板", -89.3, yc, 0, 4, 11.5, 10),
-      cylOp("hole", "定位孔", -91.5, yc, 0, X, 4.6, 5.6, "cutCylinder"),
-    ],
-  };
-}
-const springA = springBody("回位簧", 13.6);
-const springB = springBody("回位簧", -13.6);
-
 // ========== 阀盖 U 型卡簧（可拆；下钳口钩阀块侧台阶，上钳口压阀盖面）==========
 function clipBody(name: string, zs: 1 | -1): NativeBody {
   return {
@@ -449,8 +413,6 @@ const parts: PartSpec[] = [
   { id: "水箱盖-1", name: "水箱盖", fixed: false, print: true, printMap: (x, y, z) => [x, z, -y], pivot: [0, 0, 0], bodies: [lid] },
   { id: "加水塞-1", name: "加水塞", fixed: false, print: true, printMap: (x, y, z) => [x, z, -y], pivot: [0, 0, 0], bodies: [plug] },
   { id: "缸尾导套-1", name: "缸尾导套", fixed: false, print: true, printMap: (x, y, z) => [y, z, x], pivot: [0, 0, 0], bodies: [guideCap] },
-  { id: "回位簧A-1", name: "回位弹簧A", fixed: false, print: true, pivot: [0, 0, 0], bodies: [springA] },
-  { id: "回位簧B-1", name: "回位弹簧B", fixed: false, print: true, pivot: [0, 0, 0], bodies: [springB] },
   { id: "卡簧A-1", name: "阀盖卡簧A", fixed: false, print: true, printMap: (x, y, z) => [x, z, y], pivot: [0, 0, 0], bodies: [clipA] },
   { id: "卡簧B-1", name: "阀盖卡簧B", fixed: false, print: true, printMap: (x, y, z) => [x, z, y], pivot: [0, 0, 0], bodies: [clipB] },
   { id: "枢轴销-1", name: "枢轴销", fixed: false, print: true, pivot: [0, 0, 0], bodies: [pivotPin] },
@@ -625,7 +587,7 @@ console.log(`水柱会散，稳定淋湿距离按 2–3.5 m 估计。活塞销�
 
 const snapshot = {
   format: "feudal3d-assembly-2",
-  name: "纯打印水枪",
+  name: "纯打印水枪·拉栓版",
   sourcePath: "feudal3d://local",
   configuration,
   capturedAt: new Date().toISOString(),
@@ -662,21 +624,21 @@ for (const row of printable) {
 }
 writeBinarySTL(join(dirname(out), "纯打印水枪-装配.stl"), positions, indices);
 
-const note = `纯打印水枪（零外购件版）  打印与装配
-目标：连贯水柱大约 2 米。缸径 Ø20、行程 30 mm、单发约 9 ml。全部零件都是打印件，不用买螺丝、橡皮筋、钢珠，也不用剪内胎。
+const note = `纯打印水枪·拉栓版（零外购件、零弹簧）  打印与装配
+目标：连贯水柱大约 2 米。缸径 Ø20、行程 30 mm、单发约 9 ml。全部零件都是打印件，不用买螺丝、橡皮筋、钢珠，也不用剪内胎。没有弹簧，打完一发双手配合：一手扣住枪身，一手捏尾部 T 型拉栓向后拉到底——活塞退回复位，扳机被销钉顶回待发位，再扣扳机打下一发。
 
 材料与工艺：
-- 结构件（泵体/活塞/握把/扳机/水箱/水箱盖/阀盖/导套/卡簧/卡销/销/压片/喷嘴）：PETG 优先。层高 0.2，泵体/活塞/喷嘴/阀盖/压片 4 层壁、填充 40% 以上；活塞、喷嘴、压片建议 100%。
-- 弹性件：回位弹簧 ×2、阀盖卡簧 ×2 必须 PETG（PLA 会脆断）。卡销 PETG/PLA 都行。
+- 结构件（泵体/活塞/握把/扳机/水箱/水箱盖/阀盖/导套/卡销/销/压片/喷嘴）：PETG 优先。层高 0.2，泵体/活塞/喷嘴/阀盖/压片 4 层壁、填充 40% 以上；活塞、喷嘴、压片建议 100%。活塞尾部拉栓杆是悬臂，别用太脆的料。
+- 弹性件：阀盖卡簧 ×2 必须 PETG（PLA 会脆断）。卡销 PETG/PLA 都行。
 - 密封件（文件名带胶碗/胶垫/密封垫的 6 件）：TPU 95A 平打，2 层就够，打印慢速 20–30 mm/s。
 
 打印摆放（STL 已转到推荐方向，底面在 Z=0）：
 - 泵体：缸孔竖直。支撑打在进水嘴和阀块悬空处，缸孔里不要留支撑。
-- 活塞：头部贴床，杆朝上。
+- 活塞：头部贴床，杆朝上，尾部拉栓悬空——拉栓杆横躺着打强度最好，若要竖打拉栓请开支撑/裙边。
 - 喷嘴：喷孔竖直。内腔是收敛锥 + Ø2.2 喉部。若糊住用 2.0–2.2 mm 钻头从出口侧轻轻通，别磨到锥面，不要大于 2.8。
 - 水箱：开口朝上。水箱盖：吸管朝上。加水塞：孔竖直。
 - 缸尾导套：法兰面朝下，套筒朝上。
-- 回位弹簧、卡簧、扳机、销、压片、胶垫类：已放平。
+- 卡簧、扳机、销、压片、胶垫类：已放平。
 
 装配顺序（不用胶水螺丝）：
 1. 活塞胶碗（TPU，Ø22 中孔 Ø3.6）套到活塞柱头的卡柱上，再把密封压片（Ø19.5 中孔 Ø4.0）使劲按过两道倒扣——压片把胶碗压在柱头面，倒扣防止脱出。胶碗Ø22 比缸孔大，边缘自然翻成唇边朝枪口。
@@ -685,13 +647,12 @@ const note = `纯打印水枪（零外购件版）  打印与装配
 4. 单向阀：两腔各丢一片 TPU 出水/进水胶垫（Ø10×1）。阀盖端面槽里放 TPU 阀盖密封垫，盖到阀块上，两侧 U 型卡簧从上往下扣：下钳口钩住阀块侧面台阶、上钳口压住阀盖面。要伺候阀腔时掰开卡簧即可。
 5. 喷嘴压进枪口座。两个头（短喷嘴/细长喷嘴）同一个 Ø8 插口，拔出来就能换。
 6. 扳机放进枢轴耳，穿枢轴销（大头在下）；活塞扁榫放进扳机叉，穿活塞销。
-7. 回位弹簧 ×2：前压板顶住缸尾导套法兰面，后压板的定位孔套到活塞横档两根 Ø5 定位柱上。簧在导套与横档之间受压，扣扳机推活塞前进、松手弹回。弹簧塌了就抽出来换，或者徒手提拉环复位也行。
-8. 固定卡销：握把用 2 根短卡销从底板下方向上顶入泵体卡柱；水箱盖端面槽放 TPU 水箱密封垫后用 2 根长卡销从盖板下方向上顶入泵体卡孔；水箱套上止口，再用 2 根长卡销从盖板上面向下压入箱体卡柱。枞树卡销一次性压入，拆会伤倒扣。
-9. 加水塞：塞杆槽里放 TPU 塞密封垫，塞回加水口。加水不要灌满，通气孔淹没了会漏。
+7. 固定卡销：握把用 2 根短卡销从底板下方向上顶入泵体卡柱；水箱盖端面槽放 TPU 水箱密封垫后用 2 根长卡销从盖板下方向上顶入泵体卡孔；水箱套上止口，再用 2 根长卡销从盖板上面向下压入箱体卡柱。枞树卡销一次性压入，拆会伤倒扣。
+8. 加水塞：塞杆槽里放 TPU 塞密封垫，塞回加水口。加水不要灌满，通气孔淹没了会漏。
 
-试射：先在水桶上方抽几下直到喷出连续水柱。平举略向上 15°，一握到底约 9 ml，应在 2 米外打湿目标。
+试射：先在水桶上方抽拉几下拉栓直到喷出连续水柱。平举略向上 15°，一握到底约 9 ml，应在 2 米外打湿目标。
 想再远：喷口维持 2.2 或收到 1.8。想更湿：钻到 2.5。超过 2.8 水柱会散。
-若打不远或吸水慢，先查胶垫有没有垫正/被台阶卡死、喷口有没有毛刺、回位簧有没有脱位。
+若打不远或吸水慢，先查胶垫有没有垫正/被台阶卡死、喷口有没有毛刺。拉栓拉不动就检查活塞销有没有在销槽里卡歪。
 `;
 writeFileSync(join(printDir, "打印说明.txt"), note, "utf8");
 console.log(`说明 ${join(printDir, "打印说明.txt")}`);
