@@ -1,11 +1,11 @@
 import type { NativeBody, EvaluatedBody } from "./feudal3dNative";
-import type { InterferenceCheckResult, InterferenceMesh } from "./feudal3dSolidKernel";
+import type { InterferenceCheckResult, InterferenceMesh, TravelRangeRequest, TravelRangeResult } from "./feudal3dSolidKernel";
 
 export class Feudal3dSolidClient {
   private worker:Worker|null=null;
   private sequence=0;
   private pending=new Map<number,{resolve:(result:any)=>void;reject:(error:Error)=>void;timer:ReturnType<typeof setTimeout>}>();
-  private request<T>(payload:{body?:NativeBody;interference?:InterferenceMesh[]}):Promise<T>{
+  private request<T>(payload:{body?:NativeBody;interference?:InterferenceMesh[];travel?:TravelRangeRequest}):Promise<T>{
     if(!this.worker){
       this.worker=new Worker(new URL("./feudal3dSolid.worker.ts",import.meta.url),{type:"module"});
       this.worker.onmessage=({data})=>{const entry=this.pending.get(data.id);if(!entry)return;clearTimeout(entry.timer);this.pending.delete(data.id);if(data.error)entry.reject(new Error(data.error));else entry.resolve(data.result);};
@@ -21,6 +21,7 @@ export class Feudal3dSolidClient {
   }
   evaluate(body:NativeBody):Promise<EvaluatedBody>{return this.request({body:{...body,evaluated:undefined}});}
   checkInterferences(meshes:InterferenceMesh[]):Promise<InterferenceCheckResult>{return this.request({interference:meshes});}
+  travelRange(request:TravelRangeRequest):Promise<TravelRangeResult>{return this.request({travel:request});}
   dispose(message="已取消实体运算"){
     this.worker?.terminate();this.worker=null;
     for(const entry of this.pending.values()){clearTimeout(entry.timer);entry.reject(new Error(message));}

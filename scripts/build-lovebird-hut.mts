@@ -305,9 +305,9 @@ const mates = [
 ];
 // 电机绕「过组件原点的世界轴」转：翻板/翻盖原点都烤在销轴上 → axis x = 销轴方向
 const motors = [
-  // 行程限位来自碰撞扫掠实测：翻板约±50°卡门圈、翻盖正向穿顶/负向-240°蹭后壁，各留余量
-  { id: "motor-翻板", name: "翻板（双向推门）", componentId: "翻板-1", axis: "x", angleDeg: 0, speedDegPerSec: -60, minDeg: -45, maxDeg: 45, baseTransformSI: tAt(ID9, ...PIVOT_FLAP) },
-  { id: "motor-翻盖", name: "翻盖（向后掀开）", componentId: "翻盖-1", axis: "x", angleDeg: 0, speedDegPerSec: -30, minDeg: -170, maxDeg: 0, baseTransformSI: tAt(ID9, ...PIVOT_LID) },
+  // 不写死限位：装配页碰撞检测会实测定行程（翻板约±50°卡门圈、翻盖正向穿顶/负向到-240°）
+  { id: "motor-翻板", name: "翻板（双向推门）", componentId: "翻板-1", axis: "x", angleDeg: 0, speedDegPerSec: -60, baseTransformSI: tAt(ID9, ...PIVOT_FLAP) },
+  { id: "motor-翻盖", name: "翻盖（向后掀开）", componentId: "翻盖-1", axis: "x", angleDeg: 0, speedDegPerSec: -30, baseTransformSI: tAt(ID9, ...PIVOT_LID) },
 ];
 
 // —— 各零件 evaluated 缓存（内核重算，保证与显示一致）——

@@ -22,7 +22,7 @@ import { copyFeudal3dText, feudal3dPartNameOf } from "./feudal3dLog";
 import { getElectronApi } from "./electronApi";
 import { getChatProxyDefaultOrigin, isCapacitorNative } from "./chatProxyUrl";
 import { fetchFeudal3dProjectSize, getFeudal3dProjectFilePath, noteFeudal3dFileStat, notePublishedProject, projectPathKey, publishOpenFeudal3dProject, readFeudal3dProjectText, resolveOpenedFeudal3dProjectPath, savePastedFeudal3dProject, setFeudal3dProjectFilePath, writeOpenFeudal3dProject } from "./feudal3dProjectFile";
-import type { InterferenceCheckResult, InterferenceMesh } from "./feudal3dSolidKernel";
+import type { InterferenceCheckResult, InterferenceMesh, TravelRangeResult } from "./feudal3dSolidKernel";
 import Feudal3dPurchasedPanel, { normalizePurchased, type PurchasedItem } from "./Feudal3dPurchasedPanel";
 import { partsFromAssembly, saveFeudal3dOpenSession, type Feudal3dLiveWindow, type Feudal3dOpenSession } from "./feudal3dOpenSession";
 import { onDocChanged } from "./docBus";
@@ -35,7 +35,7 @@ import { sharedClipboardOverflowItems, sharedMeasureOverflowItem, sharedPurchase
 import {cardStyle,hintChipStyle,miniBtnStyle,miniDangerBtnStyle,miniPrimaryBtnStyle,msgStyle,treeItemNameStyle,treeItemSelectedStyle,treeItemStyle,treeItemTypeStyle,treeListStyle,treePanelStyle,treeTabBtnStyle,treeTabRowStyle,popupMenuStyle,popupMenuItemStyle,popupMenuPrimaryItemStyle,popupMenuSectionStyle} from "./feudal3dPanelStyles";
 import { claimFeudal3dGamepad, FEUDAL3D_GAMEPAD_HINT, Feudal3dGamepadCrosshair, Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, feudal3dAimClient, feudal3dAimNdc, feudal3dGamepadTyping, handleFeudal3dGamepadMenu, readFeudal3dGamepad, registerFeudal3dGamepadBack, registerFeudal3dGamepadMenu, stepFeudal3dPointer, type Feudal3dGamepadMenuAction } from "./feudal3dGamepad";
 import { assemblyAxisProbe, hingeAxisMoves, rigidDeltaMoves, solvePlanarHinges, type AssemblyAxisChannel } from "./feudal3dHinge";
-import { applyMotorAngle, defaultMotorAxis, type AssemblyMotor, type MotorAxis } from "./feudal3dMotor";
+import { applyMotorAngle, defaultMotorAxis, motorAxisVector, type AssemblyMotor, type MotorAxis } from "./feudal3dMotor";
 import { aabbSizeMm, download3mf, downloadStl, fileStem3mf, formatAabbMm, meshFromGeometry, type Mesh3mf } from "./feudal3d3mf";
 
 type Component = { id: string; parentId: string; name: string; path: string; configuration: string; assembly: boolean; suppressed: boolean; hidden: boolean; fixed: boolean; transformSI?: number[] };
@@ -3392,6 +3392,9 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const [motorMode, setMotorMode] = useState(false);
   const [motorPlaying, setMotorPlaying] = useState(false);
   const motorPlayingRef = useRef(false);
+  const [motorCollide, setMotorCollide] = useState(true);
+  const motorPhysLimits = useRef(new Map<string, TravelRangeResult>());
+  const motorRangeReq = useRef(0);
   /** 仿真中每个旋转变量自提交角度起累计的偏移（度）；每帧从真值快照重算目标角，不累积误差 */
   const motorOffsets = useRef(new Map<string, number>());
   const motorDirections = useRef(new Map<string, number>());
@@ -3893,6 +3896,69 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     setMotorMode(false);
     setMessage("已退出电机模式");
   }
+  /** 运动件有效行程：显式限位 > 碰撞实测 > 不限 */
+  const motorLimitOf = (m: AssemblyMotor) => {
+    const phys = motorPhysLimits.current.get(m.id);
+    return { lo: m.minDeg ?? phys?.minDeg ?? -Infinity, hi: m.maxDeg ?? phys?.maxDeg ?? Infinity };
+  };
+  /** 组件的零件本地碰撞网格（半透明参考件不参与） */
+  function componentLocalMeshes(comp: Component): { positions: number[]; indices: number[] }[] {
+    const fitted = fittedCache.current.get(docKeyOf(comp));
+    if (fitted?.nativeBodies) {
+      const out: { positions: number[]; indices: number[] }[] = [];
+      for (const body of fitted.nativeBodies) {
+        if (typeof body.opacity === "number" && body.opacity < 1) continue;
+        try {
+          if (body.evaluated) out.push({ positions: body.evaluated.positions, indices: body.evaluated.indices });
+          else {
+            const g = bodyGeometry(body, true);
+            const p = g.getAttribute("position"), i = g.index;
+            if (p && p.count >= 3) out.push({ positions: Array.from(p.array), indices: i ? Array.from(i.array) : Array.from({ length: p.count }, (_, k) => k) });
+            g.dispose();
+          }
+        } catch { /* 单 body 失败跳过 */ }
+      }
+      return out;
+    }
+    const row = (snapshotRef.current ?? snapshot)?.parts[docKeyOf(comp)];
+    const sources = row?.bodyMeshes?.length ? row.bodyMeshes : row?.mesh ? [row.mesh] : [];
+    return sources.flatMap(source => { try { const d = decodeMesh(source); return [{ positions: d.positions, indices: d.indices }]; } catch { return []; } });
+  }
+  /** 后台 Worker 实体扫掠：给每个电机测出真实碰撞行程 */
+  async function measureMotorRanges() {
+    const truth = snapshotRef.current;
+    if (!truth?.motors?.length) return;
+    const requestId = ++motorRangeReq.current;
+    const actives = truth.components.filter(c => !c.assembly && !c.suppressed);
+    const meshesBy = new Map<string, { positions: number[]; indices: number[] }[]>();
+    for (const c of actives) meshesBy.set(c.id, componentLocalMeshes(c));
+    const rules = truth.interferenceRules ?? [];
+    const ruled = (a: string, b: string) => rules.some(r => (r.componentA === a && r.componentB === b) || (r.componentA === b && r.componentB === a));
+    const results = await Promise.all(truth.motors.map(async m => {
+      const comp = actives.find(c => c.id === m.componentId);
+      const moving = comp && !comp.fixed ? meshesBy.get(m.componentId) ?? [] : [];
+      if (!moving.length) return [m.id, undefined] as const;
+      const statics = actives.filter(c => c.id !== m.componentId && !ruled(m.componentId, c.id))
+        .flatMap(c => (meshesBy.get(c.id) ?? []).map(mesh => ({ name: c.name, positions: mesh.positions, indices: mesh.indices, matrix: worldMatrix(c.transformSI).elements.slice() })));
+      const base = worldMatrix(m.baseTransformSI);
+      const pivot = new THREE.Vector3().setFromMatrixPosition(base);
+      try {
+        const result = await solidClient.current.travelRange({ moving, statics, baseMatrix: base.elements.slice(), axis: motorAxisVector(m.axis).toArray() as [number, number, number], pivot: [pivot.x, pivot.y, pivot.z], maxDeg: 180 });
+        return [m.id, result] as const;
+      } catch { return [m.id, undefined] as const; }
+    }));
+    if (requestId !== motorRangeReq.current) return;
+    motorPhysLimits.current.clear();
+    const notes: string[] = [];
+    for (const [id, result] of results) {
+      if (!result) continue;
+      motorPhysLimits.current.set(id, result);
+      const m = truth.motors.find(x => x.id === id);
+      const contact = [result.minContact, result.maxContact].filter(Boolean).join("/");
+      notes.push(`「${m?.name}」${result.minDeg.toFixed(0)}°~${result.maxDeg.toFixed(0)}°${contact ? `（撞到 ${contact}）` : ""}`);
+    }
+    setMessage(notes.length ? `碰撞行程实测：${notes.join("，")}` : "碰撞检测已开，但没有可测量的闭合实体，电机自由转");
+  }
   function startMotorSim() {
     if (motorPlayingRef.current) return;
     motorOffsets.current.clear();
@@ -3900,6 +3966,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     motorStalled.current.clear();
     motorPlayingRef.current = true;
     setMotorPlaying(true);
+    if (motorCollide) void measureMotorRanges();
     setMessage("电机仿真运行中：各旋转变量按设定速度自转，停止后零件回到原姿态");
   }
   function stopMotorSim() {
@@ -3926,7 +3993,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       const dir = motorDirections.current.get(m.id) ?? 1;
       const offset = (motorOffsets.current.get(m.id) ?? 0) + speed * dir * step;
       let target = m.angleDeg + offset;
-      const lo = m.minDeg ?? -Infinity, hi = m.maxDeg ?? Infinity;
+      const { lo, hi } = motorLimitOf(m);
       if (target < lo || target > hi) {
         motorDirections.current.set(m.id, -dir); // 到机械限位反弹
         target = Math.min(hi, Math.max(lo, target));
@@ -4006,6 +4073,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       { id: "measure", label: measurePlanes ? "完成测量" : "测量", group: "配合", disabled: !root || busy, run: () => toggleMeasurePlanes() },
       { id: "gap", label: "测量间距", group: "配合", disabled: busy || multiSelectedIds.size !== 2 || !root, run: () => { void measureSelectedDistance(); } },
       { id: "motor-run", label: motorPlaying ? "停止电机仿真" : "运行电机仿真", group: "电机", disabled: !(snapshot?.motors?.length ?? 0), run: () => { if (motorPlaying) stopMotorSim(); else startMotorSim(); } },
+      { id: "motor-collide", label: motorCollide ? "碰撞检测：开" : "碰撞检测：关", group: "电机", disabled: !(snapshot?.motors?.length ?? 0), run: () => { const next = !motorCollide; setMotorCollide(next); if (next) void measureMotorRanges(); else { motorPhysLimits.current.clear(); setMessage("碰撞检测已关闭，电机自由旋转（可能穿模）"); } } },
     ];
     if (measurePlanes) {
       actions.push({ id: "measure-lines", label: measurePickLines ? "关闭选线" : "开启选线", group: "配合", run: () => { setMeasurePickLines(on => { const next = !on; setMessage(next ? "选线已开：点模型会选最近的边线" : "选线已关：点模型会选面，圆柱面显示直径"); return next; }); } });
@@ -5101,6 +5169,8 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     const cur = snapshotRef.current;
     if (!cur) return;
     if (!Number.isFinite(angleDeg)) { setMessage("请输入有效的转角"); return; }
+    const { lo, hi } = motorLimitOf(motor);
+    angleDeg = Math.min(hi, Math.max(lo, angleDeg));
     const applied = applyMotorAngle(cur, motor, angleDeg);
     if (!applied) { setMessage("这个角度转不动，铰链已到极限，销钉仍留在孔里"); return; }
     const motors = (cur.motors ?? []).map(m => m.id === motor.id ? applied.motor : m);
@@ -5850,7 +5920,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
                 <span style={{ fontSize: 10.5 }}>°/s</span>
                 <button type="button" style={compactBtn} disabled={busy} onClick={e => { const row = e.currentTarget.parentElement; const input = (row?.querySelector("input[type=number]") as HTMLInputElement | null); void setMotorSpeed(motor, Number(input?.value)); }}>应用速度</button>
               </div>
-              <input type="range" min={motor.minDeg ?? -90} max={motor.maxDeg ?? 90} step={1} aria-label="电机转角滑块" defaultValue={motor.angleDeg} key={`range:${motor.id}:${motor.angleDeg}`} onPointerUp={e => { void setMotorAngle(motor, Number((e.target as HTMLInputElement).value)); }} />
+              <input type="range" min={Number.isFinite(motorLimitOf(motor).lo) ? motorLimitOf(motor).lo : -90} max={Number.isFinite(motorLimitOf(motor).hi) ? motorLimitOf(motor).hi : 90} step={1} aria-label="电机转角滑块" defaultValue={motor.angleDeg} key={`range:${motor.id}:${motor.angleDeg}`} onPointerUp={e => { void setMotorAngle(motor, Number((e.target as HTMLInputElement).value)); }} />
             </div>)}
           </div>;
         })()}

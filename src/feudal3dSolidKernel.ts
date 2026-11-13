@@ -142,6 +142,113 @@ export function checkInterferences(kernel:ManifoldToplevel, meshes:InterferenceM
   return {pairs,uncheckable};
 }
 
+export type TravelStaticMesh = { name:string; positions:number[]; indices:number[]; matrix:number[] };
+export type TravelRangeRequest = {
+  /** 运动件各 body 的零件本地网格（角度 0 的世界姿态由 baseMatrix 给出） */
+  moving: { positions:number[]; indices:number[] }[];
+  /** 其余参与碰撞的件：matrix 为各自世界矩阵（mm，16 元素列主序） */
+  statics: TravelStaticMesh[];
+  /** 运动件角度 0 的世界矩阵（mm，16 元素列主序） */
+  baseMatrix:number[];
+  /** 世界坐标旋转轴（单位向量）与轴上一点（mm） */
+  axis:[number,number,number];
+  pivot:[number,number,number];
+  /** 双向扫掠上限（度），缺省 180 */
+  maxDeg?:number;
+  /** 粗扫步距（度），缺省 5 */
+  stepDeg?:number;
+};
+export type TravelRangeResult = {
+  minDeg:number; maxDeg:number;
+  /** 触到行程端点时撞上的件名；没撞到（自由行程到头）则没有 */
+  minContact?:string; maxContact?:string;
+  /** 静止姿态已与运动件重叠的件（视为装配一体，不算碰撞） */
+  attached:string[];
+  skipped:{name:string;reason:string}[];
+};
+
+/** 实体碰撞扫掠：绕世界轴/轴点旋转运动件，双向找出首个干涉角并对半逼近接触点 */
+export function travelRange(kernel:ManifoldToplevel,req:TravelRangeRequest):TravelRangeResult{
+  const maxDeg=req.maxDeg??180,stepDeg=req.stepDeg??5;
+  const skipped:TravelRangeResult["skipped"]=[];
+  const mul=(a:number[],b:number[])=>{const o=new Array(16).fill(0);for(let c=0;c<4;c++)for(let r=0;r<4;r++)for(let k=0;k<4;k++)o[c*4+r]+=a[k*4+r]*b[c*4+k];return o;};
+  const rotAt=(deg:number)=>{
+    const a=deg*Math.PI/180,c=Math.cos(a),s=Math.sin(a),t=1-c;
+    const [x,y,z]=req.axis,[px,py,pz]=req.pivot;
+    const r00=c+x*x*t,r01=x*y*t-z*s,r02=x*z*t+y*s;
+    const r10=x*y*t+z*s,r11=c+y*y*t,r12=y*z*t-x*s;
+    const r20=x*z*t-y*s,r21=y*z*t+x*s,r22=c+z*z*t;
+    const tx=px-(r00*px+r01*py+r02*pz),ty=py-(r10*px+r11*py+r12*pz),tz=pz-(r20*px+r21*py+r22*pz);
+    return mul([r00,r10,r20,0, r01,r11,r21,0, r02,r12,r22,0, tx,ty,tz,1],req.baseMatrix);
+  };
+  const build=(positions:number[],indices:number[])=>{
+    const mesh=new kernel.Mesh({numProp:3,vertProperties:new Float32Array(positions),triVerts:new Uint32Array(indices),tolerance:.00001});
+    mesh.merge();
+    const s=new kernel.Manifold(mesh);
+    if(s.status()!=="NoError"||s.volume()<=0){s.delete();throw new Error("网格不是有效闭合实体");}
+    return s;
+  };
+  const moving:Manifold[]=[];
+  try{
+    req.moving.forEach((m,i)=>{try{moving.push(build(m.positions,m.indices));}catch(error){skipped.push({name:`运动件 body#${i}`,reason:error instanceof Error?error.message:String(error)});}});
+    const statics:{name:string;solid:Manifold;bounds:{min:number[];max:number[]}}[]=[];
+    try{
+      for(const item of req.statics){
+        try{
+          const solid=manifoldFromGeometry(kernel,item.positions,item.indices,item.matrix);
+          statics.push({name:item.name,solid,bounds:solid.boundingBox() as {min:number[];max:number[]}});
+        }catch(error){skipped.push({name:item.name,reason:error instanceof Error?error.message:String(error)});}
+      }
+      if(!moving.length)return{minDeg:-maxDeg,maxDeg,attached:[],skipped:[...skipped,{name:"运动件",reason:"没有可检查的闭合实体，行程不限"}]};
+      const attached=new Set<string>();
+      for(const part of moving){ // 静止姿态已重叠的件视为装配一体（压配/同轴销）
+        const rest=part.transform(req.baseMatrix as Mat4);
+        try{
+          for(const s of statics){
+            if(attached.has(s.name))continue;
+            const rb=rest.boundingBox() as {min:number[];max:number[]};
+            const sb=s.bounds;
+            if(rb.min[0]>=sb.max[0]||rb.max[0]<=sb.min[0]||rb.min[1]>=sb.max[1]||rb.max[1]<=sb.min[1]||rb.min[2]>=sb.max[2]||rb.max[2]<=sb.min[2])continue;
+            const o=rest.intersect(s.solid);
+            try{if(o.volume()>1e-5)attached.add(s.name);}finally{o.delete();}
+          }
+        }finally{rest.delete();}
+      }
+      const hit=(deg:number)=>{
+        for(const part of moving){
+          const w=part.transform(rotAt(deg) as Mat4);
+          try{
+            const wb=w.boundingBox() as {min:number[];max:number[]};
+            for(const s of statics){
+              if(attached.has(s.name))continue;
+              const sb=s.bounds;
+              if(wb.min[0]>=sb.max[0]||wb.max[0]<=sb.min[0]||wb.min[1]>=sb.max[1]||wb.max[1]<=sb.min[1]||wb.min[2]>=sb.max[2]||wb.max[2]<=sb.min[2])continue;
+              const o=w.intersect(s.solid);
+              try{if(o.volume()>1e-5)return s.name;}finally{o.delete();}
+            }
+          }finally{w.delete();}
+        }
+        return undefined;
+      };
+      const sweep=(dir:1|-1)=>{
+        let lo=0;
+        for(let d=stepDeg;d<=maxDeg;d+=stepDeg){
+          const name=hit(dir*d);
+          if(name){ // 对半逼近接触点
+            let hi=d;
+            for(let i=0;i<10;i++){const mid=(lo+hi)/2;if(hit(dir*mid))hi=mid;else lo=mid;}
+            return{deg:dir*lo,contact:name};
+          }
+          lo=d;
+        }
+        return{deg:dir*maxDeg,contact:undefined};
+      };
+      const pos=sweep(1),neg=sweep(-1);
+      return{minDeg:neg.deg,maxDeg:pos.deg,minContact:neg.contact,maxContact:pos.contact,attached:[...attached],skipped};
+    }finally{for(const s of statics)s.solid.delete();}
+  }finally{for(const m of moving)m.delete();}
+}
+
 export function evaluateNativeBody(kernel:ManifoldToplevel,body:NativeBody):EvaluatedBody{
   if((body.operations?.length??0)>100)throw new Error("单个实体最多保留 100 个追加特征");
   const geometry=bodyGeometry(body,true);
