@@ -1924,7 +1924,12 @@ function buildPartGroup(fitted: FittedPart): THREE.Group {
   if(fitted.nativeBodies){
     fitted.nativeBodies.forEach((body,bodyIndex)=>{
       try{
-        const mesh=cadMesh(bodyGeometry(body),bodyMat,body.color);mesh.userData.bodyIndex=bodyIndex;g.add(mesh);
+        // body.opacity < 1 时按半透明壳画，看内部机构（泵体/水箱这类）
+        const seeThrough = typeof body.opacity === "number" && body.opacity < 1;
+        const mat = seeThrough
+          ? new THREE.MeshStandardMaterial({ color: "#b9c6d4", roughness: 0.55, metalness: 0.15, side: THREE.DoubleSide, transparent: true, opacity: Math.max(0.05, body.opacity!), depthWrite: false })
+          : bodyMat;
+        const mesh=cadMesh(bodyGeometry(body),mat,body.color);mesh.userData.bodyIndex=bodyIndex;g.add(mesh);
       }catch(e){console.warn("零件实体绘制失败",body.name,e);}
     });
     return g;

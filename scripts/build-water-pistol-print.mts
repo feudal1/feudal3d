@@ -143,7 +143,7 @@ const pumpOps: NativeOperation[] = [
   cylOp("lid-tap-b", "水箱盖卡孔B", 64, -24.6, -12, Y, 10, 3.2, "cutCylinder"),
 ];
 const pump: NativeBody = {
-  type: "extrusion", name: "枪管", color: "#2f6f8f",
+  type: "extrusion", name: "枪管", color: "#2f6f8f", opacity: 0.3,
   origin: [0, 0, 0], x: Y, y: Z, axis: X, depth: 64,
   loops: [circleLoop(0, 0, BARREL_R)],
   operations: pumpOps,
@@ -186,7 +186,7 @@ const nozzle: NativeBody = {
 
 // ========== 阀盖（底锥塞楔入泵体锥口密封，2 根长卡销压紧，可拆）==========
 const cap: NativeBody = {
-  type: "extrusion", name: "阀盖板", color: "#3d4c5c",
+  type: "extrusion", name: "阀盖板", color: "#3d4c5c", opacity: 0.45,
   origin: [74, 16.35, 0], x: X, y: Z, axis: Y, depth: 6.4,
   loops: [rectLoop(0, 0, 28, 32)],
   operations: [
@@ -240,7 +240,7 @@ const frame: NativeBody = {
 
 // ========== 水箱 ==========
 const tank: NativeBody = {
-  type: "extrusion", name: "水箱外壳", color: "#8ecae6",
+  type: "extrusion", name: "水箱外壳", color: "#8ecae6", opacity: 0.38,
   origin: [63, -118.8, 0], x: X, y: Z, axis: Y, depth: 88,
   loops: [rectLoop(0, 0, 54, 40)],
   operations: [
@@ -254,7 +254,7 @@ const tank: NativeBody = {
 
 // ========== 水箱盖 ==========
 const lid: NativeBody = {
-  type: "extrusion", name: "盖板", color: "#d6e4ee",
+  type: "extrusion", name: "盖板", color: "#d6e4ee", opacity: 0.45,
   origin: [63, -30.4, 0], x: X, y: Z, axis: Y, depth: 6,
   loops: [rectLoop(0, 0, 62, 48)],
   operations: [
@@ -309,7 +309,7 @@ const stopPin: NativeBody = {
 
 // ========== 缸尾导套（打印，内凸脊卡进枪管环槽；导杆 + 限程 + 挡活塞）==========
 const guideCap: NativeBody = {
-  type: "extrusion", name: "导套法兰", color: "#5b8c5a",
+  type: "extrusion", name: "导套法兰", color: "#5b8c5a", opacity: 0.5,
   origin: [-10, 0, 0], x: Y, y: Z, axis: X, depth: 2.5,
   loops: [circleLoop(0, 0, 20)],
   operations: [
