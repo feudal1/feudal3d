@@ -39,8 +39,11 @@ export type ReferencePullOptions = {
   reveal?: boolean;
 };
 
-const MODEL_CACHE_KEY = "feudal3d-reference-model-cache-v1";
+/** 本地兜底档单独占键：大件会挤爆 5MB 配额，UI 状态写失败要拿它开刀腾地。 */
+export const MODEL_CACHE_KEY = "feudal3d-reference-model-cache-v1";
 const MEASURES_CACHE_KEY = "feudal3d-reference-measures-cache-v1";
+/** localStorage 总配额约 5MB，单条模型缓存最多占这么多（≈2.4MB 二进制），再大只走服务端。 */
+const MODEL_CACHE_MAX_CHARS = 3_500_000;
 
 /** 参考模型上保存的测量（可序列化形态）。dia 用 meshIndex+faceId 记面，pair 另存两端的面引用（引线吸附用）。 */
 export type StoredReferenceMeasure =
@@ -134,12 +137,10 @@ export async function saveReferenceModelCache(name: string, bytes: ArrayBuffer):
   } catch {
     /* 走本地兜底 */
   }
+  const data = bytesToBase64(new Uint8Array(bytes));
+  if (data.length > MODEL_CACHE_MAX_CHARS) return;
   try {
-    await writeAppCache(MODEL_CACHE_KEY, JSON.stringify({
-      name,
-      data: bytesToBase64(new Uint8Array(bytes)),
-      updatedAt: Date.now(),
-    }));
+    await writeAppCache(MODEL_CACHE_KEY, JSON.stringify({ name, data, updatedAt: Date.now() }));
   } catch {
     /* 超出本地存储配额就只能靠内存 */
   }
@@ -207,6 +208,8 @@ export async function pullFeudal3dReferenceModel(opts?: ReferencePullOptions): P
     if (res.ok) {
       const data = (await res.json()) as { empty?: boolean; name?: string; url?: string };
       if (!data.empty && data.name && data.url) {
+        // 服务端有档时本地兜底档是冗余大件（能吃掉整个 5MB 配额），顺手清掉
+        await removeAppCache(MODEL_CACHE_KEY).catch(() => undefined);
         const url = data.url.startsWith("http") ? data.url : `${origin}${data.url}`;
         window.dispatchEvent(new CustomEvent(FEUDAL3D_REFERENCE_MODEL_EVENT, {
           detail: modelDetail(data.name, { url }, opts),

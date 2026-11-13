@@ -3,6 +3,54 @@ import { getChatProxyDefaultOrigin } from "./chatProxyUrl";
 import { pullFeudal3dReference, pullFeudal3dReferenceModel } from "./feudal3dReference";
 
 /** 仅在 Agent GET /api/feudal3d-view 或下发 command 时动作，不轮询实况 */
+/** 截图回传时附带 UI/存储实况，远程诊断「关了又弹」这类持久化问题 */
+function collectUiDebug(): Record<string, unknown> {
+  const keys = [
+    "feudal3d.reference.viewOpen",
+    "feudal3d.reference.viewMode",
+    "feudal3d.reference.dismissed",
+    "feudal3d.reference.model",
+    "feudal3d.modelRef.panelOpen",
+  ];
+  const storage: Record<string, string | null> = {};
+  for (const k of keys) {
+    try {
+      storage[k] = localStorage.getItem(k);
+    } catch {
+      storage[k] = "<read-fail>";
+    }
+  }
+  let writeOk = true;
+  try {
+    localStorage.setItem("__feudal3d_probe", "1");
+    localStorage.removeItem("__feudal3d_probe");
+  } catch {
+    writeOk = false;
+  }
+  let storageBytes = 0;
+  const topKeys: Array<{ key: string; bytes: number }> = [];
+  try {
+    storageBytes = JSON.stringify(localStorage).length;
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (!k) continue;
+      topKeys.push({ key: k, bytes: (localStorage.getItem(k) || "").length });
+    }
+    topKeys.sort((a, b) => b.bytes - a.bytes);
+    topKeys.length = Math.min(topKeys.length, 10);
+  } catch {
+    /* ignore */
+  }
+  return {
+    topKeys,
+    win: new URLSearchParams(window.location.search).get("win"),
+    href: window.location.href,
+    storage,
+    storageBytes,
+    storageWriteOk: writeOk,
+  };
+}
+
 export function startFeudal3dViewSync(): () => void {
   let cancelled = false;
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -66,7 +114,8 @@ export function startFeudal3dViewSync(): () => void {
         }
         const dataUrl = await capturePageScreenshot({ type: "image/jpeg", quality: 0.82, maxWidth: 1400 });
         if (!dataUrl || cancelled) continue;
-        const debug = window.__feudal3d?.getSheetDebug?.() ?? null;
+        const sheetDebug = window.__feudal3d?.getSheetDebug?.() ?? null;
+        const debug = { ...(sheetDebug && typeof sheetDebug === "object" ? sheetDebug : {}), ui: collectUiDebug() };
         const response = await fetch(`${origin}/api/feudal3d-view`, {
           method: "POST",
           headers: { "Content-Type": "application/json; charset=utf-8" },

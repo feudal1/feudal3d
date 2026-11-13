@@ -13,6 +13,7 @@ import {
   FEUDAL3D_REFERENCE_EVENT,
   FEUDAL3D_REFERENCE_MODEL_EVENT,
   FEUDAL3D_REFERENCE_OPEN_EVENT,
+  MODEL_CACHE_KEY,
   clearFeudal3dReferenceModelCache,
   pullFeudal3dReference,
   pullFeudal3dReferenceModel,
@@ -46,7 +47,13 @@ function writeStorage(key: string, value: string): void {
   try {
     window.localStorage.setItem(key, value);
   } catch {
-    /* ignore */
+    /* 配额满：先清可再拉取的大件缓存再重试一次 */
+    try {
+      window.localStorage.removeItem(MODEL_CACHE_KEY);
+      window.localStorage.setItem(key, value);
+    } catch {
+      /* ignore */
+    }
   }
 }
 
