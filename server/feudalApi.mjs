@@ -998,7 +998,7 @@ export async function handleFeudal3dApi(req, res) {
           json(res, 400, { ok: false, error: "缺少 path" });
           return true;
         }
-        const allowed = /\.(f3d\.json|json|png|jpe?g|webp|svg|stl|dxf|step|stp)$/i.test(filePath);
+        const allowed = /\.(f3d\.json|json|png|jpe?g|webp|svg|stl|dxf|step|stp|glb|gltf)$/i.test(filePath);
         if (!allowed) {
           json(res, 403, { ok: false, error: "这个文件类型不能从页面读取" });
           return true;

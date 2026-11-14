@@ -5,11 +5,11 @@ import { registerFeudal3dGamepadMenu } from "./feudal3dGamepad";
 import * as THREE from "three";
 import { fetchChatApi } from "./chatProxyUrl";
 import { disposeStepGroup, parseStepFile, stepResultToGroup } from "./stepLoader";
-import type { StepParseResult } from "./stepParseTypes";
+import { disposeReferenceObject, objectFromModelFile } from "./feudal3dReferenceModel";
 
 /**
- * Feudal3D「STEP 预览」浮层：选择/拖入 .step/.stp 文件，Worker 里用 OpenCascade
- * 网格化后展示。纯预览不改当前模型；首次使用才加载 occt wasm，不影响页面启动。
+ * Feudal3D「模型预览」浮层：选择/拖入 .step/.stp 文件（Worker 里用 OpenCascade
+ * 网格化），或已网格化的 .glb/.gltf/.stl 直接渲染。纯预览不改当前模型。
  */
 
 type OrbitLike = { target: THREE.Vector3; update: () => void; mouseButtons?: { LEFT: number } };
@@ -93,9 +93,19 @@ const primaryBtnStyle: CSSProperties = {
   color: "#fff",
 };
 
+/** 预览视图：step 走 occt 网格化，mesh 类（glb/gltf/stl）直接渲染。 */
+type PreviewView = {
+  root: THREE.Object3D;
+  kind: "step" | "mesh";
+  fileName: string;
+  meshCount: number;
+  triCount: number;
+  parseMs?: number;
+};
+
 export default function Feudal3dStepPreview(props: { onClose: () => void; initialPath?: string; initialFile?: File | null }) {
   const [status, setStatus] = useState<"idle" | "parsing" | "done" | "error">("idle");
-  const [result, setResult] = useState<StepParseResult | null>(null);
+  const [view, setView] = useState<PreviewView | null>(null);
   const [error, setError] = useState("");
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -103,19 +113,45 @@ export default function Feudal3dStepPreview(props: { onClose: () => void; initia
   const parseSeqRef = useRef(0);
 
   const openFile = async (file: File) => {
-    if (!/\.(step|stp)$/i.test(file.name)) {
+    const isStep = /\.(step|stp)$/i.test(file.name);
+    const isMesh = /\.(glb|gltf|stl)$/i.test(file.name);
+    if (!isStep && !isMesh) {
       setStatus("error");
-      setError(`不支持的文件：${file.name}（请选择 .step / .stp）`);
+      setError(`不支持的文件：${file.name}（请选择 .step / .stp / .glb / .gltf / .stl）`);
       return;
     }
     const seq = ++parseSeqRef.current;
     setStatus("parsing");
     setError("");
     try {
-      const parsed = await parseStepFile(file);
-      if (parseSeqRef.current === seq) {
-        setResult(parsed);
-        setStatus("done");
+      if (isStep) {
+        const parsed = await parseStepFile(file);
+        if (parseSeqRef.current === seq) {
+          setView({
+            root: stepResultToGroup(parsed),
+            kind: "step",
+            fileName: parsed.fileName,
+            meshCount: parsed.meshes.length,
+            triCount: parsed.meshes.reduce((sum, mesh) => sum + mesh.indices.length / 3, 0),
+            parseMs: parsed.parseMs,
+          });
+          setStatus("done");
+        }
+      } else {
+        const root = await objectFromModelFile(file);
+        if (parseSeqRef.current === seq) {
+          let meshCount = 0, triCount = 0;
+          root.traverse((node) => {
+            if (!(node instanceof THREE.Mesh)) return;
+            meshCount++;
+            const geo = node.geometry;
+            triCount += (geo.index ? geo.index.count : geo.getAttribute("position")?.count ?? 0) / 3;
+          });
+          setView({ root, kind: "mesh", fileName: file.name, meshCount, triCount });
+          setStatus("done");
+        } else {
+          disposeReferenceObject(root);
+        }
       }
     } catch (err) {
       if (parseSeqRef.current === seq) {
@@ -138,7 +174,7 @@ export default function Feudal3dStepPreview(props: { onClose: () => void; initia
     const filePath = initialPathRef.current;
     if (!filePath) return;
     initialPathRef.current = "";
-    const fileName = filePath.split(/[\\/]/).pop() || "model.step";
+    const fileName = filePath.split(/[\\/]/).pop() || "model.glb";
     void (async () => {
       const seq = ++parseSeqRef.current;
       setStatus("parsing");
@@ -162,10 +198,12 @@ export default function Feudal3dStepPreview(props: { onClose: () => void; initia
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const group = useMemo(() => (result ? stepResultToGroup(result) : null), [result]);
+  const group = view?.root ?? null;
   useEffect(() => () => {
-    if (group) disposeStepGroup(group);
-  }, [group]);
+    if (!view) return;
+    if (view.kind === "step") disposeStepGroup(view.root as THREE.Group);
+    else disposeReferenceObject(view.root);
+  }, [view]);
 
   const box = useMemo(() => {
     if (!group) return null;
@@ -173,13 +211,8 @@ export default function Feudal3dStepPreview(props: { onClose: () => void; initia
     return new THREE.Box3().setFromObject(group);
   }, [group]);
 
-  const triangleCount = useMemo(
-    () => (result ? result.meshes.reduce((sum, mesh) => sum + mesh.indices.length / 3, 0) : 0),
-    [result],
-  );
-
   useEffect(() => registerFeudal3dGamepadMenu("step", [
-    { id: "pick", label: "选择 STEP 文件", group: "面板", run: () => fileInputRef.current?.click() },
+    { id: "pick", label: "选择模型文件", group: "面板", run: () => fileInputRef.current?.click() },
     { id: "close", label: "关闭", group: "面板", run: props.onClose },
   ], { overlay: true }), [props.onClose]);
 
@@ -210,11 +243,11 @@ export default function Feudal3dStepPreview(props: { onClose: () => void; initia
             flexWrap: "wrap",
           }}
         >
-          <strong style={{ fontSize: 14 }}>STEP 预览</strong>
+          <strong style={{ fontSize: 14 }}>模型预览</strong>
           <input
             ref={fileInputRef}
             type="file"
-            accept=".step,.stp"
+            accept=".step,.stp,.glb,.gltf,.stl"
             style={{ display: "none" }}
             onChange={(e) => {
               const file = e.target.files?.[0];
@@ -223,14 +256,14 @@ export default function Feudal3dStepPreview(props: { onClose: () => void; initia
             }}
           />
           <button type="button" style={primaryBtnStyle} onClick={() => fileInputRef.current?.click()}>
-            选择 STEP 文件
+            选择模型文件
           </button>
           <span style={{ fontSize: 12, color: "#64748b" }}>
             {status === "parsing"
               ? "正在解析（首次需加载几何内核，大装配体可能要等一会儿）…"
-              : status === "done" && result
-                ? `${result.fileName} · ${result.meshes.length} 个实体 · ${triangleCount.toLocaleString()} 三角形 · 网格化 ${result.parseMs} ms`
-                : "支持 .step / .stp，可直接拖到本窗口"}
+              : status === "done" && view
+                ? `${view.fileName} · ${view.meshCount} 个实体 · ${Math.round(view.triCount).toLocaleString()} 三角形${view.parseMs != null ? ` · 网格化 ${view.parseMs} ms` : ""}`
+                : "支持 .step / .stp / .glb / .gltf / .stl，可直接拖到本窗口"}
           </span>
           <span style={{ flex: 1 }} />
           <button type="button" style={headerBtnStyle} onClick={props.onClose}>
@@ -269,7 +302,7 @@ export default function Feudal3dStepPreview(props: { onClose: () => void; initia
               }}
             >
               <div style={{ fontSize: 40 }}>📐</div>
-              <div>{status === "parsing" ? "解析中…" : "选择或拖入 .step / .stp 文件开始预览"}</div>
+              <div>{status === "parsing" ? "解析中…" : "选择或拖入 .step / .stp / .glb / .stl 文件开始预览"}</div>
             </div>
           )}
         </div>
