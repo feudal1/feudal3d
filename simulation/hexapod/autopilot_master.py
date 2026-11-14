@@ -59,6 +59,10 @@ ANKLE_ENV = ["--ankle-feet", "--step-levels", "2",
 MAX_CHAIN_CYCLE = 200
 MAX_ANKLE_ROUNDS = 40
 TARGET_CLIMB = 2.78
+# Human checkpoint: every CHECKPOINT_EVERY chain rounds, pause before
+# launch_train until runs/chain-approve.json contains {"round": >=N}.
+CHECKPOINT_EVERY = 3
+APPROVE_FILE = RUNS / "chain-approve.json"
 TICK = 30
 
 
@@ -192,6 +196,22 @@ def chain_tick(st):
         st["phase"] = "launch_train"
         return None
     if ph == "launch_train":
+        if st["round"] % CHECKPOINT_EVERY == 0:
+            try:
+                ok = (json.loads(APPROVE_FILE.read_text(encoding="utf-8"))
+                      .get("round") or 0) >= st["round"]
+            except Exception:
+                ok = False
+            if not ok:
+                if st.get("cp_logged") != st["round"]:
+                    vids = sorted(RUNS.glob("*-reach.mp4"),
+                                  key=lambda p: p.stat().st_mtime)
+                    vid = vids[-1].name if vids else "(none)"
+                    log(f"CHECKPOINT r{st['round']}: paused for human review; "
+                        f"latest video runs/{vid}; approve by writing "
+                        f"{{\"round\": {st['round']}}} to runs/chain-approve.json")
+                    st["cp_logged"] = st["round"]
+                return None
         out = f"spider-11step-chain{rnd - 61}-r{rnd}-20261109.json"
         args = [sys.executable, "-u", "train_stair_morphology.py"] + CHAIN_ENV + [
             "--workers", "10", "--output", f"runs/{out}",

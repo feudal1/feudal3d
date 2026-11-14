@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 LOG = ROOT / "runs" / "autopilot-master.log"
-STATE = ROOT / "runs" / "autopilot-state.json"
+STATE = ROOT / "runs" / "master-state.json"
 POLL = 15
 
 RULES = [
@@ -33,6 +33,8 @@ RULES = [
      lambda m: f"{m.group(1)} 训练超时，已终止并将重试"),
     (re.compile(r"(r\d+): probe timeout; killing"),
      lambda m: f"{m.group(1)} 探针超时，已终止"),
+    (re.compile(r"CHECKPOINT r(\d+): paused"),
+     lambda m: f"第 {m.group(1)} 轮到检查点，训练已暂停\n请看最新视频，没问题回复「继续」"),
     (re.compile(r"master autopilot exit"),
      lambda m: "编排器已退出"),
 ]
