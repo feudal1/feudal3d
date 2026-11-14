@@ -74,7 +74,7 @@ try {
   }
 
   const body = solids.get("窝体-1")!, ring = solids.get("门框圈-1")!, flap = solids.get("翻板-1")!,
-    lid = solids.get("翻盖-1")!;
+    pinL = solids.get("耳轴销-左")!, pinR = solids.get("耳轴销-右")!, lid = solids.get("翻盖-1")!;
 
   check("窝体内腔开口、入口孔与底孔贯通", () => {
     assert(probe(body, 0, -78, 48) < 0.01, "入口未贯通");
@@ -83,19 +83,20 @@ try {
     assert(probe(body, 75.5, 70.5, 1) > 0.9, "底框圈边缺失");
     assert(probe(body, -83, 0, 132) < 0.01 && probe(body, 83, 0, 132) < 0.01, "透气孔未贯通");
   });
-  check("翻板盖住洞口中心，耳轴凸轴就位", () => {
+  check("翻板盖住洞口中心，耳筒就位", () => {
     assert(probe(flap, 0, -78, 47) > 0.9, "翻板未盖住洞口");
-    assert(probe(flap, 0, -78, 76) > 0.9, "铰链耳筒缺失");
+    assert(probe(flap, 0, -78, 74) > 0.9, "铰链耳筒/轴槽缺失");
     assert(probe(ring, 0, -80, 48) < 0.01, "门框圈内孔被堵");
   });
-  check("翻板两端凸轴实坐圈壁座孔（防空心悬轴）", () => {
-    // 铰链高度处圈壁实体 |x|15.5..20.5：探针取墙内心 x=±18，
-    // 圈上要有座孔（ring 空）、凸轴要伸到（flap 实），缺一即悬空。
-    assert(probe(ring, 18, -78, 76) < 0.01, "右墙无座孔");
-    assert(probe(ring, -18, -78, 76) < 0.01, "左墙无座孔");
-    assert(probe(flap, 18, -78, 76) > 0.9, "右凸轴未入右墙座孔");
-    assert(probe(flap, -18, -78, 76) > 0.9, "左凸轴未入左墙座孔");
-    assert(probe(ring, 21.5, -78, 76) < 0.01, "右座孔未打穿外缘，装配无法穿孔");
+  check("两根耳轴销实坐圈壁座孔并进耳筒（防空心悬轴）", () => {
+    // 铰链高度处圈壁实体 |x|15.5..20.5：圈上要有孔（ring 空）、销要伸到（pin 实）。
+    assert(probe(ring, 18, -78, 76) < 0.01, "右墙无销孔");
+    assert(probe(ring, -18, -78, 76) < 0.01, "左墙无销孔");
+    assert(probe(pinR, 17, -78, 76) > 0.9, "右销未入右墙座孔");
+    assert(probe(pinL, -17, -78, 76) > 0.9, "左销未入左墙座孔");
+    assert(probe(pinL, -4, -78, 76) > 0.9 && probe(pinR, 4, -78, 76) > 0.9, "销未进耳筒");
+    assert(probe(ring, 21.5, -78, 76) < 0.01 && probe(ring, -21.5, -78, 76) < 0.01,
+      "销孔未打穿外缘，销无法从圈外插入");
   });
   check("关门状态零实体干涉", () => {
     const skip = (id: string) => id.startsWith("螺丝") || id.startsWith("基准面") || id.startsWith("轴心线");
@@ -145,7 +146,11 @@ try {
       assert(v > 1, "翻盖 +60° 未检测到预期干涉（扫掠可能失效）");
     } finally { moved.delete(); }
   });
-  check("螺丝全部位于孔内且不与宿主干涉", () => {
+  check("耳轴销/螺丝全部位于孔内且不与宿主干涉", () => {
+    assert(overlap(pinL, ring) < 1e-3 && overlap(pinR, ring) < 1e-3, "耳轴销与门框圈干涉");
+    assert(overlap(pinL, flap) < 1e-3 && overlap(pinR, flap) < 1e-3, "耳轴销与翻板干涉");
+    assert(overlap(pinL, pinR) < 1e-3, "两销互撞");
+    assert(overlap(pinL, body) < 1e-3 && overlap(pinR, body) < 1e-3, "耳轴销与窝体干涉");
     for (const id of ["螺丝M3-右", "螺丝M3-左"]) assert(overlap(solids.get(id)!, lid) < 1e-3, `${id} 与翻盖干涉`);
     for (const id of ["螺丝M3-右", "螺丝M3-左"]) assert(overlap(solids.get(id)!, body) < 1e-3, `${id} 与窝体干涉`);
     for (const id of ["螺丝M4-上", "螺丝M4-下"]) assert(overlap(solids.get(id)!, body) < 1e-3, `${id} 与窝体干涉`);

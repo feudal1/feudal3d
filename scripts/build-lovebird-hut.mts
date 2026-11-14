@@ -1,9 +1,9 @@
 // 牡丹鹦鹉挡风窝（双向翻板门 + 铰链翻盖）→ Feudal3D 装配 + 分件 STL
 // 窝体 170×160×165 外壳 R8 全倒圆角，壁 3 底 4；内腔 164×154，壁底交界 R6。
 // 底面开 148×138 大孔（留 3mm 平底圈边）——窝坐笼底上，鸟直接站笼底。
-// 正面入口 Ø70，装「门框圈 + 翻板」：翻板 Ø62 顶部耳轴铰链（两端一体凸轴 Ø3
-// 坐圈壁座孔：右通孔装配穿孔、左盲座；粘圈后窝体壁挡右孔，凸轴永久防脱），
-// 鸟从外顶开进、从内顶开出，平时垂下挡风。
+// 正面入口 Ø70，装「门框圈 + 翻板」：翻板 Ø62 顶部耳轴铰链（耳筒通孔 Ø3.4，
+// 两根 Ø3×19 短销分别从两侧圈外缘通孔插入，穿座孔进耳筒会师；粘圈后窝体壁
+// 挡死两端，销永久防脱），鸟从外顶开进、从内顶开出，平时垂下挡风。
 // 顶盖 170×160×8 R4，后沿双铰链耳配 M3×10 自攻（耳孔 Ø3.4、盖孔 Ø2.6）。
 // 门框圈用 2× M4×10 固定到前壁（法兰+凸台过孔 Ø4.3，壁上攻丝底孔 Ø3.4）。
 // 两侧壁各 3 个 Ø6 透气孔，后壁上下各两条扎带槽（高处挂笼壁、低处绑笼底）。
@@ -29,7 +29,7 @@ const BORE_R = 32;                          // 门框圈内孔 Ø64
 const FLAP_R = 31, FLAP_T = 3;              // 翻板 Ø62
 const FLAP_Y = FACE + 2;                    // 翻板平面（贴壁内侧，-78）
 const HINGE_Y = FLAP_Y, HINGE_Z = HOLE_Z + BORE_R - 4; // 翻板铰链轴（门圈内孔顶 z=104）
-const STUB_D = 3, STUB_CH = 3.4;            // 耳轴（翻板两端凸轴）/ 圈壁轴座孔
+const STUB_D = 3, STUB_CH = 3.4;            // 耳轴销 / 圈壁销孔 + 耳筒通孔
 // 顶盖铰链
 const LID_Z0 = H, LID_T = 8;                // 盖底 z=165，厚 8
 const LAX_Y = BACK + 5, LAX_Z = H + 8;      // 顶盖铰链轴（后沿上方 y=85 z=173）
@@ -148,46 +148,50 @@ function buildRing(): Manifold {
   cuts.push(cylAt(0, FACE - 10, HOLE_Z, [0, 1, 0], 20, BORE_R));     // 内孔 Ø64
   // 翻板铰链凹槽（让翻板耳转进来，凹槽藏在壁孔里）
   cuts.push(box(-10, FACE - 4, HINGE_Z - 4, 10, FACE + 9, HINGE_Z + 10));
-  // 耳轴座孔 Ø3.4：铰链高度 z=76 处内孔弦到 |x|=15.5、圈壁实体 |x|15.5..20.5——
-  // 右侧通孔 x9.5..22 打穿外缘（装配时翻板右凸轴先穿孔探出，随后滑入左座；
-  // 粘圈后窝体壁把右端挡死，凸轴无路可脱），左侧盲孔座 x-20.3..-9.5（墙内咬 4.8mm）。
+  // 耳轴销座孔 Ø3.4：铰链高度 z=76 处内孔弦到 |x|=15.5、圈壁实体 |x|15.5..20.5——
+  // 左右皆通孔打穿外缘（两根短销分别从两侧圈外缘插入，穿座孔进耳筒，
+  // 粘圈后窝体壁把两端挡死，销无路可脱）。
   cuts.push(cylAt(9.5, HINGE_Y, HINGE_Z, [1, 0, 0], 12.5, STUB_CH / 2));
-  cuts.push(cylAt(-20.3, HINGE_Y, HINGE_Z, [1, 0, 0], 10.8, STUB_CH / 2));
+  cuts.push(cylAt(-22, HINGE_Y, HINGE_Z, [1, 0, 0], 12.5, STUB_CH / 2));
   // M4 过孔 Ø4.3（穿透凸台+法兰，壁上攻丝）
   for (const [x, z] of M4_POS)
     cuts.push(cylAt(x, FACE - 10, z, [0, 1, 0], 15, 2.15));
   return subtractAll(ring, cuts);
 }
 
-// ========== 翻板（圆片 + 顶部耳板 + 铰链筒 + 两端耳轴凸轴）==========
-// 耳轴 Ø3：左到 x=-19、右到 x=+20.5。凸轴在铰轴线上（r≈0）是扫掠安全区；
-// 圆片帽沿到 |x|≈13.6，凸轴外露悬臂只有 ~2mm 就坐进圈壁座孔，抗弯。
+// ========== 翻板（圆片 + 顶部耳板 + 铰链筒，耳轴销为独立件）==========
 function buildFlap(): Manifold {
   const parts: Manifold[] = [];
-  // 圆片 Ø62：顶部帽沿沿凸轴走廊开缺口（|x|<14、z>73.8 切除），
-  // 凸轴不埋在片里而是悬空跨过缺口，只与耳筒/耳板相连——轴与片分离。
+  // 圆片 Ø62：顶部帽沿沿销轴走廊开缺口（|x|<17、z>73.8 切除——须宽过销底
+  // 高度 z74.5 处的圆片弦 |x|<14.3 并留余量，否则销底蹭片缘），
+  // 耳轴销从缺口上方悬空跨过，与圆片分离。
   const disc = cylAt(0, FLAP_Y - FLAP_T / 2, HOLE_Z - 1, [0, 1, 0], FLAP_T, FLAP_R)
-    .subtract(box(-14, FLAP_Y - FLAP_T, 73.8, 14, FLAP_Y + FLAP_T, 82));
+    .subtract(box(-17, FLAP_Y - FLAP_T, 73.8, 17, FLAP_Y + FLAP_T, 82));
   parts.push(disc);
   parts.push(box(-8, FLAP_Y - FLAP_T / 2, HOLE_Z + 21, 8, FLAP_Y + FLAP_T / 2, HINGE_Z + 0.5)); // 顶耳板
-  // 铰链筒 Ø7.6 两端削到与圆片面齐平（否则筒面比片低 2.3，圆片打印悬空）
+  // 铰链筒 Ø7.6 两端削到与圆片面齐平（否则筒面比片低 2.3，圆片打印悬空）。
+  // Ø3.4 孔径大于 3mm 片厚，孔道在 z75.2~76.8 把筒段整体切穿、筒顶拱冠会被割成
+  // 孤岛——内侧（+y）加铰链凸台 x±6、dy0.6~3.1、z73~79 桥接：凸台 dy>1.7 段
+  // 在孔径外连续，dy<1.5 段下接耳板、上接拱冠，封闭孔保住且全件连体。
   const barrel = cylAt(-8, HINGE_Y, HINGE_Z, [1, 0, 0], 16, 3.8)
     .intersect(box(-9, FLAP_Y - FLAP_T / 2, 70, 9, FLAP_Y + FLAP_T / 2, 84));
   parts.push(barrel);
-  parts.push(cylAt(-18.5, HINGE_Y, HINGE_Z, [1, 0, 0], 10.5, STUB_D / 2, 24));        // 左凸轴 -18.5..-8
-  parts.push(cylAt(8, HINGE_Y, HINGE_Z, [1, 0, 0], 10.5, STUB_D / 2, 24));            // 右凸轴 8..18.5
-  // 轴尖小锥（导入盲座/通孔）：凸轴表面到入口轴心半径须 <35（窝体 Ø70 孔），
-  // x=±18.5 处 r1.5 时余 0.2；左尖到 -19.5（盲座底 -20.3 留 0.8），右尖到 20。
-  const tip = (ox: number, dir: number, depth: number) => {
-    const c = M.cylinder(depth, STUB_D / 2, 0.4, 24);
-    const m = new THREE.Matrix4().makeRotationFromQuaternion(
-      new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(dir, 0, 0)));
-    m.setPosition(new THREE.Vector3(ox, HINGE_Y, HINGE_Z));
-    const t = c.transform(m.elements as Mat4); c.delete(); return t;
-  };
-  parts.push(tip(-18.5, -1, 1));  // 左尖 -18.5..-19.5
-  parts.push(tip(18.5, 1, 1.5));  // 右尖 18.5..20
-  return unionAll(parts);
+  parts.push(box(-6, HINGE_Y - 0.6, 73, 6, HINGE_Y + 3.1, 79)); // 铰链凸台（内面）
+  const flap = unionAll(parts);
+  return subtractAll(flap, [cylAt(-11, HINGE_Y, HINGE_Z, [1, 0, 0], 22, STUB_CH / 2)]);
+}
+
+// ========== 耳轴销（打印件 ×2，Ø3 短销带锥尖，从两侧圈外缘通孔插入）==========
+// 就位段 x0..18：墙内座孔咬 15.5..18（≥2.5mm）+ 耳筒内咬 0..8（8mm）；
+// 端面半径 <35 不蹭窝体 Ø70 孔；左右两根在耳筒心会师互顶限位。
+function buildAxle(): Manifold {
+  const shaft = cylAt(0, 0, 0, [1, 0, 0], 16.5, STUB_D / 2, 24);         // 销身 0..16.5
+  const c = M.cylinder(1.2, STUB_D / 2, 0.4, 24);                        // 锥尖吃进销身 0.4（共面贴合会被判成两件）
+  const m = new THREE.Matrix4().makeRotationFromQuaternion(
+    new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0)));
+  m.setPosition(new THREE.Vector3(16.1, 0, 0));
+  const tip = c.transform(m.elements as Mat4); c.delete();
+  return unionAll([shaft, tip]);
 }
 
 // ========== 翻盖 ==========
@@ -231,6 +235,7 @@ const solids: [string, Manifold][] = [
   ["窝体", buildBody()],
   ["门框圈", buildRing()],
   ["翻板", buildFlap()],
+  ["耳轴销", buildAxle()],
   ["翻盖", buildLid()],
   ["螺丝M3", buildScrewM3()],
   ["螺丝M4", buildScrewM4()],
@@ -285,6 +290,8 @@ const components = [
   { id: "窝体-1", parentId: "", name: "窝体", path: "feudal3d:窝体", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
   { id: "门框圈-1", parentId: "", name: "门框圈", path: "feudal3d:门框圈", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tId },
   { id: "翻板-1", parentId: "", name: "翻板", path: "feudal3d:翻板", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(ID9, ...PIVOT_FLAP) }, // 原点在销轴上，电机绕世界X转
+  { id: "耳轴销-左", parentId: "", name: "耳轴销", path: "feudal3d:耳轴销", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(ID9, -18.5, HINGE_Y, HINGE_Z) }, // 销身 -18.5..0.3，锥尖向耳筒心
+  { id: "耳轴销-右", parentId: "", name: "耳轴销", path: "feudal3d:耳轴销", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(rotY180, 18.5, HINGE_Y, HINGE_Z) }, // 销身 -0.3..18.5，镜像尖向心
   { id: "翻盖-1", parentId: "", name: "翻盖", path: "feudal3d:翻盖", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(ID9, ...PIVOT_LID) }, // 原点在铰链轴上
   { id: "螺丝M3-右", parentId: "", name: "螺丝M3-右", path: "feudal3d:螺丝M3", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(rotY180, LID_EAR_X1, LAX_Y, LAX_Z) },
   { id: "螺丝M3-左", parentId: "", name: "螺丝M3-左", path: "feudal3d:螺丝M3", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAt(ID9, -LID_EAR_X1, LAX_Y, LAX_Z) },
@@ -313,7 +320,7 @@ const motors = [
 
 // —— 各零件 evaluated 缓存（内核重算，保证与显示一致）——
 const colors: Record<string, string> = {
-  窝体: "#c9a06c", 门框圈: "#8fb3d9", 翻板: "#e07b39",
+  窝体: "#c9a06c", 门框圈: "#8fb3d9", 翻板: "#e07b39", 耳轴销: "#888888",
   翻盖: "#8fbf6f", 螺丝M3: "#aaaaaa", 螺丝M4: "#999999",
 };
 const parts: Record<string, { nativeBodies: NativeBody[] }> = {};
@@ -394,8 +401,10 @@ writeBinarySTL(join(printDir, "窝体.stl"), dropToBed(meshes.get("窝体")!.pos
 // 门框圈：圈轴转到竖直，内端面朝下放床
 const ringMap = (x: number, y: number, z: number): [number, number, number] => [x, -z, y];
 writeBinarySTL(join(printDir, "门框圈.stl"), dropToBed(meshes.get("门框圈")!.positions, ringMap), meshes.get("门框圈")!.indices);
-// 翻板：圆片面朝下放床（耳轴凸轴横躺在床面）
+// 翻板：圆片面朝下放床
 writeBinarySTL(join(printDir, "翻板.stl"), dropToBed(meshes.get("翻板")!.positions, ringMap), meshes.get("翻板")!.indices);
+// 耳轴销：横躺平放（同一根打 2 次，或切片时复制）
+writeBinarySTL(join(printDir, "耳轴销.stl"), dropToBed(meshes.get("耳轴销")!.positions), meshes.get("耳轴销")!.indices);
 // 翻盖：顶面朝下放床（铰链筒朝上）
 const lidMap = (x: number, y: number, z: number): [number, number, number] => [x, y, 310 - z];
 writeBinarySTL(join(printDir, "翻盖.stl"), dropToBed(meshes.get("翻盖")!.positions, lidMap), meshes.get("翻盖")!.indices);
@@ -405,10 +414,9 @@ const note = `牡丹鹦鹉挡风窝（双向翻板门 + 铰链翻盖）打印与
 正面入口 Ø70（中心高 48，下沿离地 13，鸟从笼底一步迈进），内装「门框圈 + 翻板」：
 - 翻板 Ø62 顶部铰链，鸟从外顶开进、从内顶开出，松手自然垂下挡风；
 - 翻板与框内孔 Ø64 之间留 1mm 边缝保证摆动，挡风靠板面遮挡而非密封；
-- 耳轴式铰链：翻板耳筒两端一体出 Ø3 凸轴（左 -20、右 +20.6），
-  门框圈两侧壁开 Ø3.4 座孔（右通孔、左盲座）。装配：翻板斜放进框孔，
-  右凸轴先穿右侧通孔探出，再整体左滑使左凸轴坐进左盲座、回正即锁住；
-  圈粘进洞口后窝体壁挡住右通孔出口，凸轴永久防脱，无需胶。
+- 耳轴铰链：耳筒通孔 Ø3.4，耳轴销 Ø3×19 为打印件 ×2：翻板斜放进框孔
+  对正耳筒，两根短销分别从圈两侧外缘通孔插入、穿座孔进耳筒，
+  两销尖在筒心会师互顶；圈粘进洞口后窝体壁挡死两端外口，销永久防脱。
 顶盖 170×160×8 全 R4 倒圆角，后沿两只铰链筒：
 - M3×10 自攻从外向内穿过铰链耳（Ø3.4 过孔）拧进盖耳筒（Ø2.6），
   盖即可向后翻开；捏前缘小舌掀开。
@@ -422,14 +430,15 @@ const note = `牡丹鹦鹉挡风窝（双向翻板门 + 铰链翻盖）打印与
 打印摆放（STL 已摆正，底面在 Z=0，均免支撑）：
 - 窝体：开口朝上原样打。
 - 门框圈：内端面朝下，圈内朝上。
-- 翻板：圆片面朝下（凸轴横躺）。
+- 翻板：圆片面朝下。
+- 耳轴销：横躺平放，同件打 2 次（或切片时复制一份）。
 - 翻盖：顶面（外观面）朝下，铰链筒朝上。
 
 外购/自备：
 - M3×10 自攻 ×2（翻盖铰链）；M4×10 自攻 ×2（门框圈固定）。头径别超过
   Ø8 / Ø10，螺丝长不够可换同径更长规格，别加垫片顶起铰链耳。
 
-装配顺序：翻板凸轴斜插装进圈 → 圈涂胶压入正面洞口（法兰贴墙面）
+装配顺序：翻板斜放进圈对正耳筒 → 两根耳轴销从圈两外侧通孔插入会师 → 圈涂胶压入正面洞口（法兰贴墙面）
 → M4×10 上对角两钉 → 翻盖对上铰链耳拧 M3×10 → 底孔坐上笼底、
 低位扎带槽绑笼底网格。
 `;
