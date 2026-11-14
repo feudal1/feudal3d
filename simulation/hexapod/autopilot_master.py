@@ -30,6 +30,7 @@ BASE7 = {
 }
 
 CHAIN_ENV = ["--step-levels", "2", "--tail-step-levels", "5",
+             "--leg-count", "6",
              "--mass-scale", ".7", "--servo-kp", "60",
              "--leg-upper", ".30", "--leg-lower", ".55",
              "--arm-gait", "--contact-gait", "--no-level-gate",
@@ -134,7 +135,7 @@ def probe_climb(logname, tag):
 
 
 def apply_probe_result(st, climb, prnd):
-    last_x = max(x for _, x in st["warm"])
+    last_x = max((x for _, x in st["warm"]), default=0.0)
     freeze_x = round(min(last_x + 0.08, climb - 0.48), 2)
     if climb >= last_x + 0.50 and freeze_x > last_x + 0.01:
         st["warm"].append([st["pending_reach"], freeze_x])
@@ -185,9 +186,10 @@ def chain_tick(st):
             "--workers", "8", "--output", f"runs/{out}",
             "--resume", f"runs/{st['last_result']}",
             "--seed", str(600000 + rnd)]
-        for f, x in st["warm"]:
-            args += ["--warm-policy", f"runs/{f}"]
-        args += ["--warm-x"] + [str(x) for _, x in st["warm"]]
+        if st["warm"]:
+            for f, x in st["warm"]:
+                args += ["--warm-policy", f"runs/{f}"]
+            args += ["--warm-x"] + [str(x) for _, x in st["warm"]]
         proc, lf = launch(args, f"r{rnd}-train.log")
         st.update(proc=proc, lf=lf, out_json=out, phase="train",
                   train_started=time.time())
@@ -232,7 +234,8 @@ def chain_tick(st):
                 "--horizontal-scale", ".75", "--pitch-limit", "1.5",
                 "--progress-weight", "6", "--mass-scale", ".7",
                 "--servo-kp", "60", "--leg-upper", ".30",
-                "--leg-lower", ".55", "--counterweight-mass", ".5",
+                "--leg-lower", ".55", "--leg-count", "6",
+                "--counterweight-mass", ".5",
                 "--trace-out", f"runs/r{prnd}reach-trace.jsonl",
                 "--tag", f"r{prnd}reach"]
         if st["warm"]:
@@ -325,6 +328,13 @@ def main():
                     break
             else:
                 log(f"warm-replace @{x}: no warm segment at that x; skipped")
+    # Optional resume-seed override: runs/chain-seed.json replaces the
+    # latest result as the CEM seed (used when switching morphologies so an
+    # incompatible latest result doesn't poison the new track).
+    seed_override = RUNS / "chain-seed.json"
+    if seed_override.exists():
+        chain["last_result"] = seed_override.name
+        log(f"chain seed override -> {seed_override.name}")
     # If the probe for this reach already ran (previous master incarnation),
     # apply its decision instead of re-probing.
     if chain["pending_reach"]:
