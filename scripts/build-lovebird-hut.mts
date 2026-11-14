@@ -164,7 +164,11 @@ function buildRing(): Manifold {
 // 圆片帽沿到 |x|≈13.6，凸轴外露悬臂只有 ~2mm 就坐进圈壁座孔，抗弯。
 function buildFlap(): Manifold {
   const parts: Manifold[] = [];
-  parts.push(cylAt(0, FLAP_Y - FLAP_T / 2, HOLE_Z - 1, [0, 1, 0], FLAP_T, FLAP_R)); // 圆片 Ø62
+  // 圆片 Ø62：顶部帽沿沿凸轴走廊开缺口（|x|<14、z>73.8 切除），
+  // 凸轴不埋在片里而是悬空跨过缺口，只与耳筒/耳板相连——轴与片分离。
+  const disc = cylAt(0, FLAP_Y - FLAP_T / 2, HOLE_Z - 1, [0, 1, 0], FLAP_T, FLAP_R)
+    .subtract(box(-14, FLAP_Y - FLAP_T, 73.8, 14, FLAP_Y + FLAP_T, 82));
+  parts.push(disc);
   parts.push(box(-8, FLAP_Y - FLAP_T / 2, HOLE_Z + 21, 8, FLAP_Y + FLAP_T / 2, HINGE_Z + 0.5)); // 顶耳板
   // 铰链筒 Ø7.6 两端削到与圆片面齐平（否则筒面比片低 2.3，圆片打印悬空）
   const barrel = cylAt(-8, HINGE_Y, HINGE_Z, [1, 0, 0], 16, 3.8)
