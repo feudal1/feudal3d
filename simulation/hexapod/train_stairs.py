@@ -744,11 +744,14 @@ class StairEnv:
             if terrain and k % 100 == 0 and k > 0:
                 # Contortion metric: sustained extreme body pitch while up on
                 # the stairs = jammed/deformed crawling that still earns
-                # progress. ~0.2 s samples; |pitch|>0.8 rad (~46 deg) counts.
+                # progress. Tail-expert region only — warm replays are frozen
+                # trajectories shared by every candidate (same constant-offset
+                # problem as stuck_seconds); counting them deadlocks CEM.
                 cur_rot = np.empty(9)
                 mujoco.mju_quat2Mat(cur_rot, self.data.qpos[self.base+3:self.base+7])
                 cur_pitch = abs(math.asin(float(np.clip(-cur_rot[6], -1, 1))))
-                if cur_pitch > .8 and float(self.data.qpos[self.base+2]) > .5:
+                if (active == len(warm_segments) and cur_pitch > .8
+                        and float(self.data.qpos[self.base+2]) > .5):
                     contort_seconds += 100 * self.model.opt.timestep
             if terrain:
                 # Pace metric: uniform stairs should cost ~equal time per
