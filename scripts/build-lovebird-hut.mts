@@ -1,4 +1,4 @@
-// 牡丹鹦鹉挡风窝（双向翻板门 + 铰链翻盖）→ Feudal3D 装配 + 分件 STL
+﻿// 牡丹鹦鹉挡风窝（双向翻板门 + 铰链翻盖）→ Feudal3D 装配 + 分件 STL
 // 窝体 170×160×165 外壳 R8 全倒圆角，壁 3 底 4；内腔 164×154，壁底交界 R6。
 // 底面开 148×138 大孔（留 3mm 平底圈边）——窝坐笼底上，鸟直接站笼底。
 // 正面入口 Ø70，装「门框圈 + 翻板」：翻板 Ø62 顶部耳轴铰链（耳筒通孔 Ø3.4，
@@ -358,7 +358,35 @@ const snapshot = {
 const out = process.argv[2] || "E:\\my_data\\feudal3d_projects\\牡丹鹦鹉挡风窝.f3d.json";
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, JSON.stringify(snapshot));
-console.log(`已写入 ${out}`);
+console.log(`已写出 ${out}`);
+
+// ========== 装配仿真（爆炸图）：各件沿装配方向拉开，打开后可手动拖回 ==========
+const explode: Record<string, [number, number, number]> = {
+  "门框圈-1": [0, -0.06, 0],        // 圈从前方压入洞口 → 向前拉 60
+  "翻板-1": [0, -0.115, 0],         // 翻板从圈孔斜放进 → 向前拉 115
+  "耳轴销-左": [0, -0.095, 0],      // 销从圈内孔侧捅入 → 悬在孔口前 95
+  "耳轴销-右": [0, -0.095, 0],
+  "翻盖-1": [0, 0, 0.07],           // 顶盖 → 向上抬 70
+  "螺丝M3-右": [0.035, 0, 0],       // 顶盖铰链 M3 → 沿轴 ±x 拉 35
+  "螺丝M3-左": [-0.035, 0, 0],
+  "螺丝M4-上": [0, -0.03, 0],       // 法兰 M4 → 向前拉 30
+  "螺丝M4-下": [0, -0.03, 0],
+};
+const exploded = {
+  ...snapshot,
+  name: "牡丹鹦鹉挡风窝·装配仿真",
+  motors: [],
+  components: components.map(c => {
+    const off = explode[c.id];
+    if (!off) return c;
+    const t = [...c.transformSI];
+    t[9] += off[0]; t[10] += off[1]; t[11] += off[2];
+    return { ...c, transformSI: t };
+  }),
+};
+const outAsm = out.replace(/\.f3d\.json$/, "-装配仿真.f3d.json");
+writeFileSync(outAsm, JSON.stringify(exploded));
+console.log(`已写出 ${outAsm}`);
 
 // ========== 分件 STL（打印方向已摆正）==========
 function dropToBed(pos: number[], map?: (x: number, y: number, z: number) => [number, number, number]) {
