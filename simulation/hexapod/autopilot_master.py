@@ -62,9 +62,15 @@ TARGET_CLIMB = 2.78
 TICK = 30
 
 
+NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
 def log(msg):
     line = f"[{time.strftime('%m-%d %H:%M:%S')}] {msg}"
-    print(line, flush=True)
+    try:
+        print(line, flush=True)
+    except Exception:
+        pass  # pythonw has no stdout
     with open(LOG, "a", encoding="utf-8") as f:
         f.write(line + "\n")
 
@@ -76,7 +82,8 @@ def external_train_procs():
            "Measure-Object | Select-Object -ExpandProperty Count")
     try:
         out = subprocess.run(["powershell", "-NoProfile", "-Command", cmd],
-                             capture_output=True, text=True, timeout=30)
+                             capture_output=True, text=True, timeout=30,
+                             creationflags=NOWIN)
         return int(out.stdout.strip() or 0)
     except Exception:
         return 0
@@ -98,7 +105,8 @@ def warm_pairs(result):
 def launch(args, logname):
     lf = open(RUNS / logname, "w", encoding="utf-8")
     proc = subprocess.Popen(args, cwd=str(ROOT), stdout=lf,
-                            stderr=subprocess.STDOUT)
+                            stderr=subprocess.STDOUT,
+                            creationflags=NOWIN)
     log(f"launched {logname} pid={proc.pid}")
     return proc, lf
 
