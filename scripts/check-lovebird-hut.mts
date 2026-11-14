@@ -74,7 +74,7 @@ try {
   }
 
   const body = solids.get("窝体-1")!, ring = solids.get("门框圈-1")!, flap = solids.get("翻板-1")!,
-    pin = solids.get("门销-1")!, lid = solids.get("翻盖-1")!;
+    lid = solids.get("翻盖-1")!;
 
   check("窝体内腔开口、入口孔与底孔贯通", () => {
     assert(probe(body, 0, -78, 48) < 0.01, "入口未贯通");
@@ -83,19 +83,19 @@ try {
     assert(probe(body, 75.5, 70.5, 1) > 0.9, "底框圈边缺失");
     assert(probe(body, -83, 0, 132) < 0.01 && probe(body, 83, 0, 132) < 0.01, "透气孔未贯通");
   });
-  check("翻板盖住洞口中心，销轴穿过铰链", () => {
+  check("翻板盖住洞口中心，耳轴凸轴就位", () => {
     assert(probe(flap, 0, -78, 47) > 0.9, "翻板未盖住洞口");
-    assert(probe(pin, 0, -78, 76) > 0.9, "销轴未就位");
+    assert(probe(flap, 0, -78, 76) > 0.9, "铰链耳筒缺失");
     assert(probe(ring, 0, -80, 48) < 0.01, "门框圈内孔被堵");
   });
-  check("销轴两端实坐圈壁孔座（防空心悬轴）", () => {
+  check("翻板两端凸轴实坐圈壁座孔（防空心悬轴）", () => {
     // 铰链高度处圈壁实体 |x|15.5..20.5：探针取墙内心 x=±18，
-    // 圈上要有孔（ring 空）、销要伸到（pin 实），缺一即悬空。
-    assert(probe(ring, 18, -78, 76) < 0.01, "右墙无销孔");
-    assert(probe(ring, -18, -78, 76) < 0.01, "左墙无销孔");
-    assert(probe(pin, 18, -78, 76) > 0.9, "销右端未入右墙孔座");
-    assert(probe(pin, -18, -78, 76) > 0.9, "销左端未入左墙孔座");
-    assert(probe(ring, 21.5, -78, 76) < 0.01, "右销孔未打穿外缘，销无法插入");
+    // 圈上要有座孔（ring 空）、凸轴要伸到（flap 实），缺一即悬空。
+    assert(probe(ring, 18, -78, 76) < 0.01, "右墙无座孔");
+    assert(probe(ring, -18, -78, 76) < 0.01, "左墙无座孔");
+    assert(probe(flap, 18, -78, 76) > 0.9, "右凸轴未入右墙座孔");
+    assert(probe(flap, -18, -78, 76) > 0.9, "左凸轴未入左墙座孔");
+    assert(probe(ring, 21.5, -78, 76) < 0.01, "右座孔未打穿外缘，装配无法穿孔");
   });
   check("关门状态零实体干涉", () => {
     const skip = (id: string) => id.startsWith("螺丝") || id.startsWith("基准面") || id.startsWith("轴心线");
@@ -145,8 +145,7 @@ try {
       assert(v > 1, "翻盖 +60° 未检测到预期干涉（扫掠可能失效）");
     } finally { moved.delete(); }
   });
-  check("销轴/螺丝全部位于孔内且不与宿主干涉", () => {
-    assert(overlap(pin, ring) < 1e-3, "销轴与门框圈干涉");
+  check("螺丝全部位于孔内且不与宿主干涉", () => {
     for (const id of ["螺丝M3-右", "螺丝M3-左"]) assert(overlap(solids.get(id)!, lid) < 1e-3, `${id} 与翻盖干涉`);
     for (const id of ["螺丝M3-右", "螺丝M3-左"]) assert(overlap(solids.get(id)!, body) < 1e-3, `${id} 与窝体干涉`);
     for (const id of ["螺丝M4-上", "螺丝M4-下"]) assert(overlap(solids.get(id)!, body) < 1e-3, `${id} 与窝体干涉`);
