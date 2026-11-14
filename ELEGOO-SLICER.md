@@ -61,7 +61,7 @@ CC 家族目录是 `ECC`；机型根档 `Elegoo Centauri Carbon.json`、喷嘴�
 3. 注册（必须，每连接一次）：订 `elegoo/<sn>/<request_id>/register_response` + `elegoo/<sn>/<client_id>/api_response` + `elegoo/<sn>/api_status`；发 `elegoo/<sn>/api_register` `{"client_id","request_id"}` → 回 `{"error":"ok"}`。client_id 形如 `0cli`+hex（≤10 字符）；每 10s 发 `{"type":"PING"}` 到 `elegoo/<sn>/<client_id>/api_request` 保活
 4. 命令：发 `elegoo/<sn>/<client_id>/api_request`，JSON-RPC 式 `{id,method,params}`，回 `api_response` 按 `id` 对
    - 1001 机器属性 / 1002 全量状态 / 1044 文件列表（`{"storage_media":"local"}`）
-   - **1020 开印**：`{storage_media:"local", filename:"x.gcode", config:{printer_check:true,...}}` —— **`storage_media` 必带**，漏了报 1021 FILE_NOT_FOUND（文件明明在）
+   - **1020 开印**：`{storage_media:"local", filename:"x.gcode", config:{printer_check:false,...}}` —— **`storage_media` 必带**，漏了报 1021 FILE_NOT_FOUND（文件明明在）；**`printer_check` 控制自动调平**：true 每次都调平约 200s（调平期间 STOP 等命令不回包），false 跳过直接用上次网格，用户要求常规关 false
    - 1021 暂停 / 1022 停止 / 1023 恢复
 5. 传 gcode：`PUT http://<ip>:80/upload`，body 原始字节，头 `Content-Range: bytes 0-N-1/N` + `X-File-Name` + `X-File-MD5` + `X-Token:<访问码>` → 回 `{"error_code":0,"offset":N-1}`
 6. 摄像头：`http://<ip>:8080` 任意路径 = MJPEG 流
@@ -72,3 +72,8 @@ CC 家族目录是 `ECC`；机型根档 `Elegoo Centauri Carbon.json`、喷嘴�
 **预设别用错**：切片时 machine/process/filament 都用 **CC2 档**（`Elegoo Centauri Carbon 2 0.4 nozzle`、`0.20mm Standard @Elegoo CC2 0.4 nozzle`、`Elegoo PLA @ECC2`），CC1 的也能切但起始 gcode 不同。工作脚本在 `%TEMP%\cc2\`（probe/start-print/ls/watch.cjs，依赖 `%TEMP%\cc2\node_modules\mqtt`，正式化再挪仓库）。
 
 **连打纪律（用户明确要求）**：多件任务**打完一件必须停**，等用户把件取走、明确说继续再开下一个——绝不在打完的打印基础上直接续打（残件还在盘上会撞喷嘴/粘新件）。watcher 完工→陪玩播报→退出；下一件用户确认后 `start-job.cjs <file>` 再开 + 重挂 watcher。
+
+**打印纪律（用户明确要求）**：
+- **大件发送前必须确认**：大文件/大件的 gcode 发给打印机开打之前，先把件名、预计时长、用料报给用户，等明确同意再上传开印。
+- **多件合盘**：能放一盘的件合并成一个打印文件（用户不想来回跑）；合盘用 `scripts/merge-stl-plate.mts` 拼 STL 后整盘切片。
+- **悬空必开支撑**：件有悬空结构时切片加 `--enable-support 1`（必要时 `--support-type tree(auto)`），别赌桥接。
