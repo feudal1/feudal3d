@@ -93,7 +93,7 @@ const primaryBtnStyle: CSSProperties = {
   color: "#fff",
 };
 
-export default function Feudal3dStepPreview(props: { onClose: () => void; initialPath?: string }) {
+export default function Feudal3dStepPreview(props: { onClose: () => void; initialPath?: string; initialFile?: File | null }) {
   const [status, setStatus] = useState<"idle" | "parsing" | "done" | "error">("idle");
   const [result, setResult] = useState<StepParseResult | null>(null);
   const [error, setError] = useState("");
@@ -125,9 +125,16 @@ export default function Feudal3dStepPreview(props: { onClose: () => void; initia
     }
   };
 
-  // ?step=<本机路径> 深链：经 chat-artifact 读盘成 File 走同一条解析链（首次打开自动加载）
+  // 首次打开自动加载：APK「打开方式」带进来的 File 优先，其次 ?step=<本机路径> 深链
+  const initialFileRef = useRef(props.initialFile ?? null);
   const initialPathRef = useRef(props.initialPath?.trim() ?? "");
   useEffect(() => {
+    const initialFile = initialFileRef.current;
+    initialFileRef.current = null;
+    if (initialFile) {
+      void openFile(initialFile);
+      return;
+    }
     const filePath = initialPathRef.current;
     if (!filePath) return;
     initialPathRef.current = "";

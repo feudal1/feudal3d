@@ -31,6 +31,7 @@ import { getFeudal3dLog, subscribeFeudal3dLog, appendFeudal3dLog, copyFeudal3dTe
 import { FEUDAL3D_VIEW_EVENT, setAgentPageState, type Feudal3dView } from "./agentPageApi";
 import { FEUDAL3D_DEMO_DOCUMENT, feudal3dDocId, feudal3dDocKey, feudal3dDocKeyFromSessionPath, feudal3dDocSessionPath, loadLastFeudal3dDocument, saveLastFeudal3dDocument, setFeudal3dDocKey } from "./feudal3dDocument";
 import { checkFeudal3dUpdate, openFeudal3dUpdateDownload, type Feudal3dUpdate } from "./feudal3dUpdateCheck";
+import { installStepIntentHandler } from "./feudal3dStepIntent";
 import { claimFeudal3dOpenPending, leaveFeudal3dOpenWindow, openSessionProjectSig, saveFeudal3dOpenSession, touchFeudal3dOpenWindow, type Feudal3dLiveWindow, type Feudal3dOpenSession } from "./feudal3dOpenSession";
 import { consumeFreshWindowFlag, getInstanceId, openAnotherFeudal3dWindow } from "./instanceScope";
 import { Feudal3dMenuItems, sharedClipboardOverflowItems, sharedMeasureOverflowItem, sharedPurchasedOverflowItem, sharedRecentOverflowItem, sharedRefSitesOverflowItem, sharedRevealFolderOverflowItem, sharedSketchTo3dOverflowItem, sharedWindowOverflowItems } from "./feudal3dSharedMenu";
@@ -127,7 +128,9 @@ const initialState: Feudal3dState = {
   sketchSelCount: 0,
   sketchLineSelCount: 0,
   measureCount: 0,
-  measureDistance: null,
+  measureKind: null,
+  measureValue: null,
+  measureError: null,
   moveMode: false,
   moveSnapHasBase: false,
   moveSnapActive: false,
@@ -1045,10 +1048,14 @@ function modeHint(st: Feudal3dState): string {
     return "已选中特征：点模型上的橙色尺寸标注修改数值";
   }
   if (st.mode === "measure") {
-    if (st.measureCount < 2) return "测量：点选两个平面，显示沿法向的垂直距离；点空白退出";
-    return st.measureDistance == null
-      ? "两个面不平行，无法测垂直距离；再点一个面重新开始，或点空白退出"
-      : `垂直距离 ${st.measureDistance.toFixed(1)} mm；再点一个面重新开始，或点空白退出`;
+    const kindLabel = st.measureKind === "diameter" ? "直径 ⌀" : st.measureKind === "axisGap" ? "中心距" : st.measureKind === "axisPlane" ? "轴面距" : "垂直距离";
+    if (st.measureValue != null) {
+      return st.measureCount < 2
+        ? `${kindLabel} ${st.measureValue.toFixed(1)} mm；再点一个面量距离，或点空白退出`
+        : `${kindLabel} ${st.measureValue.toFixed(1)} mm；再点一个面重新开始，或点空白退出`;
+    }
+    if (st.measureError) return `${st.measureError}；再点一个面重新开始，或点空白退出`;
+    return "测量：点平面或圆柱面。单点圆柱面显示直径，两个面量距离；点空白退出";
   }
   if (st.mode === "edgeFillet") {
     return st.edgeFilletPicked
@@ -1251,6 +1258,16 @@ export default function Feudal3dPage() {
   /** ?step=<本机STEP路径> 深链：打开页面直接进 STEP 预览并自动加载该文件（下载后用 Feudal3D 打开） */
   const [stepLink] = useState(() => new URLSearchParams(window.location.search).get("step")?.trim() ?? "");
   const [showStep, setShowStep] = useState(!!stepLink);
+  /** APK 里「打开方式 → Feudal3D」带进来的 STEP 文件；seq 让同预览中再来新文件能重载 */
+  const [stepIntent, setStepIntent] = useState<{ file: File; seq: number } | null>(null);
+  useEffect(
+    () =>
+      installStepIntentHandler((file) => {
+        setStepIntent((s) => ({ file, seq: (s?.seq ?? 0) + 1 }));
+        setShowStep(true);
+      }),
+    [],
+  );
   const [shotActive, setShotActive] = useState(false);
   /** 右侧模型参考面板（懒石网可内嵌，其它站右半屏打开） */
   const [refPanelOpen, setRefPanelOpen] = useState(initialPanelOpen);
@@ -2672,7 +2689,7 @@ export default function Feudal3dPage() {
                       sharedMeasureOverflowItem({
                         on: st.mode === "measure",
                         labelOn: "测量 ✓",
-                        title: "点选两个平面，测量垂直距离（快捷键 K，再按退出）",
+                        title: "点平面或圆柱面：圆柱面直接显示直径，两个面量距离（快捷键 K，再按退出）",
                         onToggle: () => eng()?.enterMeasure(),
                       }),
                     ]}
@@ -3348,13 +3365,13 @@ export default function Feudal3dPage() {
       {st.mode === "measure" ? (
         <div style={bottomBarStyle}>
           <span>
-            {st.measureCount === 0
-              ? "点选第一个平面"
-              : st.measureCount === 1
-                ? "已选 1 个面，再点选第二个平面"
-                : st.measureDistance == null
-                  ? "两个面不平行"
-                  : `垂直距离 ${st.measureDistance.toFixed(1)} mm`}
+            {st.measureValue != null
+              ? `${st.measureKind === "diameter" ? "直径 ⌀" : st.measureKind === "axisGap" ? "中心距" : st.measureKind === "axisPlane" ? "轴面距" : "垂直距离"} ${st.measureValue.toFixed(1)} mm${st.measureCount === 1 ? "，再点面量距离" : ""}`
+              : st.measureError
+                ? st.measureError
+                : st.measureCount === 0
+                  ? "点选平面或圆柱面（圆柱面显示直径）"
+                  : "已选 1 个面，再点选第二个面"}
           </span>
           <button type="button" style={btnStyle} onClick={() => eng()?.exitMeasure()}>
             完成
@@ -3409,7 +3426,17 @@ export default function Feudal3dPage() {
         <Feudal3dDrawingPanel engine={engineRef.current} onClose={() => setShowDrawing(false)} />
       ) : null}
       {showLog ? <Feudal3dLogView onClose={() => setShowLog(false)} /> : null}
-      {showStep ? <Feudal3dStepPreview initialPath={stepLink} onClose={() => setShowStep(false)} /> : null}
+      {showStep ? (
+        <Feudal3dStepPreview
+          key={stepIntent?.seq ?? 0}
+          initialPath={stepLink}
+          initialFile={stepIntent?.file ?? null}
+          onClose={() => {
+            setStepIntent(null);
+            setShowStep(false);
+          }}
+        />
+      ) : null}
       {shotActive ? (
         <Feudal3dRegionScreenshot
           partName={st.partName || undefined}
