@@ -79,12 +79,21 @@ def _toast(title, text):
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
-def notify(title, text):
+def _latest_reach_video():
+    vids = sorted((ROOT / "runs").glob("*-reach.mp4"),
+                  key=lambda p: p.stat().st_mtime)
+    return str(vids[-1]) if vids else None
+
+
+def notify(title, text, path=None):
     """Primary: taskbar notice queue via chat-proxy. Fallback: toast."""
     body = f"【{title}】{text}".replace("\n", " / ")[:200]
+    payload = {"text": body}
+    if path:
+        payload["path"] = path
     try:
         req = urllib.request.Request(
-            TASKBAR_API, data=json.dumps({"text": body}).encode("utf-8"),
+            TASKBAR_API, data=json.dumps(payload).encode("utf-8"),
             headers={"Content-Type": "application/json"}, method="POST")
         urllib.request.urlopen(req, timeout=5).read()
         return
@@ -134,7 +143,14 @@ def main():
                             text = fmt(m)
                             if snap and "CHAIN" not in line:
                                 text += f"\n\n{snap}"
-                            notify(TITLE, text)
+                            # Round-done and checkpoint events carry the
+                            # newest reach video so the taskbar entry can
+                            # open it directly.
+                            vpath = None
+                            if re.search(r"chain r\d+ done", line) \
+                                    or "CHECKPOINT" in line:
+                                vpath = _latest_reach_video()
+                            notify(TITLE, text, vpath)
                             break
         except FileNotFoundError:
             pass
