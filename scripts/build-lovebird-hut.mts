@@ -309,18 +309,24 @@ const components = [
 ];
 
 // —— 铰链配合（记录意图；单转轴不成四杆，求解器自动忽略）+ 电机仿真 ——
-// ========== 装配仿真：门组相关件在右侧 150mm 摆一套沿安装方向拉开的实例 ==========
-// 同件多实例共享 parts 网格；主体保持装配态，爆炸组可拖动回看装配顺序。
+// ========== 装配仿真：门组拆成可切换的两组——装配态（显示）/ 爆炸态（隐藏） ==========
+// 爆炸态是门组四件的副本，各自沿安装方向拉开；在组件列表里
+// 隐藏「门组·装配态」+ 显示「门组·爆炸态」即切换查看爆炸分解。
+const asmGroup = { id: "门组·装配态", parentId: "", name: "门组·装配态", path: "feudal3d:assembly:门组·装配态", configuration, assembly: true, suppressed: false, hidden: false, fixed: false, transformSI: tId };
+const expGroup = { id: "门组·爆炸态", parentId: "", name: "门组·爆炸态", path: "feudal3d:assembly:门组·爆炸态", configuration, assembly: true, suppressed: false, hidden: true, fixed: false, transformSI: tId };
+components.push(asmGroup, expGroup);
+const doorIds = new Set(["门框圈-1", "翻板-1", "耳轴销-左", "耳轴销-右"]);
+for (const c of components) if (doorIds.has(c.id)) c.parentId = "门组·装配态";
 for (const [srcId, newId, dy] of [
-  ["门框圈-1", "门框圈·装配", 0],
-  ["翻板-1", "翻板·装配", -0.055],
-  ["耳轴销-左", "耳轴销·装配1", -0.035],
-  ["耳轴销-右", "耳轴销·装配2", -0.035],
+  ["门框圈-1", "门框圈·爆炸", 0],
+  ["翻板-1", "翻板·爆炸", -0.055],
+  ["耳轴销-左", "耳轴销·爆炸1", -0.035],
+  ["耳轴销-右", "耳轴销·爆炸2", -0.035],
 ] as [string, string, number][]) {
   const src = components.find(c => c.id === srcId)!;
   const t = [...src.transformSI];
-  t[9] += 0.15; t[10] += dy;
-  components.push({ ...src, id: newId, name: newId, transformSI: t, fixed: false });
+  t[10] += dy;
+  components.push({ ...src, id: newId, name: newId, parentId: "门组·爆炸态", transformSI: t, fixed: false });
 }
 
 const refEnt = (componentId: string, x: number, y: number) => ({ componentId, type: "reference", parametersSI: [x / 1000, y / 1000], parametersFrame: "local" });

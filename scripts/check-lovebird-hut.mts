@@ -53,6 +53,7 @@ const meshes = new Map<string, EvaluatedBody>();
 const solids = new Map<string, Manifold>();
 try {
   for (const component of snapshot.components) {
+    if (component.assembly) continue;
     const bodies: NativeBody[] = snapshot.parts[`${component.path}|${component.configuration}`].nativeBodies;
     for (const body of bodies) {
       const mesh = evaluateNativeBody(kernel, body);
