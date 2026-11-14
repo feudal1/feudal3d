@@ -5673,6 +5673,11 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
                 ghost: { active: ghostIds().length > 0 && ghostIds().every(id => ghost.has(id)), disabled: !ghostIds().length, onToggle: () => toggleGhostSelected() },
                 ghostClear: ghost.size ? { onClear: () => { setGhost(new Set()); setMessage("已恢复全部实体"); } } : undefined,
               }),
+              { id: "pose-save", section: "快照", label: "保存位姿快照", title: "把当前所有零件的位姿存成命名快照，随项目文件保存", disabled: !snapshot || busy, run: () => { const name = window.prompt("快照名称", `快照 ${(snapshot?.snapshots?.length ?? 0) + 1}`)?.trim(); if (name) savePoseSnapshot(name); } },
+              ...(snapshot?.snapshots ?? []).flatMap(s => [
+                { id: `pose-open-${s.id}`, section: "快照", label: `▶ ${s.name}`, title: "把快照里存了位姿的零件恢复到保存位置", disabled: busy, run: () => { void applyPoseSnapshot(s.id); } },
+                { id: `pose-del-${s.id}`, section: "快照", label: `删除「${s.name}」`, disabled: busy, run: () => deletePoseSnapshot(s.id) },
+              ]),
               sharedShotOverflowItem({ section: "视图", onShot: () => setAsmShot(true) }),
               { id: "reference", section: "视图", label: referenceState.open ? "关闭参考窗口" : "参考窗口", title: "右上角参考图/参考模型的查看窗；装配页里缩略卡收进这个菜单，手柄三杠 / Start 同样开关", disabled: !referenceState.available, primary: referenceState.open, run: () => window.dispatchEvent(new Event(FEUDAL3D_REFERENCE_OPEN_EVENT)) },
               sharedRefSitesOverflowItem({
