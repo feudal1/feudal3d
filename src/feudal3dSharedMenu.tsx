@@ -7,6 +7,7 @@
 import { Fragment, useState, type CSSProperties } from "react";
 import type { Feudal3dOverflowItem } from "./feudal3dOverflowMenu";
 import { anotherFeudal3dWindowUrl } from "./instanceScope";
+import { isLocalOnlyProjectPath } from "./feudal3dLocalStore";
 import { feudal3dWindowMenuLabel, type Feudal3dLiveWindow } from "./feudal3dOpenSession";
 import { MODEL_REF_SITES, type ModelRefSite } from "./Feudal3dReferencePanel";
 import { FEUDAL3D_OPEN_VIEWS } from "./Feudal3dViewOrientation";
@@ -158,6 +159,31 @@ export function sharedRecentOverflowItem(o: {
     title: o.title ?? "打开最近打开过的 .f3d.json，以及项目目录里的文件",
     disabled: o.disabled,
     run: o.onRecent,
+  };
+}
+
+/** 在系统文件管理器里打开项目文件所在文件夹（两页同一个动作；browser-feudal3d/ 虚拟路径没磁盘文件，禁用）。 */
+export function sharedRevealFolderOverflowItem(o: {
+  filePath: string;
+  onReveal: () => void;
+  disabled?: boolean;
+  keepOpen?: boolean;
+  section?: string;
+}): SharedItem {
+  const path = o.filePath.trim();
+  const local = isLocalOnlyProjectPath(path);
+  return {
+    id: "reveal-folder",
+    section: o.section,
+    label: "打开所在文件夹",
+    title: !path
+      ? "还没有项目文件路径，先保存或打开项目"
+      : local
+        ? "本地项目存在应用内部，没有磁盘文件夹"
+        : `${path}；在系统文件管理器里打开它所在的文件夹并选中`,
+    disabled: o.disabled || !path || local,
+    keepOpen: o.keepOpen,
+    run: o.onReveal,
   };
 }
 

@@ -802,3 +802,25 @@ export async function writeAndOpenFeudal3dDxfs(
   }
   return { dir: data.dir || dir, paths: Array.isArray(data.paths) ? data.paths : paths };
 }
+
+/** 在系统文件管理器里打开项目文件所在文件夹（存在时顺带选中文件）。手机/浏览器本地项目没有磁盘文件夹。 */
+export async function revealFeudal3dProjectFolder(filePath = getFeudal3dProjectFilePath()): Promise<void> {
+  const p = filePath.trim();
+  if (!p) throw new Error("还没有项目文件路径，先保存或打开项目");
+  if (isLocalOnlyProjectPath(p)) throw new Error("本地项目存在应用内部，没有磁盘文件夹");
+  const api = getElectronApi();
+  if (api?.openPath) {
+    const err = await api.openPath(feudal3dProjectDir(p));
+    if (err) throw new Error(`打不开文件夹：${err}`);
+    return;
+  }
+  const res = await fetchChatApi("/api/feudal3d-reveal", {
+    method: "POST",
+    headers: { "Content-Type": "application/json; charset=utf-8" },
+    body: JSON.stringify({ path: p }),
+  });
+  const data = (await res.json()) as { success?: boolean; message?: string };
+  if (!res.ok || !data.success) {
+    throw new Error(data.message || `打不开文件夹 HTTP ${res.status}`);
+  }
+}

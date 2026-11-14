@@ -21,7 +21,7 @@ import { loopHighlightGeometry, operationHighlightGeometry, partialFeatureGeomet
 import { copyFeudal3dText, feudal3dPartNameOf } from "./feudal3dLog";
 import { getElectronApi } from "./electronApi";
 import { getChatProxyDefaultOrigin, isCapacitorNative } from "./chatProxyUrl";
-import { fetchFeudal3dProjectSize, getFeudal3dProjectFilePath, noteFeudal3dFileStat, notePublishedProject, projectPathKey, publishOpenFeudal3dProject, readFeudal3dProjectText, resolveOpenedFeudal3dProjectPath, savePastedFeudal3dProject, setFeudal3dProjectFilePath, writeOpenFeudal3dProject } from "./feudal3dProjectFile";
+import { fetchFeudal3dProjectSize, getFeudal3dProjectFilePath, noteFeudal3dFileStat, notePublishedProject, projectPathKey, publishOpenFeudal3dProject, readFeudal3dProjectText, resolveOpenedFeudal3dProjectPath, revealFeudal3dProjectFolder, savePastedFeudal3dProject, setFeudal3dProjectFilePath, writeOpenFeudal3dProject } from "./feudal3dProjectFile";
 import type { InterferenceCheckResult, InterferenceMesh, TravelRangeResult } from "./feudal3dSolidKernel";
 import Feudal3dPurchasedPanel, { normalizePurchased, type PurchasedItem } from "./Feudal3dPurchasedPanel";
 import { partsFromAssembly, saveFeudal3dOpenSession, type Feudal3dLiveWindow, type Feudal3dOpenSession } from "./feudal3dOpenSession";
@@ -31,7 +31,7 @@ import Feudal3dRegionScreenshot from "./Feudal3dRegionScreenshot";
 import { openRefSitePopup } from "./Feudal3dReferencePanel";
 import { registerScreenshotRegionPicker } from "./feudal3dScreenshotPicker";
 import { feudal3dPartWindowUrl, getInstanceId, openAnotherFeudal3dWindow } from "./instanceScope";
-import { sharedClipboardOverflowItems, sharedMeasureOverflowItem, sharedPurchasedOverflowItem, sharedRecentOverflowItem, sharedRefSitesOverflowItem, sharedShotOverflowItem, sharedSketchTo3dOverflowItem, sharedViewOverflowItems, sharedWindowOverflowItems } from "./feudal3dSharedMenu";
+import { sharedClipboardOverflowItems, sharedMeasureOverflowItem, sharedPurchasedOverflowItem, sharedRecentOverflowItem, sharedRefSitesOverflowItem, sharedRevealFolderOverflowItem, sharedShotOverflowItem, sharedSketchTo3dOverflowItem, sharedViewOverflowItems, sharedWindowOverflowItems } from "./feudal3dSharedMenu";
 import {cardStyle,hintChipStyle,miniBtnStyle,miniDangerBtnStyle,miniPrimaryBtnStyle,msgStyle,treeItemNameStyle,treeItemSelectedStyle,treeItemStyle,treeItemTypeStyle,treeListStyle,treePanelStyle,treeTabBtnStyle,treeTabRowStyle,popupMenuStyle,popupMenuItemStyle,popupMenuPrimaryItemStyle,popupMenuSectionStyle} from "./feudal3dPanelStyles";
 import { claimFeudal3dGamepad, FEUDAL3D_GAMEPAD_HINT, Feudal3dGamepadCrosshair, Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, feudal3dAimClient, feudal3dAimNdc, feudal3dGamepadTyping, handleFeudal3dGamepadMenu, readFeudal3dGamepad, registerFeudal3dGamepadBack, registerFeudal3dGamepadMenu, stepFeudal3dPointer, type Feudal3dGamepadMenuAction } from "./feudal3dGamepad";
 import { assemblyAxisProbe, hingeAxisMoves, rigidDeltaMoves, solvePlanarHinges, type AssemblyAxisChannel } from "./feudal3dHinge";
@@ -3462,6 +3462,11 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     const own = getFeudal3dProjectFilePath() || projectFilePath;
     return !!own && !!path && path !== "feudal3d:last" && projectPathKey(path) === projectPathKey(own);
   }
+  function revealProjectFolder() {
+    void revealFeudal3dProjectFolder(projectFilePath)
+      .then(() => setMessage("已在文件管理器里打开项目文件夹"))
+      .catch((err) => setMessage(`打不开项目文件夹：${err instanceof Error ? err.message : String(err)}`));
+  }
   function openWindowRow(row: Feudal3dLiveWindow) {
     if (row.instance === selfInstance) return;
     if (sameOpenDoc(row.path)) {
@@ -5563,6 +5568,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
               { id: "capture", section: "项目", label: busy ? "读取中…" : "读取 SW 装配", disabled: busy, run: () => { void capture(); } },
               { id: "open", section: "项目", label: "打开项目", disabled: busy, run: () => { void openProjectFromDisk(); } },
               sharedRecentOverflowItem({ section: "项目", disabled: busy, onRecent: () => setRecentOpen(true) }),
+              sharedRevealFolderOverflowItem({ section: "项目", filePath: projectFilePath, disabled: busy, onReveal: revealProjectFolder }),
               ...sharedWindowOverflowItems({
                 windows: otherWindows,
                 selfInstance,

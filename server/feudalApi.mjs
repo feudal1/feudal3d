@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync, promises as fs } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1276,6 +1276,48 @@ export async function handleFeudal3dApi(req, res) {
           }
         }
         json(res, 200, { success: true, dir, paths, opened: toOpen });
+      } catch (err) {
+        json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
+      }
+      return true;
+    }
+    if (feudal3dPath === "/api/feudal3d-reveal" && req.method === "POST") {
+      try {
+        const body = await readJsonBody(req);
+        const target = String(body?.path ?? "").trim();
+        if (!target || !path.isAbsolute(target)) {
+          json(res, 400, { success: false, message: "path 需为绝对路径" });
+          return true;
+        }
+        const resolved = path.resolve(target);
+        let st = null;
+        try { st = await fs.stat(resolved); } catch { /* 目标可能刚被删掉 */ }
+        const parentDir = path.dirname(resolved);
+        if (!st) {
+          try {
+            await fs.stat(parentDir);
+          } catch {
+            json(res, 404, { success: false, message: `路径不存在：${resolved}` });
+            return true;
+          }
+        }
+        const isFile = !!st?.isFile();
+        // 文件存在就选中它；是目录/已不存在则打开对应目录
+        const reveal = isFile ? resolved : (st ? resolved : parentDir);
+        let cmd = "xdg-open";
+        let args = [isFile ? parentDir : reveal];
+        if (process.platform === "win32") {
+          cmd = "explorer.exe";
+          // explorer 选中文件成功也返回非零码，不能拿退出码判断成败，spawn 完直接放行
+          args = isFile ? [`/select,${resolved}`] : [resolved];
+        } else if (process.platform === "darwin") {
+          cmd = "open";
+          args = isFile ? ["-R", resolved] : [resolved];
+        }
+        const child = spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true });
+        child.on("error", () => { /* 文件管理器不可用时静默 */ });
+        child.unref();
+        json(res, 200, { success: true, revealed: resolved });
       } catch (err) {
         json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
       }

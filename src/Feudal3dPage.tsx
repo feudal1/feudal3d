@@ -33,7 +33,7 @@ import { FEUDAL3D_DEMO_DOCUMENT, feudal3dDocId, feudal3dDocKey, feudal3dDocKeyFr
 import { checkFeudal3dUpdate, openFeudal3dUpdateDownload, type Feudal3dUpdate } from "./feudal3dUpdateCheck";
 import { claimFeudal3dOpenPending, leaveFeudal3dOpenWindow, openSessionProjectSig, saveFeudal3dOpenSession, touchFeudal3dOpenWindow, type Feudal3dLiveWindow, type Feudal3dOpenSession } from "./feudal3dOpenSession";
 import { consumeFreshWindowFlag, getInstanceId, openAnotherFeudal3dWindow } from "./instanceScope";
-import { Feudal3dMenuItems, sharedClipboardOverflowItems, sharedMeasureOverflowItem, sharedPurchasedOverflowItem, sharedRecentOverflowItem, sharedRefSitesOverflowItem, sharedSketchTo3dOverflowItem, sharedWindowOverflowItems } from "./feudal3dSharedMenu";
+import { Feudal3dMenuItems, sharedClipboardOverflowItems, sharedMeasureOverflowItem, sharedPurchasedOverflowItem, sharedRecentOverflowItem, sharedRefSitesOverflowItem, sharedRevealFolderOverflowItem, sharedSketchTo3dOverflowItem, sharedWindowOverflowItems } from "./feudal3dSharedMenu";
 import { reconstructBody, type SourceMesh } from "./feudal3dNative";
 import { onDocChanged } from "./docBus";
 import { sheetKFactor } from "./feudal3dSheet";
@@ -59,7 +59,7 @@ import {
   thumbnailFromProject,
   type Feudal3dClipboardProject,
 } from "./feudal3dClipboard";
-import { adoptLegacyFeudal3dProjectPath, getFeudal3dProjectFilePath, isSelfProjectMtime, noteFeudal3dFileStat, notedProjectMtime, projectPathKey, readFeudal3dProjectText, savePastedFeudal3dProject, setFeudal3dProjectFilePath } from "./feudal3dProjectFile";
+import { adoptLegacyFeudal3dProjectPath, getFeudal3dProjectFilePath, isSelfProjectMtime, noteFeudal3dFileStat, notedProjectMtime, projectPathKey, readFeudal3dProjectText, revealFeudal3dProjectFolder, savePastedFeudal3dProject, setFeudal3dProjectFilePath } from "./feudal3dProjectFile";
 
 /**
  * Feudal3D：自研三维建模页（面向平板触摸操作）。
@@ -2694,6 +2694,15 @@ export default function Feudal3dPage() {
                       sharedRecentOverflowItem({
                         title: "打开最近打开过的 Feudal3D 项目",
                         onRecent: () => { setCaptureAssembly(false); setRecentOnAssembly(true); setAssemblyOpen(true); },
+                      }),
+                      sharedRevealFolderOverflowItem({
+                        filePath: getFeudal3dProjectFilePath(),
+                        keepOpen: true,
+                        onReveal: () => {
+                          void revealFeudal3dProjectFolder()
+                            .then(() => setClipNote("已在文件管理器里打开项目文件夹"))
+                            .catch((err) => setClipNote(`打不开项目文件夹：${err instanceof Error ? err.message : String(err)}`));
+                        },
                       }),
                       ...sharedWindowOverflowItems({
                         windows: listedWindows,
