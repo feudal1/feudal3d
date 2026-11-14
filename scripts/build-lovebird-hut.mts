@@ -309,6 +309,20 @@ const components = [
 ];
 
 // —— 铰链配合（记录意图；单转轴不成四杆，求解器自动忽略）+ 电机仿真 ——
+// ========== 装配仿真：门组相关件在右侧 150mm 摆一套沿安装方向拉开的实例 ==========
+// 同件多实例共享 parts 网格；主体保持装配态，爆炸组可拖动回看装配顺序。
+for (const [srcId, newId, dy] of [
+  ["门框圈-1", "门框圈·装配", 0],
+  ["翻板-1", "翻板·装配", -0.055],
+  ["耳轴销-左", "耳轴销·装配1", -0.035],
+  ["耳轴销-右", "耳轴销·装配2", -0.035],
+] as [string, string, number][]) {
+  const src = components.find(c => c.id === srcId)!;
+  const t = [...src.transformSI];
+  t[9] += 0.15; t[10] += dy;
+  components.push({ ...src, id: newId, name: newId, transformSI: t, fixed: false });
+}
+
 const refEnt = (componentId: string, x: number, y: number) => ({ componentId, type: "reference", parametersSI: [x / 1000, y / 1000], parametersFrame: "local" });
 const mates = [
   { id: "@mate/翻板铰链", scope: "", name: "翻板铰链", type: "feudal3dHINGE", alignment: "swMateAlignALIGNED", suppressed: false,
@@ -359,34 +373,6 @@ const out = process.argv[2] || "E:\\my_data\\feudal3d_projects\\牡丹鹦鹉挡�
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, JSON.stringify(snapshot));
 console.log(`已写出 ${out}`);
-
-// ========== 装配仿真（爆炸图）：各件沿装配方向拉开，打开后可手动拖回 ==========
-const explode: Record<string, [number, number, number]> = {
-  "门框圈-1": [0, -0.06, 0],        // 圈从前方压入洞口 → 向前拉 60
-  "翻板-1": [0, -0.115, 0],         // 翻板从圈孔斜放进 → 向前拉 115
-  "耳轴销-左": [0, -0.095, 0],      // 销从圈内孔侧捅入 → 悬在孔口前 95
-  "耳轴销-右": [0, -0.095, 0],
-  "翻盖-1": [0, 0, 0.07],           // 顶盖 → 向上抬 70
-  "螺丝M3-右": [0.035, 0, 0],       // 顶盖铰链 M3 → 沿轴 ±x 拉 35
-  "螺丝M3-左": [-0.035, 0, 0],
-  "螺丝M4-上": [0, -0.03, 0],       // 法兰 M4 → 向前拉 30
-  "螺丝M4-下": [0, -0.03, 0],
-};
-const exploded = {
-  ...snapshot,
-  name: "牡丹鹦鹉挡风窝·装配仿真",
-  motors: [],
-  components: components.map(c => {
-    const off = explode[c.id];
-    if (!off) return c;
-    const t = [...c.transformSI];
-    t[9] += off[0]; t[10] += off[1]; t[11] += off[2];
-    return { ...c, transformSI: t };
-  }),
-};
-const outAsm = out.replace(/\.f3d\.json$/, "-装配仿真.f3d.json");
-writeFileSync(outAsm, JSON.stringify(exploded));
-console.log(`已写出 ${outAsm}`);
 
 // ========== 分件 STL（打印方向已摆正）==========
 function dropToBed(pos: number[], map?: (x: number, y: number, z: number) => [number, number, number]) {
