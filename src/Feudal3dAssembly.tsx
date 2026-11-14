@@ -51,6 +51,8 @@ export type AssemblySnapshot = {
   components: Component[]; mates: Mate[]; warnings: string[];
   /** 电机：零件绑在一个旋转变量（度）上 */
   motors?: AssemblyMotor[];
+  /** 位姿快照：按 componentId 存 transformSI，开启即恢复那批件的位姿 */
+  snapshots?: { id: string; name: string; poses: Record<string, number[]> }[];
   /** 外购件清单：不进三维模型，随项目文件保存 */
   purchased?: PurchasedItem[];
   /** 可审计的装配接口重叠规则；未声明的体积相交仍视为干涉 */
@@ -4082,6 +4084,13 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       { id: "motor-run", label: motorPlaying ? "停止电机仿真" : "运行电机仿真", group: "电机", disabled: !(snapshot?.motors?.length ?? 0), run: () => { if (motorPlaying) stopMotorSim(); else startMotorSim(); } },
       { id: "motor-collide", label: motorCollide ? "碰撞检测：开" : "碰撞检测：关", group: "电机", disabled: !(snapshot?.motors?.length ?? 0), run: () => { const next = !motorCollide; setMotorCollide(next); if (next) void measureMotorRanges(); else { motorPhysLimits.current.clear(); setMessage("碰撞检测已关闭，电机自由旋转（可能穿模）"); } } },
     ];
+    actions.push({ id: "pose-save", label: "保存位姿快照", group: "项目", disabled: !snapshot || busy, run: () => { const name = window.prompt("快照名称", `快照 ${(snapshot?.snapshots?.length ?? 0) + 1}`)?.trim(); if (name) savePoseSnapshot(name); } });
+    for (const s of snapshot?.snapshots ?? []) {
+      actions.push(
+        { id: `pose-open-${s.id}`, label: `▶ ${s.name}`, group: "快照", disabled: busy, run: () => { void applyPoseSnapshot(s.id); } },
+        { id: `pose-del-${s.id}`, label: `删除「${s.name}」`, group: "快照", disabled: busy, run: () => deletePoseSnapshot(s.id) },
+      );
+    }
     if (measurePlanes) {
       actions.push({ id: "measure-lines", label: measurePickLines ? "关闭选线" : "开启选线", group: "配合", run: () => { setMeasurePickLines(on => { const next = !on; setMessage(next ? "选线已开：点模型会选最近的边线" : "选线已关：点模型会选面，圆柱面显示直径"); return next; }); } });
       actions.push({ id: "measure-clear", label: "清空测量", group: "配合", disabled: measureItems.length === 0, run: () => { setMeasureItems([]); setMessage(measurePickLines ? "已清空，请点边线" : "已清空，请点平面或圆柱面"); } });
@@ -4397,6 +4406,40 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     setSnapshot(next);
     schedulePurchasedFlush();
     return true;
+  }
+  function savePoseSnapshot(name: string) {
+    const cur = snapshotRef.current;
+    if (!cur) { setMessage("先打开项目再存快照"); return; }
+    const poses = Object.fromEntries(cur.components.filter(c => !c.assembly && c.transformSI).map(c => [c.id, c.transformSI!.slice()]));
+    const entry = { id: `pose-${Date.now().toString(36)}`, name, poses };
+    const next: AssemblySnapshot = { ...cur, snapshots: [...(cur.snapshots ?? []).filter(s => s.name !== name), entry] };
+    remember(cur);
+    snapshotRef.current = next;
+    setSnapshot(next);
+    void save(next);
+    setMessage(`已存快照「${name}」（${Object.keys(poses).length} 件位姿）`);
+  }
+  async function applyPoseSnapshot(id: string) {
+    const cur = snapshotRef.current;
+    const snap = cur?.snapshots?.find(s => s.id === id);
+    if (!cur || !snap) return;
+    const next: AssemblySnapshot = {
+      ...cur,
+      components: cur.components.map(c => snap.poses[c.id] ? { ...c, transformSI: snap.poses[c.id].slice() } : c),
+    };
+    try { validate(next); } catch (e) { setMessage(String(e)); return; }
+    await accept(next);
+    setMessage(`已切到快照「${snap.name}」`);
+  }
+  function deletePoseSnapshot(id: string) {
+    const cur = snapshotRef.current;
+    if (!cur) return;
+    const next: AssemblySnapshot = { ...cur, snapshots: (cur.snapshots ?? []).filter(s => s.id !== id) };
+    remember(cur);
+    snapshotRef.current = next;
+    setSnapshot(next);
+    void save(next);
+    setMessage("已删除快照");
   }
   function schedulePurchasedFlush() {
     purchasedDirty.current = true;

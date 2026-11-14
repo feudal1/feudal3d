@@ -342,6 +342,13 @@ for (const [name, rc] of Object.entries(refColors)) {
   parts[`feudal3d:${name}|默认`] = { nativeBodies: [{ ...body, evaluated }] };
 }
 
+// 位姿快照：查看器「快照」菜单一键切换门组装配/爆炸显示（只动这四个件）
+const doorIds = ["门框圈-1", "翻板-1", "耳轴销-左", "耳轴销-右"];
+const poseOf = (dyById: Record<string, number>) => Object.fromEntries(doorIds.map(id => {
+  const c = components.find(c => c.id === id)!;
+  const t = [...c.transformSI]; t[10] += dyById[id] ?? 0;
+  return [id, t];
+}));
 const snapshot = {
   format: "feudal3d-assembly-2",
   name: "牡丹鹦鹉挡风窝",
@@ -353,34 +360,16 @@ const snapshot = {
   motors,
   warnings: [],
   parts,
+  snapshots: [
+    { id: "pose-assembled", name: "装配态", poses: poseOf({}) },
+    { id: "pose-exploded", name: "门组爆炸分解", poses: poseOf({ "翻板-1": -0.055, "耳轴销-左": -0.035, "耳轴销-右": -0.035 }) },
+  ],
 };
 
 const out = process.argv[2] || "E:\\my_data\\feudal3d_projects\\牡丹鹦鹉挡风窝.f3d.json";
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, JSON.stringify(snapshot));
 console.log(`已写出 ${out}`);
-
-// ========== 装配仿真快照：单独小文件，只装门组四件的爆开位姿 ==========
-// 圈为锚（原位），翻板/双销沿插入方向（圈内孔侧）拉开，打开即看装配顺序。
-const asmOffsets: Record<string, number> = { "翻板-1": -0.055, "耳轴销-左": -0.035, "耳轴销-右": -0.035 };
-const asmComponents = ["门框圈-1", "翻板-1", "耳轴销-左", "耳轴销-右"].map(id => {
-  const c = components.find(c => c.id === id)!;
-  const dy = asmOffsets[id] ?? 0;
-  if (!dy) return { ...c };
-  const t = [...c.transformSI]; t[10] += dy;
-  return { ...c, transformSI: t };
-});
-const asmSnapshot = {
-  ...snapshot,
-  name: "牡丹鹦鹉挡风窝·装配仿真",
-  components: asmComponents,
-  mates: [],
-  motors: snapshot.motors.filter((m: { componentId: string }) => m.componentId === "翻板-1"),
-  parts: Object.fromEntries(Object.entries(snapshot.parts).filter(([k]) => /门框圈|翻板|耳轴销/.test(k))),
-};
-const outAsm = out.replace(/\.f3d\.json$/, "-装配仿真.f3d.json");
-writeFileSync(outAsm, JSON.stringify(asmSnapshot));
-console.log(`已写出 ${outAsm}`);
 
 // ========== 分件 STL（打印方向已摆正）==========
 function dropToBed(pos: number[], map?: (x: number, y: number, z: number) => [number, number, number]) {
