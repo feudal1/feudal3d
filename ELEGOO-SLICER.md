@@ -70,3 +70,5 @@ CC 家族目录是 `ECC`；机型根档 `Elegoo Centauri Carbon.json`、喷嘴�
 **端口速查**：1883 MQTT｜9001 MQTT-WS｜80 上传/下载｜8080 摄像头｜52700 UDP 发现。云模式（`lan_status:0`）下 80/8080 可能关着，MQTT 开着但不收访问码（云配对 token 才行）——所以必须开仅局域网。
 
 **预设别用错**：切片时 machine/process/filament 都用 **CC2 档**（`Elegoo Centauri Carbon 2 0.4 nozzle`、`0.20mm Standard @Elegoo CC2 0.4 nozzle`、`Elegoo PLA @ECC2`），CC1 的也能切但起始 gcode 不同。工作脚本在 `%TEMP%\cc2\`（probe/start-print/ls/watch.cjs，依赖 `%TEMP%\cc2\node_modules\mqtt`，正式化再挪仓库）。
+
+**连打纪律（用户明确要求）**：多件任务**打完一件必须停**，等用户把件取走、明确说继续再开下一个——绝不在打完的打印基础上直接续打（残件还在盘上会撞喷嘴/粘新件）。watcher 完工→陪玩播报→退出；下一件用户确认后 `start-job.cjs <file>` 再开 + 重挂 watcher。
