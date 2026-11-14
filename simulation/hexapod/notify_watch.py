@@ -1,16 +1,17 @@
-"""Watch autopilot-master.log and raise Windows toast notifications.
+"""Watch autopilot-master.log and push progress to the taskbar queue.
 
-Runs detached; tails the log. Milestone events become toast notifications
-that land in the taskbar Action Center queue (no modal dialog, no click
-required). All user-facing text is Chinese. The PowerShell payload is
-passed via -EncodedCommand so Chinese text survives without temp files
-or quoting issues.
+Runs detached; tails the log. Milestone events are POSTed to the
+ts-assistant chat-proxy /api/taskbar-notify endpoint, which lands them in
+the custom taskbar's notification queue (no popup at all). If chat-proxy
+is unreachable we fall back to a WinRT toast so events are not lost.
+All user-facing text is Chinese.
 """
 import base64
 import json
 import re
 import subprocess
 import time
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -63,7 +64,10 @@ def _ps_quote(value):
     return "'" + value.replace("'", "''") + "'"
 
 
-def notify(title, text):
+TASKBAR_API = "http://127.0.0.1:8787/api/taskbar-notify"
+
+
+def _toast(title, text):
     lines = [ln for ln in text.splitlines() if ln.strip()][:4]
     script = (f"$Title = {_ps_quote(title)}\n"
               f"$MsgLines = @({', '.join(_ps_quote(ln) for ln in lines)})\n"
@@ -73,6 +77,19 @@ def notify(title, text):
         ["powershell", "-NoProfile", "-WindowStyle", "Hidden",
          "-EncodedCommand", enc],
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def notify(title, text):
+    """Primary: taskbar notice queue via chat-proxy. Fallback: toast."""
+    body = f"【{title}】{text}".replace("\n", " / ")[:200]
+    try:
+        req = urllib.request.Request(
+            TASKBAR_API, data=json.dumps({"text": body}).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST")
+        urllib.request.urlopen(req, timeout=5).read()
+        return
+    except Exception:
+        _toast(title, text)
 
 
 def progress_snapshot():
