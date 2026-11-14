@@ -41,7 +41,8 @@ CHAIN_ENV = ["--step-levels", "2", "--tail-step-levels", "5",
              "--video-fps", "10", "--video-width", "640",
              "--video-height", "368", "--penetration-penalty", "100",
              "--link-penetration-penalty", "300",
-             "--stuck-penalty", "0.05", "--pace-penalty", "0.05"]
+             "--stuck-penalty", "0.05", "--pace-penalty", "0.05",
+             "--launch-penalty", "50"]
 ANKLE_ENV = ["--ankle-feet", "--step-levels", "2",
              "--mass-scale", ".7", "--servo-kp", "60",
              "--leg-upper", ".30", "--leg-lower", ".55",
@@ -51,11 +52,12 @@ ANKLE_ENV = ["--ankle-feet", "--step-levels", "2",
              "--generations", "8", "--population", "24",
              "--sigma-scale", "2.0", "--eval-seconds", "1200",
              "--trials", "2", "--video-seconds", "1200",
+             "--launch-penalty", "50",
              "--foot-forward", "0.03"]
 
 MAX_CHAIN_CYCLE = 200
 MAX_ANKLE_ROUNDS = 40
-TARGET_CLIMB = 2.70
+TARGET_CLIMB = 2.78
 TICK = 30
 
 
@@ -213,8 +215,7 @@ def chain_tick(st):
             (RUNS / "MASTER-DONE.txt").write_text(
                 f"chain {st['out_json']} climb={climb} ev={ev}\n",
                 encoding="utf-8")
-            log("CHAIN SUCCESS; shutdown in 10 min")
-            subprocess.run(["shutdown", "/s", "/t", "600"])
+            log("CHAIN SUCCESS; shutdown disabled, idling")
             return "done"
         st["phase"] = "launch_probe"
         st["round"] += 1

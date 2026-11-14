@@ -140,7 +140,8 @@ def train(args):
                       penetration_penalty=args.penetration_penalty,
                       link_penetration_penalty=args.link_penetration_penalty,
                       stuck_penalty=args.stuck_penalty,
-                      pace_penalty=args.pace_penalty)
+                      pace_penalty=args.pace_penalty,
+                      launch_penalty=args.launch_penalty)
     n_workers = args.workers or max(1, min(10, (os.cpu_count() or 4) - 2))
     pool = None
     if n_workers > 1:
@@ -326,7 +327,9 @@ def main():
     parser.add_argument('--stuck-penalty', type=float, default=0.,
                         help='score deduction per second of stalled crawling')
     parser.add_argument('--pace-penalty', type=float, default=0.,
-                        help='score deduction per second a step takes beyond 2x the median step time')
+                        help='per-second penalty for stair crossings slower than 2x the median step time')
+    parser.add_argument('--launch-penalty', type=float, default=0.,
+                        help='per-second penalty for impossible fast rise crossings (<2s per 0.25m rise = physics launch exploit)')
     parser.add_argument('--output', default=str(ROOT/'runs'/'spider-11step-eightleg-morphology-trained.json'))
     parser.add_argument('--video')
     args = parser.parse_args()
