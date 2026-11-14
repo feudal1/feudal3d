@@ -43,7 +43,7 @@ CHAIN_ENV = ["--step-levels", "2", "--tail-step-levels", "5",
              "--video-height", "368", "--penetration-penalty", "100",
              "--link-penetration-penalty", "300",
              "--stuck-penalty", "0.05", "--pace-penalty", "0.05",
-             "--launch-penalty", "50"]
+             "--launch-penalty", "50", "--contort-penalty", "0.3"]
 ANKLE_ENV = ["--ankle-feet", "--step-levels", "2",
              "--mass-scale", ".7", "--servo-kp", "60",
              "--leg-upper", ".30", "--leg-lower", ".55",
@@ -53,7 +53,7 @@ ANKLE_ENV = ["--ankle-feet", "--step-levels", "2",
              "--generations", "8", "--population", "24",
              "--sigma-scale", "2.0", "--eval-seconds", "1200",
              "--trials", "2", "--video-seconds", "1200",
-             "--launch-penalty", "50",
+             "--launch-penalty", "50", "--contort-penalty", "0.3",
              "--foot-forward", "0.03"]
 
 MAX_CHAIN_CYCLE = 200
@@ -120,30 +120,31 @@ def extract_reach(result, json_path):
     return reach_path.name
 
 
-def probe_climb(logname, tag):
-    """Return peak_climb_m from a finished probe log, or None if not done."""
+def probe_info(logname, tag):
+    """Return the probe result dict for tag, or None if not done."""
     path = RUNS / logname
     if not path.exists():
         return None
     try:
         for line in path.read_bytes().decode("utf-8", "replace").splitlines():
             if f'"tag": "{tag}"' in line:
-                return float(json.loads(line).get("peak_climb_m") or 0)
+                return json.loads(line)
     except Exception:
         pass
     return None
 
 
-def apply_probe_result(st, climb, prnd):
+def apply_probe_result(st, climb, prnd, contort=0.):
     last_x = max((x for _, x in st["warm"]), default=0.0)
     freeze_x = round(min(last_x + 0.08, climb - 0.48), 2)
-    if climb >= last_x + 0.50 and freeze_x > last_x + 0.01:
+    if climb >= last_x + 0.50 and freeze_x > last_x + 0.01 and contort <= 12.:
         st["warm"].append([st["pending_reach"], freeze_x])
         log(f"froze {st['pending_reach']}@{freeze_x} "
             f"(chain now {len(st['warm'])} segments)")
     else:
         log(f"r{prnd} reach not deep enough to freeze "
-            f"(climb={climb:.3f}, need >={last_x + 0.50:.2f})")
+            f"(climb={climb:.3f}, contort={contort:.1f}s, "
+            f"need >={last_x + 0.50:.2f} and contort<=12s)")
     st["pending_reach"] = None
 
 
@@ -175,9 +176,11 @@ def chain_tick(st):
                 proc.kill()
             return None
         st["lf"].close()
-        climb = probe_climb(st["probe_log"], f"r{st.get('probe_rnd')}reach")
-        log(f"r{st.get('probe_rnd')} reach probe climb={climb}")
-        apply_probe_result(st, climb or 0.0, st.get("probe_rnd"))
+        info = probe_info(st["probe_log"], f"r{st.get('probe_rnd')}reach")
+        climb = (info or {}).get("peak_climb_m") or 0.0
+        contort = (info or {}).get("contort_seconds") or 0.0
+        log(f"r{st.get('probe_rnd')} reach probe climb={climb} contort={contort:.1f}s")
+        apply_probe_result(st, climb, st.get("probe_rnd"), contort)
         st["phase"] = "launch_train"
         return None
     if ph == "launch_train":
@@ -331,11 +334,12 @@ def main():
     # If the probe for this reach already ran (previous master incarnation),
     # apply its decision instead of re-probing.
     if chain["pending_reach"]:
-        climb = probe_climb(f"r{cn}reach-probe.log", f"r{cn}reach")
-        if climb is not None:
-            apply_probe_result(chain, climb, cn)
+        info = probe_info(f"r{cn}reach-probe.log", f"r{cn}reach")
+        if info is not None:
+            apply_probe_result(chain, info.get("peak_climb_m") or 0.0, cn,
+                               info.get("contort_seconds") or 0.0)
             chain["phase"] = "launch_train"
-            log(f"recovered r{cn} probe result climb={climb}; skip re-probe")
+            log(f"recovered r{cn} probe result climb={info.get('peak_climb_m')}")
     ankle_climb = (ares.get("best_reach") or {}).get("peak_climb_m") or 0
     best_ankle, best_climb = ap, ankle_climb
     for p in RUNS.glob("spider-11step-ankle6x4-r*.json"):

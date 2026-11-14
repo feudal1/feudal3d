@@ -102,9 +102,11 @@ def load_seed(path):
 
 
 def _reach_clean(info):
-    """Reject physics-launch exploits: any rise band crossed implausibly fast
-    (launch_excess_s > 0.5) means the 'climb' was a crash, not a step."""
-    return (info or {}).get('launch_excess_s', 0.) <= 0.5
+    """Reject physics-launch exploits and jammed/deformed crawling: any rise
+    band crossed implausibly fast, or >12 s of sustained extreme pitch."""
+    info = info or {}
+    return (info.get('launch_excess_s', 0.) <= 0.5
+            and info.get('contort_seconds', 0.) <= 12.)
 
 
 def train(args):
@@ -147,7 +149,8 @@ def train(args):
                       link_penetration_penalty=args.link_penetration_penalty,
                       stuck_penalty=args.stuck_penalty,
                       pace_penalty=args.pace_penalty,
-                      launch_penalty=args.launch_penalty)
+                      launch_penalty=args.launch_penalty,
+                      contort_penalty=args.contort_penalty)
     n_workers = args.workers or max(1, min(10, (os.cpu_count() or 4) - 2))
     pool = None
     if n_workers > 1:
@@ -341,6 +344,8 @@ def main():
                         help='per-second penalty for stair crossings slower than 2x the median step time')
     parser.add_argument('--launch-penalty', type=float, default=0.,
                         help='per-second penalty for impossible fast rise crossings (<2s per 0.25m rise = physics launch exploit)')
+    parser.add_argument('--contort-penalty', type=float, default=0.,
+                        help='per-second penalty for sustained extreme body pitch (>0.8 rad) while climbing')
     parser.add_argument('--output', default=str(ROOT/'runs'/'spider-11step-eightleg-morphology-trained.json'))
     parser.add_argument('--video')
     args = parser.parse_args()
