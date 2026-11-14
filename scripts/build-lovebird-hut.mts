@@ -271,9 +271,9 @@ const refColors: Record<string, { color: string; opacity: number }> = {
   "轴心线·翻盖": { color: "#ef4444", opacity: 0.55 },
 };
 const refSolids: [string, Manifold][] = [
-  ["基准面·地面", box(-130, -130, -0.25, 130, 130, 0.25)],
-  ["轴心线·翻板", cylAt(-105, HINGE_Y, HINGE_Z, [1, 0, 0], 210, 0.8, 12)],
-  ["轴心线·翻盖", cylAt(-105, LAX_Y, LAX_Z, [1, 0, 0], 210, 0.8, 12)],
+  ["基准面·地面", box(-130, -130, -0.12, 130, 130, 0.12)],
+  ["轴心线·翻板", cylAt(-105, HINGE_Y, HINGE_Z, [1, 0, 0], 210, 0.35, 12)],
+  ["轴心线·翻盖", cylAt(-105, LAX_Y, LAX_Z, [1, 0, 0], 210, 0.35, 12)],
 ];
 for (const [name, solid] of refSolids) {
   try {
