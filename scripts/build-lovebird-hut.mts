@@ -270,10 +270,16 @@ const refColors: Record<string, { color: string; opacity: number }> = {
   "轴心线·翻板": { color: "#3b82f6", opacity: 0.85 },
   "轴心线·翻盖": { color: "#3b82f6", opacity: 0.85 },
 };
+// 虚线轴心线：Ø0.08 细芯连着一串 Ø0.3 短段（单实体，远看就是虚线）
+const dashAxis = (oy: number, oz: number) => {
+  let s = cylAt(-105, oy, oz, [1, 0, 0], 210, 0.04, 8);
+  for (let x = -104; x < 104; x += 12) s = s.add(cylAt(x, oy, oz, [1, 0, 0], 7, 0.15, 12));
+  return s;
+};
 const refSolids: [string, Manifold][] = [
   ["基准面·地面", box(-130, -130, -0.12, 130, 130, 0.12)],
-  ["轴心线·翻板", cylAt(-105, HINGE_Y, HINGE_Z, [1, 0, 0], 210, 0.15, 12)],
-  ["轴心线·翻盖", cylAt(-105, LAX_Y, LAX_Z, [1, 0, 0], 210, 0.15, 12)],
+  ["轴心线·翻板", dashAxis(HINGE_Y, HINGE_Z)],
+  ["轴心线·翻盖", dashAxis(LAX_Y, LAX_Z)],
 ];
 for (const [name, solid] of refSolids) {
   try {
