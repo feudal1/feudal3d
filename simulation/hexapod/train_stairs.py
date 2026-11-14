@@ -224,7 +224,7 @@ class StairEnv:
     def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), low_reach_cap: float = .40, torque_weight: float = 1., mass_scale: float = 1., pitch_limit: float = .72, open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False, upper_length: float = .175, lower_length: float = LOWER, summit_gait: bool = False, contact_gait: bool = False, rear_home_scale: float = .7, slope_home: bool = False, horizontal_scale: float = 1., step_levels: int = 1, simultaneous_levels: bool = False, foot_forward: float = 0., leg_count: int = 6, tread_gap: float = 0., counterweight_mass: float = 0., counterweight_x: float = 0., upper_leg_z: float = .08, upper_leg_x: float = .118, arm_upper_length: float = .22, arm_lower_length: float = .42, level_gate: bool = True, arm_gait: bool = False, pitch_servo: bool = False, progress_weight: float = 1., tail_step_levels: int = 0, hand_paddle: bool = False, video_fps: float = 30., ankle_feet: bool = False,
         video_width: int = 640, video_height: int = 720, video_views: int = 2,
         penetration_penalty: float = 0., link_penetration_penalty: float | None = None,
-        stuck_penalty: float = 0., pace_penalty: float = 0., launch_penalty: float = 0., contort_penalty: float = 0., foot_shape: str = 'sphere'):
+        stuck_penalty: float = 0., pace_penalty: float = 0., launch_penalty: float = 0., contort_penalty: float = 0., air_penalty: float = 0., foot_shape: str = 'sphere'):
         self.foot_shape = foot_shape if foot_shape in ('sphere', 'flat', 'point') else 'sphere'
         self.ankle_feet = bool(ankle_feet)
         if self.ankle_feet:
@@ -265,6 +265,7 @@ class StairEnv:
         self.pace_penalty = float(pace_penalty)
         self.launch_penalty = float(launch_penalty)
         self.contort_penalty = float(contort_penalty)
+        self.air_penalty = float(air_penalty)
         self.legs = tuple((x*horizontal_scale, y, yaw, side, .005+z_offset,
                            arm_upper if arm_upper is not None else upper_length,
                            arm_lower if arm_lower is not None else lower_length)
@@ -298,6 +299,7 @@ class StairEnv:
         self.foot_friction = float(foot_friction)
         self.servo_kp = float(servo_kp)
         self.step_ids = {self.model.geom(f'step{i}').id: i+1 for i in range(steps)}
+        self.surface_ids = set(self.step_ids) | {self.model.geom('ground').id}
         # Three 300 mm risers reach 0.9 m: the legacy absolute 0.75 m
         # ceiling incorrectly treated a valid high position as a fall.
         self.height_ceiling = steps * rise + .75
@@ -546,6 +548,7 @@ class StairEnv:
         max_link_penetration_tail = 0.
         stuck_seconds = 0.
         contort_seconds = 0.
+        air_seconds = 0.
         stuck_window = max(1, round(1. / self.model.opt.timestep))
         stuck_ref_x = None
         stuck_ref_k = 0
@@ -640,6 +643,24 @@ class StairEnv:
                 hand_levels = [v for i, v in supported.items() if i >= 6]
                 max_foot_contacts = max(max_foot_contacts, len(foot_levels))
                 max_hand_contacts = max(max_hand_contacts, len(hand_levels))
+                if active == len(warm_segments):
+                    # Air-step metric: a stance leg with no contact on any
+                    # step/ground surface is stepping on air. Tail-expert
+                    # region only — warm replays share the same constant
+                    # offset problem as stuck/contort metrics.
+                    contacted = set()
+                    for contact in self.data.contact:
+                        a, b = int(contact.geom1), int(contact.geom2)
+                        if a in self.support_ids and b in self.surface_ids:
+                            contacted.add(self.leg_of_geom[a])
+                        elif b in self.support_ids and a in self.surface_ids:
+                            contacted.add(self.leg_of_geom[b])
+                    swing = getattr(gait, 'active', None)
+                    swing_leg = (self.leg_of_geom.get(int(self.gait_feet_ids[swing]))
+                                 if swing is not None else None)
+                    stance = [i for i in range(self.leg_count) if i != swing_leg]
+                    air = sum(1 for i in stance if i not in contacted)
+                    air_seconds += air / max(1, len(stance)) * 10 * self.model.opt.timestep
                 max_feet_on_steps = max(max_feet_on_steps, len(foot_levels))
                 foot_positions = self.data.geom_xpos[self.foot_ids]
                 proximity = []
@@ -936,10 +957,11 @@ class StairEnv:
                       + self.stuck_penalty*stuck_seconds
                       + self.pace_penalty*pace_excess
                       + self.launch_penalty*launch_excess
-                      + self.contort_penalty*contort_seconds)
+                      + self.contort_penalty*contort_seconds
+                      + self.air_penalty*air_seconds)
         if terrain and (self.summit_gait or len(params) > len(TERRAIN_NAMES)):
             score += 1.2*max_support_potential + .8*sum(self.top_supports().values())/self.leg_count + self.progress_weight*.5*(x-start_x) - (2 if fallen else 0)
-        info = {"progress_m": round(x-start_x, 3), "peak_progress_m": round(max_base_x-start_x, 3), "peak_climb_m": round(max_gated_x-start_x, 3), "base_height_m": round(z, 3), "pitch_rad": round(pitch, 3), "roll_rad": round(roll, 3), "max_supported_step": int(max_supported_step), "max_feet_on_steps": int(max_feet_on_steps), "max_foot_contacts": int(max_foot_contacts), "max_hand_contacts": int(max_hand_contacts), "max_foot_proximity": round(max_foot_proximity, 3), "max_penetration_m": round(max_penetration, 4), "max_link_penetration_m": round(max_link_penetration, 4), "max_penetration_tail_m": round(max_penetration_tail, 4), "max_link_penetration_tail_m": round(max_link_penetration_tail, 4), "stuck_seconds": round(stuck_seconds, 1), "pace_excess_s": round(pace_excess, 1), "launch_excess_s": round(launch_excess, 1), "contort_seconds": round(contort_seconds, 1), "step_times_s": [round(s, 1) for s in step_times] if len(pace_crossings) >= 3 else [], "success": bool(max_success_hold >= 3. and not fallen), "top_support_hold_s": round(max_success_hold, 3), "lateral_m": round(float(self.data.qpos[self.base+1]), 3), "support_potential": round(max_support_potential, 3), "sim_seconds": round(time_used, 2), "fallen": bool(fallen)}
+        info = {"progress_m": round(x-start_x, 3), "peak_progress_m": round(max_base_x-start_x, 3), "peak_climb_m": round(max_gated_x-start_x, 3), "base_height_m": round(z, 3), "pitch_rad": round(pitch, 3), "roll_rad": round(roll, 3), "max_supported_step": int(max_supported_step), "max_feet_on_steps": int(max_feet_on_steps), "max_foot_contacts": int(max_foot_contacts), "max_hand_contacts": int(max_hand_contacts), "max_foot_proximity": round(max_foot_proximity, 3), "max_penetration_m": round(max_penetration, 4), "max_link_penetration_m": round(max_link_penetration, 4), "max_penetration_tail_m": round(max_penetration_tail, 4), "max_link_penetration_tail_m": round(max_link_penetration_tail, 4), "stuck_seconds": round(stuck_seconds, 1), "pace_excess_s": round(pace_excess, 1), "launch_excess_s": round(launch_excess, 1), "contort_seconds": round(contort_seconds, 1), "air_seconds": round(air_seconds, 1), "step_times_s": [round(s, 1) for s in step_times] if len(pace_crossings) >= 3 else [], "success": bool(max_success_hold >= 3. and not fallen), "top_support_hold_s": round(max_success_hold, 3), "lateral_m": round(float(self.data.qpos[self.base+1]), 3), "support_potential": round(max_support_potential, 3), "sim_seconds": round(time_used, 2), "fallen": bool(fallen)}
         if terrain:
             info["force_mean_Nm"] = round(float(force_mean.max()), 2)
             info["force_peak_Nm"] = round(float(force_peak.max()), 2)

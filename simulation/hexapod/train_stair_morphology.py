@@ -150,7 +150,8 @@ def train(args):
                       stuck_penalty=args.stuck_penalty,
                       pace_penalty=args.pace_penalty,
                       launch_penalty=args.launch_penalty,
-                      contort_penalty=args.contort_penalty)
+                      contort_penalty=args.contort_penalty,
+                      air_penalty=args.air_penalty)
     n_workers = args.workers or max(1, min(10, (os.cpu_count() or 4) - 2))
     pool = None
     if n_workers > 1:
@@ -346,6 +347,8 @@ def main():
                         help='per-second penalty for impossible fast rise crossings (<2s per 0.25m rise = physics launch exploit)')
     parser.add_argument('--contort-penalty', type=float, default=0.,
                         help='per-second penalty for sustained extreme body pitch (>0.8 rad) while climbing')
+    parser.add_argument('--air-penalty', type=float, default=0.,
+                        help='per-second penalty for stance legs with no ground/step contact (air stepping)')
     parser.add_argument('--output', default=str(ROOT/'runs'/'spider-11step-eightleg-morphology-trained.json'))
     parser.add_argument('--video')
     args = parser.parse_args()

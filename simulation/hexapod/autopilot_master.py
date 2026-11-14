@@ -43,7 +43,8 @@ CHAIN_ENV = ["--step-levels", "2", "--tail-step-levels", "5",
              "--video-height", "368", "--penetration-penalty", "100",
              "--link-penetration-penalty", "300",
              "--stuck-penalty", "0.05", "--pace-penalty", "0.05",
-             "--launch-penalty", "50", "--contort-penalty", "0.3"]
+             "--launch-penalty", "50", "--contort-penalty", "0.3",
+             "--air-penalty", "0.1"]
 ANKLE_ENV = ["--ankle-feet", "--step-levels", "2",
              "--mass-scale", ".7", "--servo-kp", "60",
              "--leg-upper", ".30", "--leg-lower", ".55",
@@ -80,8 +81,9 @@ def log(msg):
 
 
 def external_train_procs():
-    cmd = ("Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | "
-           "Where-Object {$_.CommandLine -match 'train_stair_morphology|probe_chain' "
+    cmd = ("Get-CimInstance Win32_Process | "
+           "Where-Object {$_.Name -match '^pythonw?\\.exe$' -and "
+           "$_.CommandLine -match 'train_stair_morphology|probe_chain' "
            "-and $_.CommandLine -notmatch 'hex6x3'} | "
            "Measure-Object | Select-Object -ExpandProperty Count")
     try:
