@@ -328,13 +328,6 @@ def main():
                     break
             else:
                 log(f"warm-replace @{x}: no warm segment at that x; skipped")
-    # Optional resume-seed override: runs/chain-seed.json replaces the
-    # latest result as the CEM seed (used when switching morphologies so an
-    # incompatible latest result doesn't poison the new track).
-    seed_override = RUNS / "chain-seed.json"
-    if seed_override.exists():
-        chain["last_result"] = seed_override.name
-        log(f"chain seed override -> {seed_override.name}")
     # If the probe for this reach already ran (previous master incarnation),
     # apply its decision instead of re-probing.
     if chain["pending_reach"]:
