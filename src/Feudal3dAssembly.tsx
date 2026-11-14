@@ -1453,7 +1453,7 @@ const bodyMat = new THREE.MeshStandardMaterial({ color: "#b9c6d4", roughness: 0.
 const edgeMat = new THREE.LineBasicMaterial({ color: "#39404a" });
 const cutMat = new THREE.MeshStandardMaterial({ color: "#e25822", transparent: true, opacity: 0.5, roughness: 0.4 });
 
-function cadMesh(geometry: THREE.BufferGeometry, material: THREE.Material, tint?: string): THREE.Mesh {
+function cadMesh(geometry: THREE.BufferGeometry, material: THREE.Material, tint?: string, noEdges = false): THREE.Mesh {
   const mat = tint ? (material as THREE.MeshStandardMaterial).clone() : material;
   if (tint) (mat as THREE.MeshStandardMaterial).color.set("#ffffff");
   const mesh = new THREE.Mesh(prepareCadDisplay(geometry), mat);
@@ -1465,9 +1465,11 @@ function cadMesh(geometry: THREE.BufferGeometry, material: THREE.Material, tint?
     geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   }
   (mesh.material as THREE.MeshStandardMaterial).vertexColors = true;
-  const lines = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 24), edgeMat);
-  lines.raycast = () => {};
-  mesh.add(lines);
+  if (!noEdges) {
+    const lines = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 24), edgeMat);
+    lines.raycast = () => {};
+    mesh.add(lines);
+  }
   return mesh;
 }
 
@@ -1931,7 +1933,7 @@ function buildPartGroup(fitted: FittedPart): THREE.Group {
         const mat = seeThrough
           ? new THREE.MeshStandardMaterial({ color: "#b9c6d4", roughness: 0.55, metalness: 0.15, side: THREE.DoubleSide, transparent: true, opacity: Math.max(0.05, body.opacity!), depthWrite: false })
           : bodyMat;
-        const mesh=cadMesh(bodyGeometry(body),mat,body.color);mesh.userData.bodyIndex=bodyIndex;g.add(mesh);
+        const mesh=cadMesh(bodyGeometry(body),mat,body.color,seeThrough);mesh.userData.bodyIndex=bodyIndex;g.add(mesh);
       }catch(e){console.warn("零件实体绘制失败",body.name,e);}
     });
     return g;
