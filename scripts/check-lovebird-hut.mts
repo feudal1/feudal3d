@@ -95,8 +95,8 @@ try {
     assert(probe(pinR, 17, -78, 76) > 0.9, "右销未入右墙座孔");
     assert(probe(pinL, -17, -78, 76) > 0.9, "左销未入左墙座孔");
     assert(probe(pinL, -4, -78, 76) > 0.9 && probe(pinR, 4, -78, 76) > 0.9, "销未进耳筒");
-    assert(probe(ring, 21.5, -78, 76) < 0.01 && probe(ring, -21.5, -78, 76) < 0.01,
-      "销孔未打穿外缘，销无法从圈外插入");
+    assert(probe(ring, 20.3, -78, 76) > 0.9 && probe(ring, -20.3, -78, 76) > 0.9,
+      "销孔穿透了圈外缘圆台（应为盲座，留 0.5 壳）");
   });
   check("关门状态零实体干涉", () => {
     const skip = (id: string) => id.startsWith("螺丝") || id.startsWith("基准面") || id.startsWith("轴心线");
