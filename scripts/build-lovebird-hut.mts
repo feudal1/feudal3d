@@ -361,7 +361,8 @@ const snapshot = {
   warnings: [],
   parts,
   snapshots: [
-    { id: "pose-assembled", name: "装配态", poses: poseOf({}) },
+    // 切到某快照时查看器只显示快照内的件：装配态含全部件=恢复全视图，爆炸态只含门组四件
+    { id: "pose-assembled", name: "装配态", poses: Object.fromEntries(components.filter((c: any) => !c.assembly && c.transformSI).map((c: any) => [c.id, [...c.transformSI]])) },
     { id: "pose-exploded", name: "门组爆炸分解", poses: poseOf({ "翻板-1": -0.055, "耳轴销-左": -0.035, "耳轴销-右": -0.035 }) },
   ],
 };

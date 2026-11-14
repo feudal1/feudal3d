@@ -4410,7 +4410,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   function savePoseSnapshot(name: string) {
     const cur = snapshotRef.current;
     if (!cur) { setMessage("先打开项目再存快照"); return; }
-    const poses = Object.fromEntries(cur.components.filter(c => !c.assembly && c.transformSI).map(c => [c.id, c.transformSI!.slice()]));
+    const poses = Object.fromEntries(cur.components.filter(c => !c.assembly && c.transformSI && !hidden.has(c.id) && !c.hidden).map(c => [c.id, c.transformSI!.slice()]));
     const entry = { id: `pose-${Date.now().toString(36)}`, name, poses };
     const next: AssemblySnapshot = { ...cur, snapshots: [...(cur.snapshots ?? []).filter(s => s.name !== name), entry] };
     remember(cur);
@@ -4425,11 +4425,16 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     if (!cur || !snap) return;
     const next: AssemblySnapshot = {
       ...cur,
-      components: cur.components.map(c => snap.poses[c.id] ? { ...c, transformSI: snap.poses[c.id].slice() } : c),
+      components: cur.components.map(c => {
+        const pose = snap.poses[c.id];
+        if (pose) return { ...c, transformSI: pose.slice(), hidden: false };
+        return c.assembly ? c : { ...c, hidden: true };
+      }),
     };
     try { validate(next); } catch (e) { setMessage(String(e)); return; }
     await accept(next);
-    setMessage(`已切到快照「${snap.name}」`);
+    setHidden(new Set(next.components.filter(c => c.hidden).map(c => c.id)));
+    setMessage(`已切到快照「${snap.name}」，只显示快照内 ${Object.keys(snap.poses).length} 件`);
   }
   function deletePoseSnapshot(id: string) {
     const cur = snapshotRef.current;
