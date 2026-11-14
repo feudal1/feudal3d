@@ -88,6 +88,15 @@ try {
     assert(probe(pin, 0, -78, 76) > 0.9, "销轴未就位");
     assert(probe(ring, 0, -80, 48) < 0.01, "门框圈内孔被堵");
   });
+  check("销轴两端实坐圈壁孔座（防空心悬轴）", () => {
+    // 铰链高度处圈壁实体 |x|15.5..20.5：探针取墙内心 x=±18，
+    // 圈上要有孔（ring 空）、销要伸到（pin 实），缺一即悬空。
+    assert(probe(ring, 18, -78, 76) < 0.01, "右墙无销孔");
+    assert(probe(ring, -18, -78, 76) < 0.01, "左墙无销孔");
+    assert(probe(pin, 18, -78, 76) > 0.9, "销右端未入右墙孔座");
+    assert(probe(pin, -18, -78, 76) > 0.9, "销左端未入左墙孔座");
+    assert(probe(ring, 21.5, -78, 76) < 0.01, "右销孔未打穿外缘，销无法插入");
+  });
   check("关门状态零实体干涉", () => {
     const skip = (id: string) => id.startsWith("螺丝") || id.startsWith("基准面") || id.startsWith("轴心线");
     const ids = [...solids.keys()].filter(id => !id.startsWith("基准面") && !id.startsWith("轴心线"));
