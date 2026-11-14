@@ -1,10 +1,10 @@
-"""Watch autopilot-master.log and pop a topmost Windows dialog on milestones.
+"""Watch autopilot-master.log and raise Windows toast notifications.
 
-Runs detached; tails the log. Only significant events pop a dialog:
-round completion, chain success, and errors. All user-facing text is
-Chinese. The dialog is a topmost WinForms form (MessageBox can't be
-topmost); the PowerShell payload is passed via -EncodedCommand so
-Chinese text survives without temp files or quoting issues.
+Runs detached; tails the log. Milestone events become toast notifications
+that land in the taskbar Action Center queue (no modal dialog, no click
+required). All user-facing text is Chinese. The PowerShell payload is
+passed via -EncodedCommand so Chinese text survives without temp files
+or quoting issues.
 """
 import base64
 import json
@@ -22,7 +22,7 @@ RULES = [
     (re.compile(r"chain r(\d+) done: score=([-\d.]+) reach=([\d.]+)"),
      lambda m: f"第 {m.group(1)} 轮训练完成\nscore={m.group(2)}  reach={m.group(3)} m"),
     (re.compile(r"CHAIN SUCCESS"),
-     lambda m: "训练完成！\n机器人已爬完全梯，10 分钟后自动关机"),
+     lambda m: "训练完成！\n机器人已爬完全梯"),
     (re.compile(r"(chain|ankle) tick error: (.*)"),
      lambda m: f"{m.group(1)} 轨编排出错\n{m.group(2)}"),
     (re.compile(r"r(\d+): no result json; retrying same round"),
@@ -39,43 +39,32 @@ RULES = [
 
 TITLE = "六足爬楼训练"
 
-# Topmost WinForms dialog. $Msg / $Title are substituted by notify().
+# WinRT toast -> taskbar Action Center queue. $Title/$MsgLines are
+# substituted by notify(); each message line becomes a <text> node.
 PS_TEMPLATE = r"""
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
-$lbl = New-Object System.Windows.Forms.Label
-$lbl.Text = $Msg
-$lbl.AutoSize = $true
-$lbl.MaximumSize = New-Object System.Drawing.Size(520, 0)
-$lbl.Font = New-Object System.Drawing.Font('Microsoft YaHei', 10)
-$f = New-Object System.Windows.Forms.Form
-$f.Text = $Title
-$f.TopMost = $true
-$f.FormBorderStyle = 'FixedDialog'
-$f.StartPosition = 'CenterScreen'
-$f.MaximizeBox = $false
-$f.MinimizeBox = $false
-$f.AutoSize = $true
-$f.AutoSizeMode = 'GrowAndShrink'
-$f.Padding = New-Object System.Windows.Forms.Padding(18, 14, 18, 14)
-$f.Controls.Add($lbl)
-$btn = New-Object System.Windows.Forms.Button
-$btn.Text = '确定'
-$btn.DialogResult = [System.Windows.Forms.DialogResult]::OK
-$btn.Font = $lbl.Font
-$f.Controls.Add($btn)
-$f.AcceptButton = $btn
-$btn.Location = New-Object System.Drawing.Point(18, $lbl.Height + 26)
-$f.ClientSize = New-Object System.Drawing.Size(556, $lbl.Height + 70)
-[void]$f.ShowDialog()
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+$texts = ''
+foreach ($ln in $MsgLines) {
+  $esc = [System.Security.SecurityElement]::Escape($ln)
+  $texts += "<text>$esc</text>"
+}
+$xml = New-Object Windows.Data.Xml.Dom.XmlDocument
+$xml.LoadXml("<toast><visual><binding template=`"ToastGeneric`"><text>$Title</text>$texts</binding></visual></toast>")
+$toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
+$appid = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appid).Show($toast)
 """
 
 
+def _ps_quote(value):
+    return "'" + value.replace("'", "''") + "'"
+
+
 def notify(title, text):
-    # Build the script with the message embedded as a PowerShell
-    # single-quoted string (escape embedded single quotes by doubling).
-    safe = text.replace("'", "''")
-    script = (f"$Title = '{title}'\n$Msg = '{safe}'\n"
+    lines = [ln for ln in text.splitlines() if ln.strip()][:4]
+    script = (f"$Title = {_ps_quote(title)}\n"
+              f"$MsgLines = @({', '.join(_ps_quote(ln) for ln in lines)})\n"
               + PS_TEMPLATE)
     enc = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
     subprocess.Popen(
