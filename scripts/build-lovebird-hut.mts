@@ -267,13 +267,13 @@ shiftMesh("翻盖", -PIVOT_LID[0], -PIVOT_LID[1], -PIVOT_LID[2]);
 // —— 参考件：地面基准面（半透明薄板）+ 两根铰链轴心线 ——
 const refColors: Record<string, { color: string; opacity: number }> = {
   "基准面·地面": { color: "#60a5fa", opacity: 0.12 },
-  "轴心线·翻板": { color: "#ef4444", opacity: 0.55 },
-  "轴心线·翻盖": { color: "#ef4444", opacity: 0.55 },
+  "轴心线·翻板": { color: "#3b82f6", opacity: 0.55 },
+  "轴心线·翻盖": { color: "#3b82f6", opacity: 0.55 },
 };
 const refSolids: [string, Manifold][] = [
   ["基准面·地面", box(-130, -130, -0.12, 130, 130, 0.12)],
-  ["轴心线·翻板", cylAt(-105, HINGE_Y, HINGE_Z, [1, 0, 0], 210, 0.35, 12)],
-  ["轴心线·翻盖", cylAt(-105, LAX_Y, LAX_Z, [1, 0, 0], 210, 0.35, 12)],
+  ["轴心线·翻板", cylAt(-105, HINGE_Y, HINGE_Z, [1, 0, 0], 210, 0.15, 12)],
+  ["轴心线·翻盖", cylAt(-105, LAX_Y, LAX_Z, [1, 0, 0], 210, 0.15, 12)],
 ];
 for (const [name, solid] of refSolids) {
   try {
