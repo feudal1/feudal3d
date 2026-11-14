@@ -7,6 +7,7 @@
 - 项目读写、截图、参考图接口在 `server/feudalApi.mjs`。工作助手的 chat-proxy 启动时加载这份文件。
 - 安卓打包走 Capacitor：`android/` 原生工程入库，`npm run apk:debug / apk:release` 出包（需 JDK 21 + Android SDK，见 README「安卓 APK 打包」）；`src/chatProxyUrl.ts` 里 Capacitor 原生环境不取 webview 同源，接口走「接口电脑」。发布 = `npm run apk:publish`（主仓库 `scripts/publish-apks-gitee.mjs`，和考研 APK 一起挂 `feudal_1/code` 的 `apks` 发行版，不再传 InfinityFree）。
 - **APK 离线建模**：建模引擎全在 webview 本地跑；项目存取手机本地库 `src/feudal3dLocalStore.ts`（IndexedDB `feudal3d-local`）为真相源兜底——新建项目用 `browser-feudal3d/` 虚拟路径纯本地，电脑项目联网读写电脑最新、断网回退缓存（`dirtyLocal` 标记手机新改动未同步）。App 内接口请求统一走 `fetchChatApi`：烘的 LAN :8794 → Tailscale :8794（`VITE_CHAT_TAILNET_ORIGIN`，build-apk.mjs 探测 `tailscale ip -4`）→ Gist 隧道（`VITE_SERVER_GIST_ID`），谁通记住谁；项目读写另有 2.5–4s 短超时保证断网不卡 UI。
+- **APK 关联 STEP/STP 打开方式**：manifest 的 VIEW intent-filter（MIME + .step/.stp 扩展名 + 无 MIME 兜底）→ `StepOpenPlugin`（android/app/.../java，content:// 拷 cache）→ `src/feudal3dStepIntent.ts` consume 成 File → `Feudal3dStepPreview` `initialFile` 自动解析；冷启动靠 load() 摘 intent，热启动靠 stepFileOpen 事件。
 - **APK 启动自检更新**（`src/feudal3dUpdateCheck.ts`，仅 Capacitor）：拉 `https://gitee.com/feudal_1/code/releases/download/apks/apks.json` 清单比 `App.getInfo().build`（versionCode），有新版顶栏下出「下载」条，`Browser.open` 走系统浏览器下 APK 覆盖升级。清单由主仓库 `scripts/publish-apks-gitee.mjs` 每次发版更新；自检任何失败静默不打扰。
 - 装配出图约定仍见 `feudal3d-assembly-build-notes.md`，钣金改造见 `feudal3d-extrude-to-sheet-notes.md`。
 - **ElegooSlicer 命令行切片**：无 REST API，只能 CLI；inherits 不解析、参数禁空格、GUI 程序 stdout 丢失，三个坑的解法和封装脚本用法见 `ELEGOO-SLICER.md`。
