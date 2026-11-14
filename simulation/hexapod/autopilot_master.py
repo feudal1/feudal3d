@@ -183,7 +183,7 @@ def chain_tick(st):
     if ph == "launch_train":
         out = f"spider-11step-chain{rnd - 61}-r{rnd}-20261109.json"
         args = [sys.executable, "-u", "train_stair_morphology.py"] + CHAIN_ENV + [
-            "--workers", "8", "--output", f"runs/{out}",
+            "--workers", "10", "--output", f"runs/{out}",
             "--resume", f"runs/{st['last_result']}",
             "--seed", str(600000 + rnd)]
         if st["warm"]:
