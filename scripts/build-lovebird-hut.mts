@@ -309,26 +309,6 @@ const components = [
 ];
 
 // —— 铰链配合（记录意图；单转轴不成四杆，求解器自动忽略）+ 电机仿真 ——
-// ========== 装配仿真：门组拆成可切换的两组——装配态（显示）/ 爆炸态（隐藏） ==========
-// 爆炸态是门组四件的副本，各自沿安装方向拉开；在组件列表里
-// 隐藏「门组·装配态」+ 显示「门组·爆炸态」即切换查看爆炸分解。
-const asmGroup = { id: "门组·装配态", parentId: "", name: "门组·装配态", path: "feudal3d:assembly:门组·装配态", configuration, assembly: true, suppressed: false, hidden: false, fixed: false, transformSI: tId };
-const expGroup = { id: "门组·爆炸态", parentId: "", name: "门组·爆炸态", path: "feudal3d:assembly:门组·爆炸态", configuration, assembly: true, suppressed: false, hidden: true, fixed: false, transformSI: tId };
-components.push(asmGroup, expGroup);
-const doorIds = new Set(["门框圈-1", "翻板-1", "耳轴销-左", "耳轴销-右"]);
-for (const c of components) if (doorIds.has(c.id)) c.parentId = "门组·装配态";
-for (const [srcId, newId, dy] of [
-  ["门框圈-1", "门框圈·爆炸", 0],
-  ["翻板-1", "翻板·爆炸", -0.055],
-  ["耳轴销-左", "耳轴销·爆炸1", -0.035],
-  ["耳轴销-右", "耳轴销·爆炸2", -0.035],
-] as [string, string, number][]) {
-  const src = components.find(c => c.id === srcId)!;
-  const t = [...src.transformSI];
-  t[10] += dy;
-  components.push({ ...src, id: newId, name: newId, parentId: "门组·爆炸态", transformSI: t, fixed: false });
-}
-
 const refEnt = (componentId: string, x: number, y: number) => ({ componentId, type: "reference", parametersSI: [x / 1000, y / 1000], parametersFrame: "local" });
 const mates = [
   { id: "@mate/翻板铰链", scope: "", name: "翻板铰链", type: "feudal3dHINGE", alignment: "swMateAlignALIGNED", suppressed: false,
@@ -379,6 +359,28 @@ const out = process.argv[2] || "E:\\my_data\\feudal3d_projects\\牡丹鹦鹉挡�
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, JSON.stringify(snapshot));
 console.log(`已写出 ${out}`);
+
+// ========== 装配仿真快照：单独小文件，只装门组四件的爆开位姿 ==========
+// 圈为锚（原位），翻板/双销沿插入方向（圈内孔侧）拉开，打开即看装配顺序。
+const asmOffsets: Record<string, number> = { "翻板-1": -0.055, "耳轴销-左": -0.035, "耳轴销-右": -0.035 };
+const asmComponents = ["门框圈-1", "翻板-1", "耳轴销-左", "耳轴销-右"].map(id => {
+  const c = components.find(c => c.id === id)!;
+  const dy = asmOffsets[id] ?? 0;
+  if (!dy) return { ...c };
+  const t = [...c.transformSI]; t[10] += dy;
+  return { ...c, transformSI: t };
+});
+const asmSnapshot = {
+  ...snapshot,
+  name: "牡丹鹦鹉挡风窝·装配仿真",
+  components: asmComponents,
+  mates: [],
+  motors: snapshot.motors.filter((m: { componentId: string }) => m.componentId === "翻板-1"),
+  parts: Object.fromEntries(Object.entries(snapshot.parts).filter(([k]) => /门框圈|翻板|耳轴销/.test(k))),
+};
+const outAsm = out.replace(/\.f3d\.json$/, "-装配仿真.f3d.json");
+writeFileSync(outAsm, JSON.stringify(asmSnapshot));
+console.log(`已写出 ${outAsm}`);
 
 // ========== 分件 STL（打印方向已摆正）==========
 function dropToBed(pos: number[], map?: (x: number, y: number, z: number) => [number, number, number]) {
