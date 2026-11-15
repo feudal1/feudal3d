@@ -152,9 +152,9 @@ def probe_info(logname, tag):
 
 def apply_probe_result(st, climb, prnd, contort=0., air=0., stuck=0.):
     last_x = max((x for _, x in st["warm"]), default=0.0)
-    freeze_x = round(min(last_x + 0.08, climb - 0.44), 2)
+    freeze_x = round(min(last_x + 0.08, climb - 0.40), 2)
     clean = air <= 20. and stuck <= 90.
-    if climb >= last_x + 0.46 and freeze_x > last_x + 0.01 and contort <= 12. and clean:
+    if climb >= last_x + 0.44 and freeze_x > last_x + 0.01 and contort <= 12. and clean:
         st["warm"].append([st["pending_reach"], freeze_x])
         log(f"froze {st['pending_reach']}@{freeze_x} "
             f"(chain now {len(st['warm'])} segments)")
@@ -162,7 +162,7 @@ def apply_probe_result(st, climb, prnd, contort=0., air=0., stuck=0.):
         log(f"r{prnd} reach not freezable "
             f"(climb={climb:.3f}, contort={contort:.1f}s, "
             f"air={air:.1f}s, stuck={stuck:.1f}s, "
-            f"need >={last_x + 0.46:.2f}, contort<=12s, "
+            f"need >={last_x + 0.44:.2f}, contort<=12s, "
             f"air<=20s, stuck<=90s)")
     st["pending_reach"] = None
 
