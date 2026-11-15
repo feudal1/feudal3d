@@ -62,7 +62,9 @@ MAX_ANKLE_ROUNDS = 40
 TARGET_CLIMB = 2.78
 # Human checkpoint: every CHECKPOINT_EVERY chain rounds, pause before
 # launch_train until runs/chain-approve.json contains {"round": >=N}.
-CHECKPOINT_EVERY = 3
+# Disabled (0): user asked for unattended runs with only the final
+# completion notification. Set back to 3 to re-enable review pauses.
+CHECKPOINT_EVERY = 0
 APPROVE_FILE = RUNS / "chain-approve.json"
 TICK = 30
 
@@ -208,7 +210,7 @@ def chain_tick(st):
         st["phase"] = "launch_train"
         return None
     if ph == "launch_train":
-        if st["round"] % CHECKPOINT_EVERY == 0:
+        if CHECKPOINT_EVERY > 0 and st["round"] % CHECKPOINT_EVERY == 0:
             try:
                 ok = (json.loads(APPROVE_FILE.read_text(encoding="utf-8"))
                       .get("round") or 0) >= st["round"]

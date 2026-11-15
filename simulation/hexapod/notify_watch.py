@@ -19,25 +19,11 @@ LOG = ROOT / "runs" / "autopilot-master.log"
 STATE = ROOT / "runs" / "master-state.json"
 POLL = 15
 
+# User preference: only the final success notice is pushed to the taskbar
+# queue. Round/checkpoint/error events stay in autopilot-master.log only.
 RULES = [
-    (re.compile(r"chain r(\d+) done: score=([-\d.]+) reach=([\d.]+)"),
-     lambda m: f"第 {m.group(1)} 轮训练完成\nscore={m.group(2)}  reach={m.group(3)} m"),
     (re.compile(r"CHAIN SUCCESS"),
      lambda m: "训练完成！\n机器人已爬完全梯"),
-    (re.compile(r"(chain|ankle) tick error: (.*)"),
-     lambda m: f"{m.group(1)} 轨编排出错\n{m.group(2)}"),
-    (re.compile(r"r(\d+): no result json; retrying same round"),
-     lambda m: f"第 {m.group(1)} 轮没有产出结果，将重试"),
-    (re.compile(r"ankle r(\d+): no result json; retrying"),
-     lambda m: f"踝足第 {m.group(1)} 轮没有产出结果，将重试"),
-    (re.compile(r"(r\d+|ankle r\d+) train timeout; killing"),
-     lambda m: f"{m.group(1)} 训练超时，已终止并将重试"),
-    (re.compile(r"(r\d+): probe timeout; killing"),
-     lambda m: f"{m.group(1)} 探针超时，已终止"),
-    (re.compile(r"CHECKPOINT r(\d+): paused"),
-     lambda m: f"第 {m.group(1)} 轮到检查点，训练已暂停\n请看最新视频，没问题回复「继续」"),
-    (re.compile(r"master autopilot exit"),
-     lambda m: "编排器已退出"),
 ]
 
 TITLE = "六足爬楼训练"
