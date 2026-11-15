@@ -44,7 +44,7 @@ CHAIN_ENV = ["--step-levels", "2", "--tail-step-levels", "5",
              "--link-penetration-penalty", "300",
              "--stuck-penalty", "0.05", "--pace-penalty", "0.05",
              "--launch-penalty", "50", "--contort-penalty", "0.3",
-             "--air-penalty", "0.1"]
+             "--air-penalty", "1.0"]
 ANKLE_ENV = ["--ankle-feet", "--step-levels", "2",
              "--mass-scale", ".7", "--servo-kp", "60",
              "--leg-upper", ".30", "--leg-lower", ".55",
@@ -148,17 +148,20 @@ def probe_info(logname, tag):
     return None
 
 
-def apply_probe_result(st, climb, prnd, contort=0.):
+def apply_probe_result(st, climb, prnd, contort=0., air=0., stuck=0.):
     last_x = max((x for _, x in st["warm"]), default=0.0)
     freeze_x = round(min(last_x + 0.08, climb - 0.44), 2)
-    if climb >= last_x + 0.46 and freeze_x > last_x + 0.01 and contort <= 12.:
+    clean = air <= 20. and stuck <= 90.
+    if climb >= last_x + 0.46 and freeze_x > last_x + 0.01 and contort <= 12. and clean:
         st["warm"].append([st["pending_reach"], freeze_x])
         log(f"froze {st['pending_reach']}@{freeze_x} "
             f"(chain now {len(st['warm'])} segments)")
     else:
-        log(f"r{prnd} reach not deep enough to freeze "
+        log(f"r{prnd} reach not freezable "
             f"(climb={climb:.3f}, contort={contort:.1f}s, "
-            f"need >={last_x + 0.46:.2f} and contort<=12s)")
+            f"air={air:.1f}s, stuck={stuck:.1f}s, "
+            f"need >={last_x + 0.46:.2f}, contort<=12s, "
+            f"air<=20s, stuck<=90s)")
     st["pending_reach"] = None
 
 
@@ -193,8 +196,15 @@ def chain_tick(st):
         info = probe_info(st["probe_log"], f"r{st.get('probe_rnd')}reach")
         climb = (info or {}).get("peak_climb_m") or 0.0
         contort = (info or {}).get("contort_seconds") or 0.0
-        log(f"r{st.get('probe_rnd')} reach probe climb={climb} contort={contort:.1f}s")
-        apply_probe_result(st, climb, st.get("probe_rnd"), contort)
+        air = (info or {}).get("air_seconds_at_peak")
+        if air is None:
+            air = (info or {}).get("air_seconds") or 0.0
+        stuck = (info or {}).get("stuck_seconds_at_peak")
+        if stuck is None:
+            stuck = (info or {}).get("stuck_seconds") or 0.0
+        log(f"r{st.get('probe_rnd')} reach probe climb={climb} "
+            f"contort={contort:.1f}s air={air:.1f}s stuck={stuck:.1f}s")
+        apply_probe_result(st, climb, st.get("probe_rnd"), contort, air, stuck)
         st["phase"] = "launch_train"
         return None
     if ph == "launch_train":
@@ -367,7 +377,13 @@ def main():
         info = probe_info(f"r{cn}reach-probe.log", f"r{cn}reach")
         if info is not None:
             apply_probe_result(chain, info.get("peak_climb_m") or 0.0, cn,
-                               info.get("contort_seconds") or 0.0)
+                               info.get("contort_seconds") or 0.0,
+                               info.get("air_seconds_at_peak")
+                               if info.get("air_seconds_at_peak") is not None
+                               else info.get("air_seconds") or 0.0,
+                               info.get("stuck_seconds_at_peak")
+                               if info.get("stuck_seconds_at_peak") is not None
+                               else info.get("stuck_seconds") or 0.0)
             chain["phase"] = "launch_train"
             log(f"recovered r{cn} probe result climb={info.get('peak_climb_m')}")
     ankle_climb = (ares.get("best_reach") or {}).get("peak_climb_m") or 0

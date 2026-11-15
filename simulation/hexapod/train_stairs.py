@@ -574,6 +574,8 @@ class StairEnv:
         max_lateral = 0.
         max_base_x = start_x
         max_gated_x = start_x
+        peak_air_seconds = 0.
+        peak_stuck_seconds = 0.
         force_sum = np.zeros(len(self.qpos))
         force_peak = np.zeros(len(self.qpos))
         force_steps = 0
@@ -710,8 +712,10 @@ class StairEnv:
                 # no climb credit.
                 cur_z = float(self.data.qpos[self.base+2])
                 expected_z_t = min(max(cur_x, 0.)/self.step_spacing, self.steps)*self.rise
-                if cur_z >= expected_z_t - .4:
-                    max_gated_x = max(max_gated_x, cur_x)
+                if cur_z >= expected_z_t - .4 and cur_x > max_gated_x:
+                    max_gated_x = cur_x
+                    peak_air_seconds = air_seconds
+                    peak_stuck_seconds = stuck_seconds
                 feet_x = self.data.geom_xpos[self.foot_ids, 0]
                 hand_supports = sum(v == self.steps for v in hand_levels)
                 feet_on_top = sum(v == self.steps for v in foot_levels)
@@ -754,10 +758,13 @@ class StairEnv:
                     max_link_penetration_tail = link_pen
             if terrain and k % stuck_window == 0 and k > 0:
                 # Stuck-time metric: ~1s windows with <4mm body-x progress while
-                # the body is still up count as stalled crawling. Warm replays
-                # contribute a constant offset; tail stalls give CEM gradient.
+                # the body is still up count as stalled crawling. Tail-expert
+                # region only — warm replays are frozen trajectories every
+                # candidate shares, so their stalls are a constant offset that
+                # would deadlock both CEM ranking and freeze gating.
                 cur_z_s = float(self.data.qpos[self.base+2])
-                if (stuck_ref_x is not None and cur_z_s > .5
+                if (active == len(warm_segments)
+                        and stuck_ref_x is not None and cur_z_s > .5
                         and float(self.data.qpos[self.base]) - stuck_ref_x < .004):
                     stuck_seconds += (k - stuck_ref_k) * self.model.opt.timestep
                 stuck_ref_x = float(self.data.qpos[self.base])
@@ -787,6 +794,18 @@ class StairEnv:
                     pace_crossings.append(t)
                     pace_next_z += self.rise
             if trace is not None and terrain and k % 334 == 0:
+                contacted_legs = set()
+                for contact in self.data.contact:
+                    a, b = int(contact.geom1), int(contact.geom2)
+                    if a in self.support_ids and b in self.surface_ids:
+                        contacted_legs.add(self.leg_of_geom[a])
+                    elif b in self.support_ids and a in self.surface_ids:
+                        contacted_legs.add(self.leg_of_geom[b])
+                swing_idx = getattr(gait, 'active', None)
+                swing_leg_t = (self.leg_of_geom.get(int(self.gait_feet_ids[swing_idx]))
+                               if swing_idx is not None else None)
+                air_legs_t = [i for i in range(self.leg_count)
+                              if i != swing_leg_t and i not in contacted_legs]
                 frame_rotation = np.empty(9)
                 mujoco.mju_quat2Mat(frame_rotation, self.data.qpos[self.base+3:self.base+7])
                 trace({'t': round(t, 2),
@@ -797,6 +816,8 @@ class StairEnv:
                        'roll': round(float(math.atan2(float(frame_rotation[7]), float(frame_rotation[8]))), 4),
                        'feet': np.round(self.data.geom_xpos[self.gait_feet_ids], 4).tolist(),
                        'support': {str(key): val for key, val in self.top_supports().items()},
+                       'contacted': sorted(contacted_legs),
+                       'air_legs': air_legs_t,
                        'active': getattr(gait, 'active', None),
                        'target': (np.round(np.asarray(gait.target, dtype=float), 4).tolist()
                                   if getattr(gait, 'target', None) is not None else None)})
@@ -961,7 +982,7 @@ class StairEnv:
                       + self.air_penalty*air_seconds)
         if terrain and (self.summit_gait or len(params) > len(TERRAIN_NAMES)):
             score += 1.2*max_support_potential + .8*sum(self.top_supports().values())/self.leg_count + self.progress_weight*.5*(x-start_x) - (2 if fallen else 0)
-        info = {"progress_m": round(x-start_x, 3), "peak_progress_m": round(max_base_x-start_x, 3), "peak_climb_m": round(max_gated_x-start_x, 3), "base_height_m": round(z, 3), "pitch_rad": round(pitch, 3), "roll_rad": round(roll, 3), "max_supported_step": int(max_supported_step), "max_feet_on_steps": int(max_feet_on_steps), "max_foot_contacts": int(max_foot_contacts), "max_hand_contacts": int(max_hand_contacts), "max_foot_proximity": round(max_foot_proximity, 3), "max_penetration_m": round(max_penetration, 4), "max_link_penetration_m": round(max_link_penetration, 4), "max_penetration_tail_m": round(max_penetration_tail, 4), "max_link_penetration_tail_m": round(max_link_penetration_tail, 4), "stuck_seconds": round(stuck_seconds, 1), "pace_excess_s": round(pace_excess, 1), "launch_excess_s": round(launch_excess, 1), "contort_seconds": round(contort_seconds, 1), "air_seconds": round(air_seconds, 1), "step_times_s": [round(s, 1) for s in step_times] if len(pace_crossings) >= 3 else [], "success": bool(max_success_hold >= 3. and not fallen), "top_support_hold_s": round(max_success_hold, 3), "lateral_m": round(float(self.data.qpos[self.base+1]), 3), "support_potential": round(max_support_potential, 3), "sim_seconds": round(time_used, 2), "fallen": bool(fallen)}
+        info = {"progress_m": round(x-start_x, 3), "peak_progress_m": round(max_base_x-start_x, 3), "peak_climb_m": round(max_gated_x-start_x, 3), "base_height_m": round(z, 3), "pitch_rad": round(pitch, 3), "roll_rad": round(roll, 3), "max_supported_step": int(max_supported_step), "max_feet_on_steps": int(max_feet_on_steps), "max_foot_contacts": int(max_foot_contacts), "max_hand_contacts": int(max_hand_contacts), "max_foot_proximity": round(max_foot_proximity, 3), "max_penetration_m": round(max_penetration, 4), "max_link_penetration_m": round(max_link_penetration, 4), "max_penetration_tail_m": round(max_penetration_tail, 4), "max_link_penetration_tail_m": round(max_link_penetration_tail, 4), "stuck_seconds": round(stuck_seconds, 1), "pace_excess_s": round(pace_excess, 1), "launch_excess_s": round(launch_excess, 1), "contort_seconds": round(contort_seconds, 1), "air_seconds": round(air_seconds, 1), "air_seconds_at_peak": round(peak_air_seconds, 1), "stuck_seconds_at_peak": round(peak_stuck_seconds, 1), "step_times_s": [round(s, 1) for s in step_times] if len(pace_crossings) >= 3 else [], "success": bool(max_success_hold >= 3. and not fallen), "top_support_hold_s": round(max_success_hold, 3), "lateral_m": round(float(self.data.qpos[self.base+1]), 3), "support_potential": round(max_support_potential, 3), "sim_seconds": round(time_used, 2), "fallen": bool(fallen)}
         if terrain:
             info["force_mean_Nm"] = round(float(force_mean.max()), 2)
             info["force_peak_Nm"] = round(float(force_peak.max()), 2)
