@@ -57,8 +57,11 @@ ANKLE_ENV = ["--ankle-feet", "--step-levels", "2",
              "--launch-penalty", "50", "--contort-penalty", "0.3",
              "--foot-forward", "0.03"]
 
-MAX_CHAIN_CYCLE = 200
-MAX_ANKLE_ROUNDS = 40
+# Round numbers are cumulative across restarts (cold restart resumed at r223),
+# so the cap must be far above any plausible total or the chain silently
+# stops ticking once round exceeds it.
+MAX_CHAIN_CYCLE = 100000
+MAX_ANKLE_ROUNDS = 200
 TARGET_CLIMB = 2.78
 # Human checkpoint: every CHECKPOINT_EVERY chain rounds, pause before
 # launch_train until runs/chain-approve.json contains {"round": >=N}.
