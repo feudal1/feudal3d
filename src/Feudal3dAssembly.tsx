@@ -37,6 +37,8 @@ import { claimFeudal3dGamepad, FEUDAL3D_GAMEPAD_HINT, Feudal3dGamepadCrosshair, 
 import { assemblyAxisProbe, hingeAxisMoves, rigidDeltaMoves, solvePlanarHinges, type AssemblyAxisChannel } from "./feudal3dHinge";
 import { applyMotorAngle, defaultMotorAxis, motorAxisVector, type AssemblyMotor, type MotorAxis } from "./feudal3dMotor";
 import { aabbSizeMm, download3mf, downloadStl, fileStem3mf, formatAabbMm, meshFromGeometry, type Mesh3mf } from "./feudal3d3mf";
+import { parseStepFile } from "./stepLoader";
+import type { StepNodeData, StepParseResult } from "./stepParseTypes";
 
 type Component = { id: string; parentId: string; name: string; path: string; configuration: string; assembly: boolean; suppressed: boolean; hidden: boolean; fixed: boolean; transformSI?: number[] };
 type MoveChannel = "tx" | "ty" | "tz" | "rx" | "ry" | "rz";
@@ -206,6 +208,66 @@ function addOrdinaryComponent(s: AssemblySnapshot, name: string, nativeBodies: N
   const id = uniqueComponentId(name, s.components);
   const component: Component = { id, parentId: "", name: id, path, configuration, assembly: false, suppressed: false, hidden: false, fixed: s.components.length === 0, transformSI: IDENTITY_SI.slice() };
   return { snapshot: { ...s, name: s.name || "未命名项目", parts: { ...s.parts, [`${path}|${configuration}`]: { nativeBodies: nativeBodies.map(copyNativeBody) } }, components: [...s.components, component] }, component };
+}
+
+/**
+ * 把 STEP 解析结果按层级插进装配：中间节点成子装配，带网格的叶子成零件
+ * （importedBody 保形网格，含颜色）。occt 网格化时位置已烘成世界坐标（毫米），
+ * 所以全部组件都用单位变换，相对位置与源文件一致。
+ */
+function addStepComponents(s: AssemblySnapshot, result: StepParseResult, fileName: string): { snapshot: AssemblySnapshot; topId: string; partCount: number; meshCount: number } {
+  const fileStem = fileName.replace(/\.(step|stp)$/i, "").trim() || "STEP 零件";
+  const parts = { ...s.parts };
+  const components = s.components.slice();
+  let partCount = 0, meshCount = 0, topId = "";
+  const pushComponent = (name: string, parentId: string, assembly: boolean, path: string): Component => {
+    const id = uniqueComponentId(name, components);
+    const component: Component = { id, parentId, name: id, path, configuration: "默认", assembly, suppressed: false, hidden: false, fixed: components.length === 0, transformSI: IDENTITY_SI.slice() };
+    components.push(component);
+    return component;
+  };
+  const addPart = (node: StepNodeData, parentId: string, fallback: string): Component | null => {
+    const bodies: NativeBody[] = [];
+    node.meshIndices.forEach((meshIndex, i) => {
+      const mesh = result.meshes[meshIndex];
+      if (!mesh || mesh.positions.length < 9 || mesh.indices.length < 3) return;
+      meshCount++;
+      const body: NativeBody = { type: "importedBody", name: mesh.name || `实体 ${i + 1}`, positions: Array.from(mesh.positions), indices: Array.from(mesh.indices), scale: [1, 1, 1] };
+      if (mesh.color) body.color = `#${new THREE.Color(mesh.color[0], mesh.color[1], mesh.color[2]).getHexString()}`;
+      bodies.push(body);
+    });
+    if (!bodies.length) return null;
+    partCount++;
+    const path = uniqueOrdinaryPath(node.name || fallback, parts);
+    parts[`${path}|默认`] = { nativeBodies: bodies };
+    return pushComponent(node.name || fallback, parentId, false, path);
+  };
+  const addAssembly = (name: string, parentId: string): Component => {
+    const id = uniqueComponentId(name, components);
+    const component: Component = { id, parentId, name: id, path: `feudal3d:assembly:${id}`, configuration: "默认", assembly: true, suppressed: false, hidden: false, fixed: components.length === 0, transformSI: IDENTITY_SI.slice() };
+    components.push(component);
+    return component;
+  };
+  const addNode = (node: StepNodeData, parentId: string): void => {
+    const hasMeshes = node.meshIndices.length > 0;
+    if (!hasMeshes && !node.children.length) return;
+    if (hasMeshes && !node.children.length) { addPart(node, parentId, fileStem); return; }
+    const assembly = addAssembly(node.name || fileStem, parentId);
+    if (hasMeshes) addPart(node, assembly.id, node.name || fileStem);
+    for (const child of node.children) addNode(child, assembly.id);
+  };
+  const root = result.root;
+  if (!root.children.length && root.meshIndices.length) {
+    // 单实体文件：直接挂一个零件，不再套一层子装配
+    topId = addPart(root, "", fileStem)?.id ?? "";
+  } else {
+    const assembly = addAssembly(root.name || fileStem, "");
+    topId = assembly.id;
+    if (root.meshIndices.length) addPart(root, assembly.id, fileStem);
+    for (const child of root.children) addNode(child, assembly.id);
+  }
+  if (!partCount) throw new Error("文件里没有可导入的实体网格");
+  return { snapshot: { ...s, parts, components }, topId, partCount, meshCount };
 }
 
 function addOrdinaryInstance(s: AssemblySnapshot, source: Component): { snapshot: AssemblySnapshot; component: Component } {
@@ -3390,6 +3452,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const [future, setFuture] = useState<AssemblySnapshot[]>([]);
   const snapshotRef = useRef<AssemblySnapshot | null>(null);
   const upload = useRef<HTMLInputElement>(null);
+  const stepUpload = useRef<HTMLInputElement>(null);
   const treeListRef = useRef<HTMLDivElement | null>(null);
   /** 移动模式刚写进快照的那份数据：场景节点已手动就位，snapshot 恰好是它时跳过重建（重建会把相机重置回默认视角） */
   const skipRebuildFor = useRef<AssemblySnapshot | null>(null);
@@ -4076,6 +4139,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       { id: "paste", label: "粘贴模型", group: "项目", disabled: busy, run: () => onPasteModel?.() },
       { id: "new-part", label: "新建普通模型", group: "项目", disabled: busy, run: () => { void createOrdinary(); } },
       { id: "insert", label: "插入普通模型", group: "项目", disabled: busy || !snapshot?.components.some(c => !c.assembly), run: () => { void insertOrdinary(); } },
+      { id: "import-step", label: "导入 STEP", group: "项目", disabled: busy || !snapshot, run: () => stepUpload.current?.click() },
       { id: "array", label: arrayOpen ? "关闭零件阵列" : "零件阵列", group: "项目", disabled: busy || !snapshot?.components.some(c => !c.assembly), run: () => { setArrayPartIds(selected && snapshot?.components.some(c => c.id === selected && !c.assembly) ? new Set([selected]) : new Set()); setArrayOpen(open => !open); } },
       { id: "multi", label: multiSelectMode ? "完成多选" : "多选模型", group: "项目", disabled: busy || !snapshot?.components.some(c => !c.assembly) || !!mateDraft || moveMode, run: () => { if (multiSelectMode) setMultiSelectMode(false); else { setMultiSelectedIds(new Set()); setSelected(""); setMateId(""); setMultiSelectMode(true); setMessage("多选模式已开启，请在模型或装配树中选择两件模型"); } } },
       { id: "rebuild", label: "重建模型", group: "项目", disabled: !snapshot || busy, run: () => { skipRebuildFor.current = null; setRebuildVersion(v => v + 1); } },
@@ -4816,6 +4880,19 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       setSelected(component.id);
       setMessage(`已在项目中插入「${component.name}」（与「${source.name}」共用同一零件）`);
     } catch (e) { setMessage(String(e)); }
+  }
+  /** 导入 STEP：解析成保形网格体，按文件层级插成组件/子装配 */
+  async function importStepFile(file: File) {
+    if (busy || !snapshot) return;
+    setBusy(true);
+    setMessage(`正在解析 ${file.name}（首次需加载几何内核，大装配体要等一会儿）…`);
+    try {
+      const result = await parseStepFile(file);
+      const { snapshot: next, topId, partCount, meshCount } = addStepComponents(snapshot, result, file.name);
+      await accept(next, { selectedId: topId });
+      setMessage(`已导入 ${file.name}：${partCount} 个零件、${meshCount} 个实体网格；层级与颜色按 STEP 保留，可作配合对象`);
+    } catch (e) { setMessage(String(e)); }
+    finally { setBusy(false); }
   }
   async function createArray() {
     if (busy || !snapshot) return;
@@ -5573,6 +5650,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     <Feudal3dGamepadMenuOverlay />
     <Feudal3dGamepadRadialOverlay />
     <input hidden ref={upload} type="file" accept=".json,.f3d.json" onChange={async e => { try { const f = e.target.files?.[0]; if (f) { const disk = await resolveOpenedFeudal3dProjectPath(f); setProjectFilePath(disk); const snap = validate(JSON.parse(await f.text())); await accept(snap, undefined, false); if (disk) { rememberProjectPath(disk); await recordOpen(snap, ""); } setMessage(disk ? `已打开 ${disk}` : "已打开项目（未拿到磁盘路径，DXF 无法写到 f3d 同目录）"); } } catch (err) { setMessage(String(err)); } e.target.value = ""; }} />
+    <input hidden ref={stepUpload} type="file" accept=".step,.stp" onChange={async e => { const f = e.target.files?.[0]; if (f) await importStepFile(f); e.target.value = ""; }} />
     {recentOpen ? <Feudal3dRecentProjectsDialog busy={busy} onClose={() => setRecentOpen(false)} onOpen={(p) => { void openProjectAt(p); }} /> : null}
     {purchasedOpen ? <Feudal3dPurchasedPanel items={snapshot?.purchased ?? []} projectName={snapshot?.name ?? ""} projectFilePath={projectFilePath} busy={busy} onClose={() => setPurchasedOpen(false)} onCommit={commitPurchased} /> : null}
     {arrayOpen ? <div style={{ position: "absolute", inset: 0, zIndex: 100, background: "#0f172a66", display: "grid", placeItems: "center", padding: 16 }}>
@@ -5643,6 +5721,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
               { id: "tree", section: "模型", label: treeOpen ? "收起模型树" : "模型树", title: "展开左侧模型树（装配层级，含子装配分组），配合「项目模型列表」用", primary: treeOpen, run: () => setTreeOpen(open => !open) },
               { id: "new-part", section: "模型", label: "新建普通模型", disabled: busy, run: () => { void createOrdinary(); } },
               { id: "insert", section: "模型", label: "插入普通模型", disabled: busy || !hasParts, run: () => { void insertOrdinary(); } },
+              { id: "import-step", section: "模型", label: "导入 STEP", title: "把 .step/.stp 文件解析成组件插进当前装配；层级变子装配，实体成保形网格体", disabled: busy || !snapshot, run: () => stepUpload.current?.click() },
               { id: "array", section: "模型", label: "零件阵列", title: "多选零件并按方向、间距和数量创建阵列子装配体", disabled: busy || !hasParts, run: () => { setArrayPartIds(selected && snapshot?.components.some(c => c.id === selected && !c.assembly) ? new Set([selected]) : new Set()); setArrayOpen(true); } },
               { id: "multi", section: "模型", label: multiSelectMode ? "完成多选" : "多选模型", title: multiSelectMode ? "结束多选；当前选择保留用于测量" : "开启后可在模型或装配树中逐个选择模型，再点一次取消选择", disabled: busy || !hasParts || !!mateDraft || moveMode, primary: multiSelectMode, run: () => { if (multiSelectMode) setMultiSelectMode(false); else { setMultiSelectedIds(new Set()); setSelected(""); setMateId(""); setMultiSelectMode(true); setMessage("多选模式已开启，请在模型或装配树中选择两件模型"); } } },
               { id: "rebuild", section: "模型", label: "重建模型", title: "重新生成所有零件的三维显示；增删零件或修改零件数据后会自动重建，删除或修改配合不需要重建", disabled: !snapshot || busy, run: () => { skipRebuildFor.current = null; setRebuildVersion(v => v + 1); } },
