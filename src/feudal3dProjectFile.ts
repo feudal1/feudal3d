@@ -504,6 +504,12 @@ export async function savePastedFeudal3dProject(project: unknown, name: string, 
   return { path: filePath, via: "browser", message: `已粘贴到本机（未连上项目目录），已打开 ${stem}` };
 }
 
+/** 项目正文必须是 JSON。可达但不是接口的源（隧道网页、SPA 兜底、「接口电脑」指错）会 200 回 HTML，不能当项目更不能写进本地库。 */
+function looksLikeProjectJson(text: string): boolean {
+  const t = text.trimStart();
+  return t.startsWith("{") || t.startsWith("[");
+}
+
 export async function readFeudal3dProjectText(filePath: string): Promise<string> {
   const browser = readBrowserFeudal3dProjectText(filePath);
   if (browser) return browser;
@@ -513,13 +519,16 @@ export async function readFeudal3dProjectText(filePath: string): Promise<string>
     // browser-feudal3d/ 是手机本地项目（电脑上不存在），直接读本地库，不浪费一次远程探测
     if (isLocalOnlyProjectPath(filePath)) {
       const row = await getLocalProject(filePath);
-      if (row) return row.text;
+      if (row && looksLikeProjectJson(row.text)) return row.text;
       throw new Error("手机上没有这份项目的本地副本");
     }
     // App：手机上有没同步到电脑的改动就以手机为准；否则联网读电脑最新（短超时）并顺手缓存，
-    // 断网/超时回退本地缓存副本，做到不依赖电脑也能打开
+    // 断网/超时回退本地缓存副本，做到不依赖电脑也能打开。
+    // 本地副本同样要验 JSON：旧版本可能把网页源回的 HTML 缓存进来，污染过的正文不能再当副本用
     const cachedRow = await getLocalProject(filePath);
+    const cachedText = cachedRow && looksLikeProjectJson(cachedRow.text) ? cachedRow.text : null;
     if (!cachedRow?.dirtyLocal) {
+      let hitWrongSource = false;
       try {
         const res = await fetchChatApi(
           `/api/chat-artifact?path=${encodeURIComponent(filePath)}`,
@@ -527,19 +536,28 @@ export async function readFeudal3dProjectText(filePath: string): Promise<string>
         );
         if (res.ok) {
           const text = await res.text();
-          void putLocalProject(filePath, text, { dirty: false });
-          return text;
+          if (looksLikeProjectJson(text)) {
+            void putLocalProject(filePath, text, { dirty: false });
+            return text;
+          }
+          hitWrongSource = true;
         }
       } catch {
         /* 断网/不在局域网，走本地副本 */
       }
+      if (cachedText) return cachedText;
+      if (hitWrongSource) {
+        throw new Error("连上的接口回的是网页不是项目文件：确认电脑 feudal3d 接口已开（8794）、「接口电脑」没指到网页源");
+      }
     }
-    if (cachedRow) return cachedRow.text;
+    if (cachedText) return cachedText;
     throw new Error("连不上电脑，手机上也没有这份项目的本地副本");
   }
   const res = await fetch(`${getChatProxyDefaultOrigin()}/api/chat-artifact?path=${encodeURIComponent(filePath)}`);
   if (!res.ok) throw new Error(`读取项目失败 HTTP ${res.status}`);
-  return res.text();
+  const text = await res.text();
+  if (!looksLikeProjectJson(text)) throw new Error("接口回的是网页不是项目文件：确认 chat-proxy/feudal3d 接口已开（8794）");
+  return text;
 }
 
 /** 打开或成功写入后记下 mtime/size，供下次保存做磁盘 CAS。返回 mtime，没有则是 0。 */

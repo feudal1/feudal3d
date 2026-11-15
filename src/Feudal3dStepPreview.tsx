@@ -185,6 +185,9 @@ export default function Feudal3dStepPreview(props: { onClose: () => void; initia
           const text = await res.text().catch(() => "");
           throw new Error(`读取文件失败（HTTP ${res.status}）${text ? `：${text.slice(0, 120)}` : ""}`);
         }
+        if ((res.headers.get("content-type") ?? "").includes("text/html")) {
+          throw new Error("连上的接口回的是网页不是模型文件：确认电脑 feudal3d 接口已开（8794）");
+        }
         const blob = await res.blob();
         if (parseSeqRef.current !== seq) return;
         await openFile(new File([blob], fileName));
