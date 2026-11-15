@@ -151,19 +151,24 @@ def probe_info(logname, tag):
 
 
 def apply_probe_result(st, climb, prnd, contort=0., air=0., stuck=0.):
+    # climb = gated_peak_x - START_X(-0.45), so peak_x = climb - 0.45.
+    # Freeze only up to 0.12 m before the observed peak: the frozen segment
+    # must replay cleanly through its whole range, not up to the fall point.
     last_x = max((x for _, x in st["warm"]), default=0.0)
-    freeze_x = round(min(last_x + 0.08, climb - 0.40), 2)
+    peak_x = climb - 0.45
+    freeze_x = round(min(last_x + 0.08, peak_x - 0.12), 2)
     clean = air <= 20. and stuck <= 90.
-    if climb >= last_x + 0.44 and freeze_x > last_x + 0.01 and contort <= 12. and clean:
+    if (peak_x >= last_x + 0.15 and freeze_x > last_x + 0.02
+            and contort <= 12. and clean):
         st["warm"].append([st["pending_reach"], freeze_x])
         log(f"froze {st['pending_reach']}@{freeze_x} "
             f"(chain now {len(st['warm'])} segments)")
     else:
         log(f"r{prnd} reach not freezable "
-            f"(climb={climb:.3f}, contort={contort:.1f}s, "
+            f"(climb={climb:.3f}, peak_x={peak_x:.3f}, contort={contort:.1f}s, "
             f"air={air:.1f}s, stuck={stuck:.1f}s, "
-            f"need >={last_x + 0.44:.2f}, contort<=12s, "
-            f"air<=20s, stuck<=90s)")
+            f"need peak_x>={last_x + 0.15:.2f} and freeze<peak_x-0.12, "
+            f"contort<=12s, air<=20s, stuck<=90s)")
     st["pending_reach"] = None
 
 
