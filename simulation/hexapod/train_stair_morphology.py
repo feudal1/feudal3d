@@ -103,10 +103,19 @@ def load_seed(path):
 
 def _reach_clean(info):
     """Reject physics-launch exploits and jammed/deformed crawling: any rise
-    band crossed implausibly fast, or >12 s of sustained extreme pitch."""
+    band crossed implausibly fast, or >12 s of sustained extreme pitch.
+    Air-stepping/stall budgets match the master freeze gate so reach
+    candidates are not guaranteed probe rejections."""
     info = info or {}
+    air = info.get('air_seconds_at_peak')
+    if air is None:
+        air = info.get('air_seconds', 0.)
+    stuck = info.get('stuck_seconds_at_peak')
+    if stuck is None:
+        stuck = info.get('stuck_seconds', 0.)
     return (info.get('launch_excess_s', 0.) <= 0.5
-            and info.get('contort_seconds', 0.) <= 12.)
+            and info.get('contort_seconds', 0.) <= 12.
+            and air <= 20. and stuck <= 90.)
 
 
 def train(args):
