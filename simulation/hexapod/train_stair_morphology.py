@@ -115,7 +115,7 @@ def _reach_clean(info):
         stuck = info.get('stuck_seconds', 0.)
     return (info.get('launch_excess_s', 0.) <= 0.5
             and info.get('contort_seconds', 0.) <= 12.
-            and air <= 20. and stuck <= 90.)
+            and air <= 10. and stuck <= 90.)
 
 
 def train(args):

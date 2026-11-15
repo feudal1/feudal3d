@@ -44,7 +44,7 @@ CHAIN_ENV = ["--step-levels", "2", "--tail-step-levels", "5",
              "--link-penetration-penalty", "300",
              "--stuck-penalty", "0.05", "--pace-penalty", "0.05",
              "--launch-penalty", "50", "--contort-penalty", "0.3",
-             "--air-penalty", "1.0"]
+             "--air-penalty", "1.5"]
 ANKLE_ENV = ["--ankle-feet", "--step-levels", "2",
              "--mass-scale", ".7", "--servo-kp", "60",
              "--leg-upper", ".30", "--leg-lower", ".55",
@@ -157,7 +157,7 @@ def apply_probe_result(st, climb, prnd, contort=0., air=0., stuck=0.):
     last_x = max((x for _, x in st["warm"]), default=0.0)
     peak_x = climb - 0.45
     freeze_x = round(min(last_x + 0.08, peak_x - 0.12), 2)
-    clean = air <= 20. and stuck <= 90.
+    clean = air <= 10. and stuck <= 90.
     if (peak_x >= last_x + 0.15 and freeze_x > last_x + 0.02
             and contort <= 12. and clean):
         st["warm"].append([st["pending_reach"], freeze_x])
@@ -168,7 +168,7 @@ def apply_probe_result(st, climb, prnd, contort=0., air=0., stuck=0.):
             f"(climb={climb:.3f}, peak_x={peak_x:.3f}, contort={contort:.1f}s, "
             f"air={air:.1f}s, stuck={stuck:.1f}s, "
             f"need peak_x>={last_x + 0.15:.2f} and freeze<peak_x-0.12, "
-            f"contort<=12s, air<=20s, stuck<=90s)")
+            f"contort<=12s, air<=10s, stuck<=90s)")
     st["pending_reach"] = None
 
 
