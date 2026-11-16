@@ -236,7 +236,7 @@ def chain_tick(st):
                 return None
         out = f"spider-11step-chain{rnd - 61}-r{rnd}-20261109.json"
         args = [sys.executable, "-u", "train_stair_morphology.py"] + CHAIN_ENV + [
-            "--workers", "10", "--output", f"runs/{out}",
+            "--workers", "8", "--output", f"runs/{out}",
             "--resume", f"runs/{st['last_result']}",
             "--seed", str(600000 + rnd)]
         if st["warm"]:
@@ -406,7 +406,10 @@ def main():
         if c > best_climb:
             best_ankle, best_climb = p, c
     ankle = {
-        "round": an + 1, "last_result": ap.name,
+        # Ankle track paused: it loses every CPU cycle to the chain line and
+        # saturated the box (user couldn't launch games). Set round beyond
+        # the cap so ankle_tick never fires; revert to an + 1 to resume.
+        "round": MAX_ANKLE_ROUNDS + 1, "last_result": ap.name,
         "best_result": best_ankle.name, "best_climb": best_climb,
         "phase": "launch_train", "proc": None, "lf": None,
     }
