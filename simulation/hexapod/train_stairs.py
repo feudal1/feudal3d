@@ -283,6 +283,12 @@ class StairEnv:
         if self.hook_feet:
             self.foot_clearance = .040
             self.edge_margin = .012
+        # Feet aim foot_press below the geometric touch point: exact-touch
+        # targets leave zero contact margin, so stance legs read as air
+        # steps. A millimetre of press keeps contacts registered. Chains
+        # must be trained AND replayed under the same press to stay
+        # self-consistent.
+        self.foot_press = .001
         self.pitch_limit = float(pitch_limit)
         self.travel = tuple(travel)
         self.configured_travel = tuple(travel)

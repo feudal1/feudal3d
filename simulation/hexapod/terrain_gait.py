@@ -199,7 +199,9 @@ class TerrainGait:
                     target_x = max(target_x, follow_level*spacing + margin)
                     target_x = min(target_x, self.start[0] + spacing)
             self.target = np.array([target_x, self.home[active, 1],
-                                    self.height(target_x, self.home[active, 1])+getattr(self.env, 'foot_clearance', .032)])
+                                    self.height(target_x, self.home[active, 1])
+                                    + getattr(self.env, 'foot_clearance', .032)
+                                    - getattr(self.env, 'foot_press', 0.)])
         u = (t/p[1]) % 1.
         foot = self.start.copy()
         xy_progress = smooth((u-.28)/.44)
