@@ -133,9 +133,15 @@ def train(args):
         # A quadruped folds its legs if the body hangs at hexapod stance
         # height, so seed the search in the taller stable regime.
         mean, low, high, sigma = mean.copy(), low.copy(), high.copy(), sigma.copy()
-        mean[2] = max(mean[2], .42)
-        high[2] = max(high[2], .60)
+        mean[2] = max(mean[2], float(os.environ.get('HEXAPOD_QUAD_BH_MEAN', '.42')))
+        high[2] = max(high[2], float(os.environ.get('HEXAPOD_QUAD_BH_HIGH', '.60')))
         sigma[2] = max(sigma[2], .05)
+        # Optional experiment overrides: wider lateral foot spread and a
+        # lower body centre for tip-over resistance.
+        spread_high = float(os.environ.get('HEXAPOD_QUAD_SPREAD_HIGH', '0'))
+        if spread_high:
+            high[4] = max(high[4], spread_high)
+            mean[4] = min(high[4], max(mean[4], spread_high-.25))
     rng = np.random.default_rng(args.seed)
     history = []
     env_kwargs = dict(tread=.18, rise=.25, steps=11, seconds=args.seconds,
