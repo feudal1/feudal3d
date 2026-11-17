@@ -11,6 +11,7 @@ import { swBridgeRequest } from "./swMcpClient";
 import type { ReverseCut, ReverseFeature, ReverseReport } from "./feudal3dReverse";
 import type { Feudal3dLoadSpec } from "./feudal3dEngine";
 import { bodyGeometry, copyNativeBody, decodeMesh, inside, kindName, matrixToTransformSI, reconstructBody, worldMatrix, type NativeBody, type NativeOperation, type SourceMesh } from "./feudal3dNative";
+import { feudal3dBodyTexture } from "./feudal3dTextures";
 import { Feudal3dSolidClient } from "./feudal3dSolidClient";
 import { groupCoplanarFaces, mateFacesOf, prepareCadDisplay, type CadSurface } from "./feudal3dFaces";
 import { refFacesOf, worldRefSurface } from "./feudal3dReferenceMeasure";
@@ -31,7 +32,7 @@ import Feudal3dRegionScreenshot from "./Feudal3dRegionScreenshot";
 import { openRefSitePopup } from "./Feudal3dReferencePanel";
 import { registerScreenshotRegionPicker } from "./feudal3dScreenshotPicker";
 import { feudal3dPartWindowUrl, getInstanceId, openAnotherFeudal3dWindow } from "./instanceScope";
-import { sharedClipboardOverflowItems, sharedMeasureOverflowItem, sharedPurchasedOverflowItem, sharedRecentOverflowItem, sharedRefSitesOverflowItem, sharedRevealFolderOverflowItem, sharedShotOverflowItem, sharedSketchTo3dOverflowItem, sharedViewOverflowItems, sharedWindowOverflowItems } from "./feudal3dSharedMenu";
+import { sharedClipboardOverflowItems, sharedDevinChatOverflowItem, sharedMeasureOverflowItem, sharedPurchasedOverflowItem, sharedRecentOverflowItem, sharedRefSitesOverflowItem, sharedRevealFolderOverflowItem, sharedShotOverflowItem, sharedSketchTo3dOverflowItem, sharedViewOverflowItems, sharedWindowOverflowItems } from "./feudal3dSharedMenu";
 import {cardStyle,hintChipStyle,miniBtnStyle,miniDangerBtnStyle,miniPrimaryBtnStyle,msgStyle,treeItemNameStyle,treeItemSelectedStyle,treeItemStyle,treeItemTypeStyle,treeListStyle,treePanelStyle,treeTabBtnStyle,treeTabRowStyle,popupMenuStyle,popupMenuItemStyle,popupMenuPrimaryItemStyle,popupMenuSectionStyle} from "./feudal3dPanelStyles";
 import { claimFeudal3dGamepad, FEUDAL3D_GAMEPAD_HINT, Feudal3dGamepadCrosshair, Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, feudal3dAimClient, feudal3dAimNdc, feudal3dGamepadTyping, handleFeudal3dGamepadMenu, readFeudal3dGamepad, registerFeudal3dGamepadBack, registerFeudal3dGamepadMenu, stepFeudal3dPointer, type Feudal3dGamepadMenuAction } from "./feudal3dGamepad";
 import { assemblyAxisProbe, hingeAxisMoves, rigidDeltaMoves, solvePlanarHinges, type AssemblyAxisChannel } from "./feudal3dHinge";
@@ -1992,10 +1993,14 @@ function buildPartGroup(fitted: FittedPart): THREE.Group {
       try{
         // body.opacity < 1 时按半透明壳画，看内部机构（泵体/水箱这类）
         const seeThrough = typeof body.opacity === "number" && body.opacity < 1;
-        const mat = seeThrough
+        const textured = body.type === "importedBody" && !!body.texture && !!body.uvs?.length;
+        const vertexColored = !textured && body.type === "importedBody" && !!body.colors?.length;
+        const mat = textured
+          ? new THREE.MeshStandardMaterial({ map: feudal3dBodyTexture(body.texture!), roughness: 0.7, metalness: 0.05, side: THREE.DoubleSide })
+          : seeThrough
           ? new THREE.MeshStandardMaterial({ color: "#b9c6d4", roughness: 0.55, metalness: 0.15, side: THREE.DoubleSide, transparent: true, opacity: Math.max(0.05, body.opacity!), depthWrite: false })
           : bodyMat;
-        const mesh=cadMesh(bodyGeometry(body),mat,body.color,seeThrough);mesh.userData.bodyIndex=bodyIndex;g.add(mesh);
+        const mesh=cadMesh(bodyGeometry(body),mat,textured||vertexColored?"#ffffff":body.color,seeThrough);mesh.userData.bodyIndex=bodyIndex;g.add(mesh);
       }catch(e){console.warn("零件实体绘制失败",body.name,e);}
     });
     return g;
@@ -3365,7 +3370,7 @@ function lockedMoveChannels(s: AssemblySnapshot, selectedId: string, respectMate
 /** 模块重载时把已打开的层级树收起一次，页面上只留「更多」 */
 let closeAsmLevelOnLoad = true;
 
-export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=false, incomingSnapshot, onIncomingConsumed, initialRecentOpen=false, initialPurchasedOpen=false, onLiveSnapshot, onCopyModel, onPasteModel, focusPartId="", onOpenRecorded, otherWindows=[], selfInstance="", sketchTo3dOpen=false, onToggleSketchTo3d }: { onClose: () => void; onOpenPart?: (part: Feudal3dPartHandoff) => void; captureOnOpen?:boolean; incomingSnapshot?: unknown; onIncomingConsumed?: () => void; initialRecentOpen?: boolean; initialPurchasedOpen?: boolean; onLiveSnapshot?: (snapshot: AssemblySnapshot | null) => void; onCopyModel?: () => void; onPasteModel?: () => void; focusPartId?: string; onOpenRecorded?: (session: Feudal3dOpenSession) => void; otherWindows?: Feudal3dLiveWindow[]; selfInstance?: string; sketchTo3dOpen?: boolean; onToggleSketchTo3d?: () => void }) {
+export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=false, incomingSnapshot, onIncomingConsumed, initialRecentOpen=false, initialPurchasedOpen=false, onLiveSnapshot, onCopyModel, onPasteModel, focusPartId="", onOpenRecorded, otherWindows=[], selfInstance="", sketchTo3dOpen=false, onToggleSketchTo3d, devinChatOpen=false, onToggleDevinChat }: { onClose: () => void; onOpenPart?: (part: Feudal3dPartHandoff) => void; captureOnOpen?:boolean; incomingSnapshot?: unknown; onIncomingConsumed?: () => void; initialRecentOpen?: boolean; initialPurchasedOpen?: boolean; onLiveSnapshot?: (snapshot: AssemblySnapshot | null) => void; onCopyModel?: () => void; onPasteModel?: () => void; focusPartId?: string; onOpenRecorded?: (session: Feudal3dOpenSession) => void; otherWindows?: Feudal3dLiveWindow[]; selfInstance?: string; sketchTo3dOpen?: boolean; onToggleSketchTo3d?: () => void; devinChatOpen?: boolean; onToggleDevinChat?: () => void }) {
   const [snapshot, setSnapshot] = useState<AssemblySnapshot | null>(null);
   const [root, setRoot] = useState<THREE.Group | null>(null);
   const [interferenceReport, setInterferenceReport] = useState<(InterferenceCheckResult & { status: "checking" | "complete" | "error"; generatedAt: string; projectName: string; projectPath?: string; checkedComponents?: number; confirmed?: (InterferenceCheckResult["pairs"][number] & { componentAName?: string; componentBName?: string })[]; allowed?: (InterferenceCheckResult["pairs"][number] & { componentAName?: string; componentBName?: string; reason: string; source: string })[] }) | null>(null);
@@ -4119,6 +4124,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       { id: "undo", label: "还原上一步", group: "项目", disabled: busy || history.length === 0, run: () => { void undoStep(); } },
       { id: "redo", label: "恢复上一步", group: "项目", disabled: busy || future.length === 0, run: () => { void redoStep(); } },
       { id: "sketch-to-3d", label: sketchTo3dOpen ? "关闭手绘转 3D" : "手绘转 3D", group: "项目", run: () => { onToggleSketchTo3d?.(); } },
+      { id: "devin-chat", label: devinChatOpen ? "关闭 AI 对话 Devin" : "AI 对话 Devin", group: "项目", run: () => { onToggleDevinChat?.(); } },
       { id: "back", label: "返回建模", group: "项目", run: () => onClose() },
       { id: "capture", label: busy ? "读取中…" : "读取 SW 装配", group: "项目", disabled: busy, run: () => { void capture(); } },
       { id: "new-project", label: "新建项目", group: "项目", disabled: busy, run: () => { void createProject(); } },
@@ -4285,7 +4291,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       });
     }
     return registerFeudal3dGamepadMenu("assembly", actions);
-  }, [persp, studio, moveMode, motorMode, motorPlaying, treeOpen, modelsOpen, busy, history.length, future.length, onClose, selected, multiSelectedIds, ghost, snapshot, root, recentOpen, purchasedOpen, arrayOpen, arrayPartIds, arrayAxis, arraySpacing, arrayCount, mateDraft, mateId, measurePlanes, measurePickLines, measureItems.length, multiSelectMode, isolated, ignoreMateConstraints, moveChannel, mateListComponentId, selectedMateIds, hidden, onCopyModel, onPasteModel, onOpenPart, otherWindows, selfInstance, projectFilePath, sketchTo3dOpen, onToggleSketchTo3d]);
+  }, [persp, studio, moveMode, motorMode, motorPlaying, treeOpen, modelsOpen, busy, history.length, future.length, onClose, selected, multiSelectedIds, ghost, snapshot, root, recentOpen, purchasedOpen, arrayOpen, arrayPartIds, arrayAxis, arraySpacing, arrayCount, mateDraft, mateId, measurePlanes, measurePickLines, measureItems.length, multiSelectMode, isolated, ignoreMateConstraints, moveChannel, mateListComponentId, selectedMateIds, hidden, onCopyModel, onPasteModel, onOpenPart, otherWindows, selfInstance, projectFilePath, sketchTo3dOpen, onToggleSketchTo3d, devinChatOpen, onToggleDevinChat]);
 
   // 接口弹入的项目快照（ZCode POST → server 待办 → Feudal3dPage 轮询 → 这里打开）
   useEffect(() => {
@@ -5692,6 +5698,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
             hint={[snapshot?.name || "未打开", [projectFilePath, formatFileSize(projectFileSize)].filter(Boolean).join(" · "), message].filter(Boolean).join("\n")}
             items={[
               sharedSketchTo3dOverflowItem({ open: sketchTo3dOpen, onToggle: () => { onToggleSketchTo3d?.(); } }),
+              sharedDevinChatOverflowItem({ open: devinChatOpen, onToggle: () => { onToggleDevinChat?.(); } }),
               { id: "new-project", section: "项目", label: "新建项目", title: "新建一个空项目，不覆盖当前已保存的文件", disabled: busy, primary: true, run: () => { void createProject(); } },
               { id: "capture", section: "项目", label: busy ? "读取中…" : "读取 SW 装配", disabled: busy, run: () => { void capture(); } },
               { id: "open", section: "项目", label: "打开项目", disabled: busy, run: () => { void openProjectFromDisk(); } },

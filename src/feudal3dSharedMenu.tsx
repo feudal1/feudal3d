@@ -145,6 +145,24 @@ export function sharedSketchTo3dOverflowItem(o: {
   };
 }
 
+/** AI 对话 Devin：两页同一个开关，右侧弹 Devin 对话窗（可发截图）。 */
+export function sharedDevinChatOverflowItem(o: {
+  open: boolean;
+  onToggle: () => void;
+  labelOpen?: string;
+  labelOff?: string;
+  section?: string;
+}): SharedItem {
+  return {
+    id: "devin-chat",
+    section: o.section,
+    label: o.open ? (o.labelOpen ?? "关闭 AI 对话 Devin") : (o.labelOff ?? "AI 对话 Devin"),
+    title: "AI 对话连本机 Devin：右侧对话窗，可截图发给 Devin；Devin 能在仓库里读写文件、跑命令",
+    primary: o.open,
+    run: o.onToggle,
+  };
+}
+
 /** 最近项目：零件页点它进装配页的最近项目，装配页开自己的对话框。 */
 export function sharedRecentOverflowItem(o: {
   onRecent: () => void;

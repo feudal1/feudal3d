@@ -34,7 +34,7 @@ import { checkFeudal3dUpdate, openFeudal3dUpdateDownload, type Feudal3dUpdate } 
 import { installStepIntentHandler } from "./feudal3dStepIntent";
 import { claimFeudal3dOpenPending, leaveFeudal3dOpenWindow, openSessionProjectSig, saveFeudal3dOpenSession, touchFeudal3dOpenWindow, type Feudal3dLiveWindow, type Feudal3dOpenSession } from "./feudal3dOpenSession";
 import { consumeFreshWindowFlag, getInstanceId, openAnotherFeudal3dWindow } from "./instanceScope";
-import { Feudal3dMenuItems, sharedClipboardOverflowItems, sharedMeasureOverflowItem, sharedPurchasedOverflowItem, sharedRecentOverflowItem, sharedRefSitesOverflowItem, sharedRevealFolderOverflowItem, sharedSketchTo3dOverflowItem, sharedWindowOverflowItems } from "./feudal3dSharedMenu";
+import { Feudal3dMenuItems, sharedClipboardOverflowItems, sharedDevinChatOverflowItem, sharedMeasureOverflowItem, sharedPurchasedOverflowItem, sharedRecentOverflowItem, sharedRefSitesOverflowItem, sharedRevealFolderOverflowItem, sharedSketchTo3dOverflowItem, sharedWindowOverflowItems } from "./feudal3dSharedMenu";
 import { reconstructBody, type SourceMesh } from "./feudal3dNative";
 import { onDocChanged } from "./docBus";
 import { sheetKFactor } from "./feudal3dSheet";
@@ -2071,6 +2071,7 @@ export default function Feudal3dPage() {
       } },
       { id: "hint", label: hintOpen ? "收起说明" : "操作说明", group: "文件", run: () => setHintOpen((v) => !v) },
       { id: "more-sketch-to-3d", label: sketchTo3dOpen ? "关闭手绘转 3D" : "手绘转 3D", group: "文件", run: () => { setTopMoreOpen(false); setSketchTo3dOpen((open) => { if (!open) { setPracticeOpen(false); setRefPanelOpen(false); } return !open; }); } },
+      { id: "more-devin-chat", label: devinChatOpen ? "关闭 AI 对话 Devin" : "AI 对话 Devin", group: "文件", run: () => { setTopMoreOpen(false); setDevinChatOpen((v) => !v); } },
     );
     if (st.mode === "select" || st.mode === "sketch") {
       actions.push(
@@ -2333,6 +2334,7 @@ export default function Feudal3dPage() {
     showDrawing,
     showLog,
     sketchTo3dOpen,
+    devinChatOpen,
     practiceOpen,
     refPanelOpen,
     refSiteId,
@@ -2459,6 +2461,8 @@ export default function Feudal3dPage() {
               return next;
             });
           }}
+          devinChatOpen={devinChatOpen}
+          onToggleDevinChat={() => setDevinChatOpen((v) => !v)}
           onOpenRecorded={(session: Feudal3dOpenSession) => {
             appliedOpenSigRef.current = openSessionProjectSig(session);
             holdDiskReloadRef.current = false;
@@ -2635,6 +2639,11 @@ export default function Feudal3dPage() {
                           });
                         },
                       }),
+                      sharedDevinChatOverflowItem({
+                        open: devinChatOpen,
+                        labelOpen: "AI 对话 Devin ✓",
+                        onToggle: () => setDevinChatOpen((v) => !v),
+                      }),
                     ]}
                   />
                   <button
@@ -2645,15 +2654,6 @@ export default function Feudal3dPage() {
                     onClick={() => { setTopMoreOpen(false); setAiChatOpen((v) => !v); }}
                   >
                     AI 改模型{aiChatOpen ? " ✓" : ""}
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    style={devinChatOpen ? topMoreItemPrimaryStyle : topMoreItemStyle}
-                    title="AI 对话连本机 Devin：右侧对话窗，可截图发给 Devin；Devin 能在仓库里读写文件、跑命令"
-                    onClick={() => { setTopMoreOpen(false); setDevinChatOpen((v) => !v); }}
-                  >
-                    AI 对话 Devin{devinChatOpen ? " ✓" : ""}
                   </button>
                   <button type="button" role="menuitem" style={moreSub === "edit" ? topMoreItemPrimaryStyle : topMoreItemStyle} aria-expanded={moreSub === "edit"} onClick={() => setMoreSub(moreSub === "edit" ? null : "edit")}>编辑{moreSub === "edit" ? "▴" : "▸"}</button>
                   {moreSub === "edit" ? (
