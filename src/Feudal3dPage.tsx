@@ -48,6 +48,7 @@ import {
 import Feudal3dDailyPracticePanel from "./Feudal3dDailyPracticePanel";
 import Feudal3dSketchTo3dPanel from "./Feudal3dSketchTo3dPanel";
 import Feudal3dAiChatPanel from "./Feudal3dAiChatPanel";
+import Feudal3dDevinChatPanel from "./Feudal3dDevinChatPanel";
 import {
   buildFeudal3dClipboardProject,
   copyFeudal3dModelText,
@@ -1280,6 +1281,8 @@ export default function Feudal3dPage() {
   const [sketchTo3dOpen, setSketchTo3dOpen] = useState(false);
   /** 右侧 AI 对话改模型面板 */
   const [aiChatOpen, setAiChatOpen] = useState(false);
+  /** 右侧 Devin 对话面板 */
+  const [devinChatOpen, setDevinChatOpen] = useState(false);
   /** App 内新版提示（Gitee 发行版 apks.json 对比 versionCode） */
   const [apkUpdate, setApkUpdate] = useState<Feudal3dUpdate | null>(null);
   useEffect(() => {
@@ -1875,12 +1878,13 @@ export default function Feudal3dPage() {
       if (shotActive) { setShotActive(false); return true; }
       if (sketchTo3dOpen) { setSketchTo3dOpen(false); return true; }
       if (aiChatOpen) { setAiChatOpen(false); return true; }
+      if (devinChatOpen) { setDevinChatOpen(false); return true; }
       if (practiceOpen) { setPracticeOpen(false); return true; }
       if (refPanelOpen) { setRefPanelOpen(false); return true; }
       if (topMoreOpen) { setTopMoreOpen(false); return true; }
       return false;
     });
-  }, [assemblyOpen, showStep, showDrawing, showLog, shotActive, sketchTo3dOpen, aiChatOpen, practiceOpen, refPanelOpen, topMoreOpen]);
+  }, [assemblyOpen, showStep, showDrawing, showLog, shotActive, sketchTo3dOpen, aiChatOpen, devinChatOpen, practiceOpen, refPanelOpen, topMoreOpen]);
 
   useEffect(() => {
     if (assemblyOpen || nativePart) return;
@@ -2641,6 +2645,15 @@ export default function Feudal3dPage() {
                     onClick={() => { setTopMoreOpen(false); setAiChatOpen((v) => !v); }}
                   >
                     AI 改模型{aiChatOpen ? " ✓" : ""}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    style={devinChatOpen ? topMoreItemPrimaryStyle : topMoreItemStyle}
+                    title="AI 对话连本机 Devin：右侧对话窗，可截图发给 Devin；Devin 能在仓库里读写文件、跑命令"
+                    onClick={() => { setTopMoreOpen(false); setDevinChatOpen((v) => !v); }}
+                  >
+                    AI 对话 Devin{devinChatOpen ? " ✓" : ""}
                   </button>
                   <button type="button" role="menuitem" style={moreSub === "edit" ? topMoreItemPrimaryStyle : topMoreItemStyle} aria-expanded={moreSub === "edit"} onClick={() => setMoreSub(moreSub === "edit" ? null : "edit")}>编辑{moreSub === "edit" ? "▴" : "▸"}</button>
                   {moreSub === "edit" ? (
@@ -3482,6 +3495,9 @@ export default function Feudal3dPage() {
           }
         }}
       />
+    ) : null}
+    {devinChatOpen ? (
+      <Feudal3dDevinChatPanel onClose={() => setDevinChatOpen(false)} />
     ) : null}
     </div>
   );

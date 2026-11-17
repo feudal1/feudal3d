@@ -8,6 +8,7 @@ import { casWrite } from "./revStore.mjs";
 import { handleFeudalExact } from "./feudal-exact-proxy.mjs";
 import { handleFeudal3dSketchTo3d } from "./feudal3dSketchTo3d.mjs";
 import { handleFeudal3dAiChat } from "./feudal3dAiChat.mjs";
+import { handleFeudal3dDevinChat } from "./feudal3dDevinChat.mjs";
 import { handleFeudalAiPublic } from "./feudalAiPublic.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -986,6 +987,9 @@ export async function handleFeudal3dApi(req, res) {
     }
     if (feudal3dPath === "/api/feudal3d-ai-chat") {
       return await handleFeudal3dAiChat(req, res, json);
+    }
+    if (feudal3dPath === "/api/feudal3d-devin-chat" || feudal3dUrl.pathname.startsWith("/api/feudal3d-devin-chat/")) {
+      return await handleFeudal3dDevinChat(req, res, { json, readJsonBody, url: feudal3dUrl });
     }
     if (feudal3dUrl.pathname.startsWith("/api/sw-command-bridge")) {
       return await handleSwCommandBridge(req, res, feudal3dUrl);
