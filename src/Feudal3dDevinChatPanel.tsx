@@ -9,6 +9,13 @@ import { fetchChatApi } from "./chatProxyUrl";
 import { capturePageScreenshot } from "./agentPageApi";
 import { miniBtnStyle, miniPrimaryBtnStyle } from "./feudal3dPanelStyles";
 
+type Point = { x: number; y: number };
+type Rect = { x: number; y: number; width: number; height: number };
+
+function sortedRect(a: Point, b: Point): Rect {
+  return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) };
+}
+
 /**
  * 「AI 对话 Devin」右侧对话窗：连本机 Devin CLI（服务端 /api/feudal3d-devin-chat
  * 经 ACP 跑 devin.exe acp 常驻会话）。多轮上下文在 Devin 侧；可一键截模型图附上。
@@ -124,6 +131,10 @@ export default function Feudal3dDevinChatPanel({ onClose }: { onClose: () => voi
   const [shot, setShot] = useState("");
   const [running, setRunning] = useState(false);
   const [shooting, setShooting] = useState(false);
+  const [selecting, setSelecting] = useState(false);
+  const [selStart, setSelStart] = useState<Point | null>(null);
+  const [selEnd, setSelEnd] = useState<Point | null>(null);
+  const sourceCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{ startX: number; startW: number } | null>(null);
   const sinceRef = useRef(sessionSince);
@@ -257,19 +268,100 @@ export default function Feudal3dDevinChatPanel({ onClose }: { onClose: () => voi
     void poll();
   };
 
-  const takeShot = async () => {
-    if (shooting) return;
+  const takeShot = () => {
+    if (shooting || selecting) return;
+    setSelecting(true);
+    setSelStart(null);
+    setSelEnd(null);
+  };
+
+  /** 抓整页画布 → 可选按框选区域裁剪成 jpeg */
+  const grabShot = async (rect: Rect | null) => {
     setShooting(true);
     try {
-      const url = await capturePageScreenshot({ type: "image/jpeg", quality: 0.85, maxWidth: 1400 });
-      if (url) setShot(url);
-      else pushNote("截图失败：没有可截的模型画布");
+      const url = await capturePageScreenshot({
+        type: "image/jpeg",
+        quality: 0.85,
+        maxWidth: 1600,
+        canvas: sourceCanvasRef.current ?? undefined,
+      });
+      if (!url) throw new Error("没有可截的模型画布");
+      if (!rect) {
+        setShot(url);
+        return;
+      }
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      const scaleX = img.naturalWidth / Math.max(1, window.innerWidth);
+      const scaleY = img.naturalHeight / Math.max(1, window.innerHeight);
+      const sx = Math.round(rect.x * scaleX);
+      const sy = Math.round(rect.y * scaleY);
+      const sw = Math.max(1, Math.round(rect.width * scaleX));
+      const sh = Math.max(1, Math.round(rect.height * scaleY));
+      const crop = document.createElement("canvas");
+      crop.width = sw;
+      crop.height = sh;
+      const ctx = crop.getContext("2d");
+      if (!ctx) throw new Error("无法创建截图画布");
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+      setShot(crop.toDataURL("image/jpeg", 0.85));
     } catch (e) {
       pushNote(`截图失败：${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setShooting(false);
+      setSelecting(false);
+      setSelStart(null);
+      setSelEnd(null);
     }
   };
+
+  const selPoint = (e: ReactPointerEvent<HTMLDivElement>): Point => ({
+    x: Math.max(0, Math.min(window.innerWidth, e.clientX)),
+    y: Math.max(0, Math.min(window.innerHeight, e.clientY)),
+  });
+
+  const onSelDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const canvasAt = (x: number, y: number) =>
+      document.elementsFromPoint(x, y)
+        .find((el): el is HTMLCanvasElement => el instanceof HTMLCanvasElement) ?? null;
+    sourceCanvasRef.current = canvasAt(e.clientX, e.clientY) ?? canvasAt(window.innerWidth / 2, window.innerHeight / 2);
+    setSelStart(selPoint(e));
+    setSelEnd(selPoint(e));
+  };
+
+  const onSelMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!selStart) return;
+    e.preventDefault();
+    setSelEnd(selPoint(e));
+  };
+
+  const onSelUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!selStart) return;
+    const rect = sortedRect(selStart, selPoint(e));
+    if (rect.width < 12 || rect.height < 12) {
+      setSelStart(null);
+      setSelEnd(null);
+      return; // 太小当误触，还在框选态
+    }
+    void grabShot(rect);
+  };
+
+  useEffect(() => {
+    if (!selecting) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setSelecting(false);
+        setSelStart(null);
+        setSelEnd(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selecting]);
 
   const newChat = async () => {
     try {
@@ -300,6 +392,27 @@ export default function Feudal3dDevinChatPanel({ onClose }: { onClose: () => voi
   };
 
   return (
+    <>
+    {selecting ? (
+      <div
+        role="presentation"
+        onPointerDown={onSelDown}
+        onPointerMove={onSelMove}
+        onPointerUp={onSelUp}
+        onPointerCancel={() => { setSelStart(null); setSelEnd(null); }}
+        style={{ position: "fixed", inset: 0, zIndex: 200, cursor: "crosshair", touchAction: "none", background: "#0f172a0a" }}
+      >
+        <div style={{ position: "absolute", left: 14, top: 14, padding: "9px 12px", borderRadius: 9, background: "#0f172ae8", color: "white", fontSize: 13, boxShadow: "0 2px 10px #0003", pointerEvents: "none" }}>
+          拖动框选要发给 Devin 的画面
+          <button type="button" style={{ ...miniBtnStyle, marginLeft: 10, minHeight: 32 }} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); void grabShot(null); }}>整个窗口</button>
+          <button type="button" style={{ ...miniBtnStyle, marginLeft: 6, minHeight: 32 }} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); setSelecting(false); setSelStart(null); setSelEnd(null); }}>取消</button>
+        </div>
+        {selStart && selEnd ? (() => {
+          const rect = sortedRect(selStart, selEnd);
+          return <div style={{ position: "absolute", left: rect.x, top: rect.y, width: rect.width, height: rect.height, border: "2px solid #2563eb", background: "#60a5fa22", boxSizing: "border-box", pointerEvents: "none" }} />;
+        })() : null}
+      </div>
+    ) : null}
     <div style={{ ...panelStyle, width }}>
       <div style={dragHandleStyle} onPointerDown={onDragStart} title="拖动调整宽度" />
       <div style={headerStyle}>
@@ -366,7 +479,7 @@ export default function Feudal3dDevinChatPanel({ onClose }: { onClose: () => voi
         </div>
       ) : null}
       <div style={inputAreaStyle}>
-        <button type="button" style={miniBtnStyle} disabled={shooting} onClick={() => void takeShot()} title="截取当前模型画面，随消息发给 Devin">
+        <button type="button" style={miniBtnStyle} disabled={shooting || selecting} onClick={takeShot} title="框选一块画面截图，随消息发给 Devin">
           {shooting ? "…" : "截图"}
         </button>
         <textarea
@@ -393,5 +506,6 @@ export default function Feudal3dDevinChatPanel({ onClose }: { onClose: () => voi
         )}
       </div>
     </div>
+    </>
   );
 }
