@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 from pathlib import Path
 import re
 import time
@@ -287,8 +288,8 @@ class StairEnv:
         # targets leave zero contact margin, so stance legs read as air
         # steps. A millimetre of press keeps contacts registered. Chains
         # must be trained AND replayed under the same press to stay
-        # self-consistent.
-        self.foot_press = .001
+        # self-consistent. HEXAPOD_FOOT_PRESS overrides for A/B tests.
+        self.foot_press = float(os.environ.get('HEXAPOD_FOOT_PRESS', '.001'))
         self.pitch_limit = float(pitch_limit)
         self.travel = tuple(travel)
         self.configured_travel = tuple(travel)
