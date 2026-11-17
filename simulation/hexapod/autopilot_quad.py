@@ -7,6 +7,7 @@ search keeps compounding. Logs to runs/autopilot-quad.log.
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -67,6 +68,9 @@ def main():
         log("no quad4 result found; nothing to resume")
         return
     rnd = 5
+    m = re.search(r"quad4-r(\d+)\.json$", resume.name)
+    if m:
+        rnd = int(m.group(1)) + 1
     while rnd <= MAX_ROUNDS:
         climb, score = reach_of(resume)
         log(f"quad r{rnd} launch: resume={resume.name} climb={climb} score={score}")

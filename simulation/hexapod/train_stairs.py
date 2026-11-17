@@ -548,6 +548,10 @@ class StairEnv:
             writer.send(None)
         fall_event = False
         max_supported_step = 0
+        # Per-leg accumulated loaded-contact time on each step level. A level
+        # only earns climb credit after a foot has shouldered it for >=1 s;
+        # momentary touches during a topple do not count.
+        leg_level_time = np.zeros((6, self.steps+1))
         max_feet_on_steps = 0
         max_foot_contacts = 0
         max_hand_contacts = 0
@@ -710,13 +714,21 @@ class StairEnv:
                 # Keep climb-level progress comparable across six- and
                 # eight-leg morphologies; three loaded feet define a support
                 # plane while the remaining legs continue the crawl.
-                support_threshold = 2 if self.leg_count != 6 else 3
                 foot_potential = sum(foot_levels)/(len(self.foot_ids)*self.steps)
                 hand_potential = sum(hand_levels)/(2*self.steps) if self.leg_count == 8 else 0.
                 max_support_potential = max(max_support_potential, .75*foot_potential+.25*hand_potential)
-                for level in range(1, self.steps+1):
-                    if sum(v >= level for v in levels) >= support_threshold:
-                        max_supported_step = max(max_supported_step, level)
+                tick_dt = 10*self.model.opt.timestep
+                # Only count support while the torso stays climb-upright:
+                # a foot dragged up the risers during a face-plant drape
+                # is a fall, not a step.
+                _rot = np.empty(9)
+                mujoco.mju_quat2Mat(_rot, self.data.qpos[self.base+3:self.base+7])
+                _pitch = abs(math.asin(float(np.clip(-_rot[6], -1., 1.))))
+                _roll = abs(math.atan2(float(_rot[7]), float(_rot[8])))
+                if _pitch < min(.8, self.pitch_limit*.6) and _roll < .8:
+                    for leg_i, lvl in supported.items():
+                        if leg_i < 6:
+                            leg_level_time[leg_i, min(self.steps, lvl)] += tick_dt
                 max_lateral = max(max_lateral, abs(float(self.data.qpos[self.base+1])))
                 cur_x = float(self.data.qpos[self.base])
                 max_base_x = max(max_base_x, cur_x)
@@ -961,6 +973,14 @@ class StairEnv:
         roll = abs(math.atan2(float(rot[7]), float(rot[8])))
         time_used = (k+1) * self.model.opt.timestep
         fallen = fall_event or z < .1 or z > self.height_ceiling or pitch > max(.9, self.pitch_limit+.15) or roll > .9
+        # Credit a step level only where some foot shouldered it with loaded
+        # contact for at least a second; alternating feet each earn their own.
+        for leg_i in range(leg_level_time.shape[0]):
+            for lvl in range(self.steps, 0, -1):
+                if leg_level_time[leg_i, lvl] >= 1.0:
+                    if lvl > max_supported_step:
+                        max_supported_step = lvl
+                    break
         climb_reward = sum(max(0.0, min(z-BODY_Z, step*self.rise*.7))
                            for step in range(1, self.steps+1)
                            if x > (step-1)*self.step_spacing+.08)
