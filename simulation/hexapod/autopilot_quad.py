@@ -85,12 +85,18 @@ def main():
             "--resume", f"runs/{resume.name}",
         ]
         env = dict(os.environ, HEXAPOD_FOOT_PRESS="0.001")
-        with logf.open("w", encoding="utf-8") as lf:
-            proc = subprocess.Popen(args, cwd=ROOT, stdout=lf,
-                                    stderr=subprocess.STDOUT, env=env)
-        proc.wait()
+        attempts = 0
+        while not out.exists() and attempts < 3:
+            attempts += 1
+            with logf.open("w", encoding="utf-8") as lf:
+                proc = subprocess.Popen(args, cwd=ROOT, stdout=lf,
+                                        stderr=subprocess.STDOUT, env=env)
+            proc.wait()
+            if not out.exists() and attempts < 3:
+                log(f"r{rnd} attempt {attempts} failed (exit={proc.returncode}); retrying")
+                time.sleep(10)
         if not out.exists():
-            log(f"r{rnd} produced no result (exit={proc.returncode}); stopping")
+            log(f"r{rnd} produced no result after {attempts} attempts; stopping")
             break
         climb, score = reach_of(out)
         log(f"quad r{rnd} done: score={score} climb={climb}")
