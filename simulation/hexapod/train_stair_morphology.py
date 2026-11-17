@@ -160,7 +160,7 @@ def train(args):
                       pace_penalty=args.pace_penalty,
                       launch_penalty=args.launch_penalty,
                       contort_penalty=args.contort_penalty,
-                      air_penalty=args.air_penalty)
+                      air_penalty=args.air_penalty, start_x=args.start_x)
     n_workers = args.workers or max(1, min(10, (os.cpu_count() or 4) - 2))
     pool = None
     if n_workers > 1:
@@ -260,7 +260,7 @@ def train(args):
                       for _ in range(args.trials)]
         finally:
             eval_env.close()
-        required_progress = .45 + 10*(.18+.02) + .18 + .15
+        required_progress = (-args.start_x) + 10*(.18+.02) + .18 + .15
         result['evaluation'] = {'seconds': args.eval_seconds, 'trials': trials,
                                 'success_rate': sum(t['success'] for t in trials)/len(trials)}
         result['repeat_trials'] = trials
@@ -358,6 +358,7 @@ def main():
                         help='per-second penalty for sustained extreme body pitch (>0.8 rad) while climbing')
     parser.add_argument('--air-penalty', type=float, default=0.,
                         help='per-second penalty for stance legs with no ground/step contact (air stepping)')
+    parser.add_argument('--start-x', type=float, default=-.45, help='world-x spawn offset; progress metrics stay spawn-relative')
     parser.add_argument('--output', default=str(ROOT/'runs'/'spider-11step-eightleg-morphology-trained.json'))
     parser.add_argument('--video')
     args = parser.parse_args()

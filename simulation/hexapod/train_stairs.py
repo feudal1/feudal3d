@@ -225,9 +225,10 @@ class StairEnv:
     def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), low_reach_cap: float = .40, torque_weight: float = 1., mass_scale: float = 1., pitch_limit: float = .72, open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False, upper_length: float = .175, lower_length: float = LOWER, summit_gait: bool = False, contact_gait: bool = False, rear_home_scale: float = .7, slope_home: bool = False, horizontal_scale: float = 1., step_levels: int = 1, simultaneous_levels: bool = False, foot_forward: float = 0., leg_count: int = 6, tread_gap: float = 0., counterweight_mass: float = 0., counterweight_x: float = 0., upper_leg_z: float = .08, upper_leg_x: float = .118, arm_upper_length: float = .22, arm_lower_length: float = .42, level_gate: bool = True, arm_gait: bool = False, pitch_servo: bool = False, progress_weight: float = 1., tail_step_levels: int = 0, hand_paddle: bool = False, video_fps: float = 30., ankle_feet: bool = False,
         video_width: int = 640, video_height: int = 720, video_views: int = 2,
         penetration_penalty: float = 0., link_penetration_penalty: float | None = None,
-        stuck_penalty: float = 0., pace_penalty: float = 0., launch_penalty: float = 0., contort_penalty: float = 0., air_penalty: float = 0., foot_shape: str = 'sphere'):
+        stuck_penalty: float = 0., pace_penalty: float = 0., launch_penalty: float = 0., contort_penalty: float = 0., air_penalty: float = 0., foot_shape: str = 'sphere', start_x: float = START_X):
         self.foot_shape = foot_shape if foot_shape in ('sphere', 'flat', 'point') else 'sphere'
         self.ankle_feet = bool(ankle_feet)
+        self.start_x = float(start_x)
         if self.ankle_feet:
             leg_count = 6
         if leg_count not in (6, 8):
@@ -502,7 +503,7 @@ class StairEnv:
         self.travel = self.configured_travel
         self.low_reach_cap = self.configured_low_reach_cap
         mujoco.mj_resetData(self.model, self.data)
-        self.data.qpos[self.base:self.base+3] = [START_X, 0, self.initial_body_z]
+        self.data.qpos[self.base:self.base+3] = [self.start_x, 0, self.initial_body_z]
         self.data.qpos[self.base+3:self.base+7] = [1, 0, 0, 0]
         if not terrain:
             phases = params[:6]
