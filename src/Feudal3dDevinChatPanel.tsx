@@ -5,6 +5,7 @@ import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { createPortal } from "react-dom";
 import { fetchChatApi } from "./chatProxyUrl";
 import { capturePageScreenshot } from "./agentPageApi";
 import { miniBtnStyle, miniPrimaryBtnStyle } from "./feudal3dPanelStyles";
@@ -393,7 +394,7 @@ export default function Feudal3dDevinChatPanel({ onClose }: { onClose: () => voi
 
   return (
     <>
-    {selecting ? (
+    {selecting ? createPortal(
       <div
         role="presentation"
         onPointerDown={onSelDown}
@@ -411,7 +412,8 @@ export default function Feudal3dDevinChatPanel({ onClose }: { onClose: () => voi
           const rect = sortedRect(selStart, selEnd);
           return <div style={{ position: "absolute", left: rect.x, top: rect.y, width: rect.width, height: rect.height, border: "2px solid #2563eb", background: "#60a5fa22", boxSizing: "border-box", pointerEvents: "none" }} />;
         })() : null}
-      </div>
+      </div>,
+      document.body,
     ) : null}
     <div style={{ ...panelStyle, width }}>
       <div style={dragHandleStyle} onPointerDown={onDragStart} title="拖动调整宽度" />
