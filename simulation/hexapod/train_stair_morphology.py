@@ -328,7 +328,7 @@ def main():
     parser.add_argument('--leg-lower', type=float, default=.42)
     parser.add_argument('--progress-weight', type=float, default=1., help='scale distance terms in the terrain score so CEM prioritizes forward reach')
     parser.add_argument('--ankle-feet', action='store_true', help='six legs with four joints each (yaw/hip/knee/ankle), no hands')
-    parser.add_argument('--leg-count', type=int, choices=(6, 8), default=8,
+    parser.add_argument('--leg-count', type=int, choices=(4, 6, 8), default=8,
                         help='leg count for non-ankle builds; 6 = six 3-joint legs, no hands (18 servos)')
     parser.add_argument('--arm-gait', action='store_true', help='drive the two hands with the terrain gait instead of a fixed pose')
     parser.add_argument('--seconds', type=float, default=12.)

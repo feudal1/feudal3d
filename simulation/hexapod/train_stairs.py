@@ -32,6 +32,11 @@ def leg_layout(leg_count, upper_leg_z=.08, upper_leg_x=.118,
     lower = tuple((*leg, 0., None, None) for leg in LEGS)
     if leg_count == 6:
         return lower
+    if leg_count == 4:
+        # Quadruped: front station pair (LEGS 0,3) + rear station pair
+        # (LEGS 2,5); the middle station is dropped. New order: 0,1 front;
+        # 2,3 rear.
+        return (lower[0], lower[3], lower[2], lower[5])
     upper = tuple((upper_leg_x, side*.132, side*(math.pi/2-5.*upper_leg_x), side, upper_leg_z)
                   + (arm_upper_length, arm_lower_length) for side in (-1, 1))
     return lower + upper
@@ -231,8 +236,8 @@ class StairEnv:
         self.start_x = float(start_x)
         if self.ankle_feet:
             leg_count = 6
-        if leg_count not in (6, 8):
-            raise ValueError('leg_count must be 6 or 8')
+        if leg_count not in (4, 6, 8):
+            raise ValueError('leg_count must be 4, 6 or 8')
         self.joints_per_leg = 4 if self.ankle_feet else 3
         self.ankle_bias = 0.
         self.ankle_pitch_gain = 1.
@@ -329,7 +334,7 @@ class StairEnv:
                                    if pitch_servo else None)
         self.chassis_pitch_dof = (self.model.joint('chassis_pitch_j').dofadr[0]
                                   if pitch_servo else None)
-        self.foot_ids = np.array([self.model.geom(f"foot{i}").id for i in range(6)])
+        self.foot_ids = np.array([self.model.geom(f"foot{i}").id for i in range(min(leg_count, 6))])
         self.hand_ids = np.array([self.model.geom(f"hand{i}").id for i in range(6, leg_count)])
         self.all_contact_ids = np.concatenate((self.foot_ids, self.hand_ids))
         self.gait_feet_ids = self.all_contact_ids if self.arm_gait else self.foot_ids
@@ -375,12 +380,12 @@ class StairEnv:
             self.leg_of_geom[int(geom_id)] = i
             self.support_ids.add(int(geom_id))
         if self.hook_feet:
-            for i in range(6):
+            for i in range(len(self.foot_ids)):
                 toe = int(self.model.geom(f"toe{i}").id)
                 self.leg_of_geom[toe] = i
                 self.support_ids.add(toe)
         if self.foot_forward > 0:
-            for i in range(6):
+            for i in range(len(self.foot_ids)):
                 pad = int(self.model.geom(f"foot_pad{i}").id)
                 self.leg_of_geom[pad] = i
                 self.support_ids.add(pad)
@@ -704,8 +709,8 @@ class StairEnv:
                 # Keep climb-level progress comparable across six- and
                 # eight-leg morphologies; three loaded feet define a support
                 # plane while the remaining legs continue the crawl.
-                support_threshold = 2 if self.leg_count == 8 else 3
-                foot_potential = sum(foot_levels)/(6*self.steps)
+                support_threshold = 2 if self.leg_count != 6 else 3
+                foot_potential = sum(foot_levels)/(len(self.foot_ids)*self.steps)
                 hand_potential = sum(hand_levels)/(2*self.steps) if self.leg_count == 8 else 0.
                 max_support_potential = max(max_support_potential, .75*foot_potential+.25*hand_potential)
                 for level in range(1, self.steps+1):
@@ -731,8 +736,8 @@ class StairEnv:
                               and np.max(feet_x) < (self.steps-1)*self.step_spacing+self.tread+self.landing-.04
                               and np.max(np.abs(self.data.geom_xpos[self.foot_ids, 1])) < 1.16
                               and np.min(self.data.geom_xpos[self.foot_ids, 2]) > self.steps*self.rise+.012
-                              and feet_on_top == 6
-                              and (self.leg_count == 6 or hand_supports == 2))
+                              and feet_on_top == len(self.foot_ids)
+                              and (self.leg_count != 8 or hand_supports == 2))
                 if all_on_top and self.data.qpos[self.base] > (self.steps-1)*self.step_spacing+.25:
                     success_hold += 10*self.model.opt.timestep
                     max_success_hold = max(max_success_hold, success_hold)
@@ -1189,7 +1194,7 @@ def train(args):
     result['support_success_rate'] = sum(x['success'] for x in final_rolls)/len(final_rolls)
     if terrain:
         result['parameter_names'] = STAGE_NAMES if args.staged else TERRAIN_NAMES
-        required_contacts = 2 if args.leg_count == 8 else 3
+        required_contacts = 2 if args.leg_count != 6 else 3
         result['training']['metric_note'] = f'Success requires all {args.leg_count} feet beyond the final riser and at top height, at least {required_contacts} loaded top contacts and three seconds of sustained support. Known simulated terrain, not SLAM or hardware acceptance.'
     result['status'] = 'complete'
     _save_json(args.output, result)

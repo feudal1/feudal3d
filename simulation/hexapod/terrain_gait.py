@@ -69,7 +69,9 @@ class TerrainGait:
 
     @staticmethod
     def order_for(leg_count):
-        return TerrainGait.ORDER
+        # Quadruped diagonal sequence: front-left, rear-right, front-right,
+        # rear-left (legs 0,1 front pair; 2,3 rear pair).
+        return (0, 3, 1, 2) if leg_count == 4 else TerrainGait.ORDER
 
     def order(self):
         if getattr(self.env, 'arm_gait', False):
@@ -82,7 +84,7 @@ class TerrainGait:
         self.home = self.feet[:, :2]-env.data.qpos[:2]
         self.home[:, 1] *= params[4]
         if env.summit_gait:
-            self.home[[2, 5], 0] *= env.rear_home_scale
+            self.home[[2, 3] if env.leg_count == 4 else [2, 5], 0] *= env.rear_home_scale
         self.reference_x = float(env.data.qpos[0])
         self.reference_y = 0.
         self.reference_z = float(env.data.qpos[2])
@@ -178,18 +180,22 @@ class TerrainGait:
             # Front feet wait for the middle pair; the middle pair waits for
             # the rear pair. This prevents front legs climbing out of reach
             # while the hind legs are still on the ground.
-            followers = (1, 4) if active in (0, 3, 6, 7) else (2, 5) if active in (1, 4) else (0, 3)
+            if self.env.leg_count == 4:
+                followers = (2, 3) if active in (0, 1) else (0, 1)
+            else:
+                followers = (1, 4) if active in (0, 3, 6, 7) else (2, 5) if active in (1, 4) else (0, 3)
             allowed_level = (self.env.steps if not getattr(self.env, 'level_gate', True)
                              else int(np.min(self.placed_levels[list(followers)])) + self.env.step_levels)
             if self.height(target_x) > allowed_level*self.env.rise+1e-6:
                 target_x = allowed_level*spacing-margin
             if self.env.summit_gait:
                 target_x = min(target_x, (self.env.steps-1)*spacing+self.env.tread+self.env.landing-margin)
-            if self.env.contact_gait and active in (2, 5):
+            hind_feet = (2, 3) if self.env.leg_count == 4 else (2, 5)
+            if self.env.contact_gait and active in hind_feet:
                 # Hind feet follow only after front and middle pairs support the
                 # next configured level, avoiding an unsupported group leap.
                 contacts = self.env.top_supports()
-                front_middle = (0, 1, 3, 4)
+                front_middle = (0, 1) if self.env.leg_count == 4 else (0, 1, 3, 4)
                 next_level = min(contacts.get(i, 0) for i in front_middle)
                 follow_trigger_x = (old_level + .45) * spacing
                 if next_level > old_level and self.env.data.qpos[self.env.base] >= follow_trigger_x:
@@ -377,5 +383,5 @@ class StagedTerrainGait(TerrainGait):
         self.p = base
         self.home = self.initial_home.copy()
         self.home[:, 1] *= 1.+blend*(extra[13]-1.)
-        self.home[[2, 5], 0] *= 1.+blend*(extra[5]-1.)
+        self.home[[2, 3] if self.env.leg_count == 4 else [2, 5], 0] *= 1.+blend*(extra[5]-1.)
         return super().control(t)
