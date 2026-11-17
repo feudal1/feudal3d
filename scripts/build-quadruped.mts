@@ -1,0 +1,330 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import * as THREE from "three";
+import Module from "manifold-3d";
+import { bodyGeometry, matrixToTransformSI, worldMatrix, type NativeBody } from "../src/feudal3dNative.ts";
+import { checkInterferences, type InterferenceMesh } from "../src/feudal3dSolidKernel.ts";
+import { evaluateNativeBody } from "../src/feudal3dSolidKernel.ts";
+import type { AssemblySnapshot } from "../src/Feudal3dAssembly.tsx";
+
+// Run: npx tsx scripts/build-quadruped.mts [absolute-output.f3d.json]
+// 四足版：复用六足关节/舵机包络/髋桥/脚掌模板，4 腿平地行走定位，
+// 雷达（YDLIDAR X3 Pro）+ IMU + USB 相机按占位安装。胫节单件化，
+// 无中段夹板；机身单件底盘 + 单层舱。全部打印件 ≤250mm。
+const output = process.argv[2] || "E:/code/feudal3d/examples/quadruped/quadruped.f3d.json";
+const kernel = await Module();
+kernel.setup();
+type V = [number, number, number];
+type Loop = number[][];
+const C = { shell: "#dce3e9", frame: "#344855", accent: "#d97a39", dark: "#202c36", metal: "#91a5b4", rubber: "#34423f", blue: "#397b9d", glass: "#367b99", pcb: "#21665a" };
+const project: AssemblySnapshot = {
+  format: "feudal3d-assembly-2", name: "四足机器人 · 平地行走版（雷达+IMU+相机）", sourcePath: output,
+  configuration: "默认", capturedAt: new Date().toISOString(), components: [], parts: {}, mates: [], motors: [], purchased: [], interferenceRules: [],
+  warnings: [
+    "四足12舵机：HTD-45H偏航×4、HTD-85H髋/膝×8，复用六足同型号包络与关节结构；舵机外形、安装孔距仍是待实物复测的包络占位。",
+    "定位平地行走，不含爬梯要求；胫节改单件220mm（六足的两段式+中段夹板是300mm爬梯构型），打印件单件≤250mm。",
+    "YDLIDAR X3 Pro雷达、前向USB相机、MPU6050 IMU按占位布置；雷达/相机安装孔、IMU固定孔位待实物到货复测。",
+    "3S电池在顶盖上方绑带固定（绑带穿过顶盖长槽）；幻尔控制板、树莓派4B、IMU在舱内；电池实际外形与绑带长度待实测。",
+    "当前姿态通过零实体干涉检查；完整关节扫掠、步态、实物扭矩与孔位均未验收，结构方案不是成品验证。",
+  ],
+};
+const templates = new Map<string, { bodies: NativeBody[]; printed: boolean }>();
+function circle(r: number, cx = 0, cy = 0, n = 32): Loop {
+  return Array.from({ length: n }, (_, i) => [cx + r * Math.cos(i * 2 * Math.PI / n), cy + r * Math.sin(i * 2 * Math.PI / n)]);
+}
+function rect(w: number, h: number, cx = 0, cy = 0): Loop { return [[cx-w/2,cy-h/2],[cx+w/2,cy-h/2],[cx+w/2,cy+h/2],[cx-w/2,cy+h/2]]; }
+function chamfer(w: number, h: number, d = 6, cx = 0, cy = 0): Loop {
+  return [[-w/2+d,-h/2],[w/2-d,-h/2],[w/2,-h/2+d],[w/2,h/2-d],[w/2-d,h/2],[-w/2+d,h/2],[-w/2,h/2-d],[-w/2,-h/2+d]].map(([x,y])=>[x+cx,y+cy]);
+}
+function plate(name: string, loops: Loop[], depth: number, origin: V, color: string, x: V = [1,0,0], y: V = [0,1,0], axis: V = [0,0,1]): NativeBody {
+  return { type: "extrusion", name, loops, depth, origin, color, x, y, axis };
+}
+function block(name: string, size: V, at: V, color: string, bevel = 2): NativeBody {
+  return plate(name,[chamfer(size[0],size[1],Math.min(bevel,size[0]/4,size[1]/4))],size[2],[at[0],at[1],at[2]-size[2]/2],color);
+}
+function tube(name: string, radius: number, length: number, at: V, color: string, axis: V = [0,0,1], bore = 0, n = 40): NativeBody {
+  const a = new THREE.Vector3(...axis).normalize();
+  const x = new THREE.Vector3(...(Math.abs(a.z) > .9 ? [1,0,0] as V : [0,0,1] as V));
+  const y = a.clone().cross(x).normalize();
+  const o = new THREE.Vector3(...at).addScaledVector(a,-length/2);
+  return plate(name,[circle(radius,0,0,n),...(bore ? [circle(bore,0,0,n)] : [])],length,o.toArray() as V,color,x.toArray() as V,y.toArray() as V,a.toArray() as V);
+}
+function bolt(at: V, axis: V = [0,0,1]): NativeBody {
+  return tube("M3内六角螺钉头",2.9,2.4,at,C.metal,axis,1.25,6);
+}
+function cable(name: string, points: V[], radius = 2, color = C.dark): NativeBody {
+  const start=new THREE.Vector3(...points[0]), end=new THREE.Vector3(...points[1]);
+  const firstAxis=end.clone().sub(start).normalize();
+  const body=tube(name,radius,start.distanceTo(end)+1,start.clone().add(end).multiplyScalar(.5).toArray() as V,color,firstAxis.toArray() as V);
+  body.operations=points.slice(1,-1).map((point,i)=>{
+    const a=new THREE.Vector3(...point), b=new THREE.Vector3(...points[i+2]);
+    const axis=b.clone().sub(a).normalize();
+    return {id:`${name}-${i}`,name:`${name}分段${i+1}`,type:"addCylinder",origin:a.addScaledVector(axis,-1).toArray(),axis:axis.toArray(),depth:new THREE.Vector3(...point).distanceTo(b)+2,diameter:radius*2,width:0,height:0};
+  });
+  return body;
+}
+function pose(at: V, yaw = 0): number[] {
+  const m = new THREE.Matrix4().makeRotationZ(yaw); m.setPosition(...at); return matrixToTransformSI(m);
+}
+function group(id: string, at: V, yaw = 0) {
+  project.components.push({ id, name:id, parentId:"", path:`feudal3d:assembly:${id}`, configuration:"默认", assembly:true, fixed:false, suppressed:false, hidden:false, transformSI:pose(at,yaw) });
+}
+function define(key: string, bodies: NativeBody[], printed = true) {
+  templates.set(key,{bodies,printed});
+  project.parts[`feudal3d:quadruped-detail/${key}|默认`] = {nativeBodies:bodies};
+}
+function instance(key: string, id: string, at: V, yaw = 0, parentId = "") {
+  if (!templates.has(key)) throw new Error(`Missing template ${key}`);
+  project.components.push({id,name:id,parentId,path:`feudal3d:quadruped-detail/${key}`,configuration:"默认",assembly:false,fixed:id==="底盘",hidden:false,suppressed:false,transformSI:pose(at,yaw)});
+}
+function orientedInstance(key: string, id: string, a: V, b: V, tangent: V, parentId: string) {
+  const x = new THREE.Vector3(...b).sub(new THREE.Vector3(...a)).normalize();
+  const y = new THREE.Vector3(...tangent).normalize(); const z = x.clone().cross(y).normalize();
+  instance(key,id,a,0,parentId);
+  project.components.at(-1)!.transformSI = matrixToTransformSI(new THREE.Matrix4().makeBasis(x,y,z).setPosition(...a));
+}
+
+// ---------------- 机身 ----------------
+// 单件底盘 200×150；四条腿的舱底支架安装孔由腿锚点反算，另有支柱/过线孔。
+const strutXY = [-82, 82].flatMap(x=>[-58,58].map(y=>[x,y] as [number,number]));
+// 锚点在底盘投影外（同六足约定）：偏航舵机/舵盘/髋桥全部外悬，
+// 舱底支架翼板伸进底盘下方栓接。舵盘 r20 距角点(100,75)需>20mm。
+const legs = [
+  {id:"左前",at:[-118,-87] as V,yaw:-3*Math.PI/4}, {id:"右前",at:[118,-87] as V,yaw:-Math.PI/4},
+  {id:"左后",at:[-118,87] as V,yaw:3*Math.PI/4}, {id:"右后",at:[118,87] as V,yaw:Math.PI/4},
+];
+const bracketHoles: Loop[] = [];
+const wireHoles: Loop[] = [];
+for (const leg of legs) {
+  const u: V = [Math.cos(leg.yaw),Math.sin(leg.yaw),0], t: V = [-u[1],u[0],0];
+  for (const s of [-10,10]) {
+    const hx = leg.at[0]-40*u[0]+s*t[0], hy = leg.at[1]-40*u[1]+s*t[1];
+    bracketHoles.push(circle(1.7,hx,hy));
+  }
+  wireHoles.push(circle(3,leg.at[0]-50*u[0],leg.at[1]-50*u[1]));
+}
+const chassisBottomZ = 170; // 底板顶面 176
+define("底盘",[plate("200×150四足底板",[chamfer(200,150,20),...strutXY.map(([x,y])=>circle(1.7,x,y)),...bracketHoles,...wireHoles],6,[0,0,-3],C.frame)]);
+define("舱壁",[plate("200×150围板（带前端出线缺口）",[chamfer(200,150,20),chamfer(190,140,12),rect(30,10,0,-71)],39,[0,0,0],C.shell)]);
+const mastHoleXY = [[-42,-60],[42,-60],[-42,-10],[42,-10]] as [number,number][];
+define("顶盖",[
+  plate("可拆检修顶盖（含绑带长槽）",[chamfer(200,150,20),...[-60,-20,20,60].map(x=>chamfer(8,40,3,x,-45)),...strutXY.map(([x,y])=>circle(1.7,x,y)),...mastHoleXY.map(([x,y])=>circle(1.7,x,y)),rect(17,44,-35,39),rect(17,44,35,41),circle(11,68,50)],5,[0,0,0],C.shell),
+  ...strutXY.map(([x,y])=>bolt([x,y,6])),
+]);
+define("前侧装甲",[plate("前斜切防撞装甲",[chamfer(140,24,9),...[-40,0,40].map(x=>chamfer(20,4,2,x,0))],5,[0,0,0],C.accent,[1,0,0],[0,0,1],[0,-1,0])]);
+define("支柱",[tube("M4中空支柱",5,39,[0,0,0],C.metal,[0,0,1],2.2)],false);
+group("机身总成",[0,0,0]);
+instance("底盘","底盘",[0,0,chassisBottomZ+3],0,"机身总成");
+instance("舱壁","围板",[0,0,chassisBottomZ+6],0,"机身总成");
+instance("顶盖","检修顶盖",[0,0,chassisBottomZ+45],0,"机身总成");
+for (const [x,y] of strutXY) instance("支柱",`舱支柱${x}-${y}`,[x,y,chassisBottomZ+25.5],0,"机身总成");
+instance("前侧装甲","前端护杠",[0,-76.5,chassisBottomZ+25],0,"机身总成");
+
+// ---------------- 舵机与关节（复用六足包络/支架/舵盘/髋桥） ----------------
+define("HTD-85H总线舵机包络",[
+  block("HTD-85H铝合金壳体（待实物复测）",[65,30,62],[0,0,0],C.dark,4),
+  plate("HTD-85H安装耳占位（孔距待实测）",[chamfer(82,34,3),...[-30,30].flatMap(x=>[-10,10].map(y=>circle(1.7,x,y)))],4,[0,0,18],C.dark),
+  tube("HTD-85H输出轴占位",7,36,[0,0,46],C.metal,[0,0,1],0),
+  block("HTD-85H总线插头",[13,7,8],[0,18,-14],C.accent,1),
+],false);
+define("HTD-45H总线舵机包络",[
+  block("HTD-45H铝合金壳体（尺寸待实物复测）",[55,28,48],[0,0,0],C.dark,4),
+  plate("HTD-45H安装耳占位（孔距待实测）",[chamfer(70,32,3),...[-25,25].flatMap(x=>[-9,9].map(y=>circle(1.7,x,y)))],4,[0,0,15],C.dark),
+  tube("HTD-45H输出轴占位",7,12,[0,0,28],C.metal,[0,0,1],0),
+  block("HTD-45H总线插头",[13,7,8],[0,17,-12],C.accent,1),
+],false);
+define("水平舵盘",[
+  plate("带四孔的铝舵盘",[circle(20),circle(7.5),...[-12,12].map(x=>circle(1.7,x,0)),...[-12,12].map(y=>circle(1.7,0,y))],5,[0,0,0],C.accent),
+  tube("舵盘中心压盖",7,3,[0,0,6],C.metal,[0,0,1],7.5),
+]);
+define("舱底舵机固定支架",[
+  plate("舱底安装翼板",[rect(18,38,-38),...[-10,10].map(y=>circle(1.7,-40,y))],4,[0,0,3],C.metal),
+  plate("偏航舵耳连续托框",[rect(84,38,-5),rect(56,29),...[-32,32].flatMap(x=>[-10,10].map(y=>circle(1.7,x,y)))],4,[0,0,-8],C.metal),
+  block("舱体到舵耳整幅连接腹板",[10,38,13],[-42,0,-.5],C.frame,0),
+]);
+define("髋桥",[
+  plate("髋桥底板",[chamfer(36,32,4,7,0),circle(8,0,0)],6,[0,0,-3],C.accent),
+  block("髋桥横梁",[10,112,6],[10,0,0],C.accent,1),
+  ...[-53,53].map(y=>block("髋桥外侧托轨",[56,6,6],[43,y,0],C.accent,1)),
+  ...[56,-51].map(y=>plate("髋关节双侧耳板",[chamfer(24,22,6,58,16.5),circle(7.5,60,16.5)],5,[0,y,0],C.frame,[1,0,0],[0,0,1],[0,-1,0])),
+]);
+// 大腿 110mm：髋/膝孔 r7.5，双侧板内宽72容纳HTD-85H。
+const upperLen = 110;
+const upperOutline: Loop = [[-20,-10],[-12,-24],[18,-24],[50,-17],[95,-14],[110,-22],[124,-11],[128,9],[112,23],[88,19],[40,23],[5,25],[-17,12]];
+const upperHoles = [circle(7.5),circle(7.5,upperLen),[[24,-13],[62,-7],[44,11],[22,14]],[[68,-7],[96,-7],[96,8],[62,13]]];
+define("大腿双侧连杆",[
+  ...[-36,42].map(y=>plate("镂空大腿侧板",[upperOutline,...upperHoles],6,[0,y,0],C.shell,[1,0,0],[0,0,1],[0,-1,0])),
+  // 撑块避开两端舵机包络：髋/膝舵机安装耳各占 x±41，即 -41..41 与 69..151 须留空。
+  ...[52,60].map(x=>block("大腿横向撑块",[10,72,20],[x,0,0],C.frame,2)),
+  ...[0,upperLen].flatMap(x=>[-43.5,43.5].map(y=>tube("关节轴承盖",12,3,[x,y,0],C.accent,[0,1,0],7.5))),
+  ...[52,60].flatMap(x=>[-45,45].map(y=>bolt([x,y,0],[0,1,0]))),
+]);
+// 胫节单件 220mm：膝孔 r7.5，双侧板内宽92容纳HTD-85H，足端双叉板夹踝座。
+const lowerLen = 220;
+const lowerOutline: Loop = [[-16,-9],[-10,-21],[11,-23],[35,-15],[lowerLen-14,-11],[lowerLen-10,-15],[lowerLen+7,-8],[lowerLen+10,7],[lowerLen-12,13],[31,19],[0,22],[-15,11]];
+const lowerHoles = [circle(7.5),[[45,-9],[110,-7],[95,10],[45,11]],[[130,-8],[190,-6],[175,9],[130,10]]];
+define("胫节连杆",[
+  ...[-46,51].map(y=>plate("胫节镂空肋板",[lowerOutline,...lowerHoles],5,[0,y,0],C.frame,[1,0,0],[0,0,1],[0,-1,0])),
+  ...[60,150].map(x=>block("胫节桥撑",[14,92,15],[x,0,0],C.accent,2)),
+  // 足端叉板与侧板之间的过渡块，与两侧各搭接≥1mm保证单件连通。
+  ...[-31,31].map(y=>block("足端叉板过渡",[20,32,16],[lowerLen-8,y,4],C.accent,1)),
+  ...[-14.5,14.5].map(y=>block("足端连接叉板",[20,4,16],[lowerLen-8,y,4],C.accent,2)),
+]);
+define("脚掌",[
+  plate("可换TPU脚掌",[chamfer(54,42,12),circle(2.2,-12),circle(2.2,12)],12,[0,0,4],C.rubber),
+  block("脚踝座",[28,24,12],[0,0,18],C.accent,4),
+  ...[-15,-5,5,15].map(y=>block("防滑横向齿",[42,3,3],[0,y,3],C.dark,.7)),
+  ...[-12,12].map(x=>bolt([x,0,17])),
+]);
+
+// ---------------- 四条腿 ----------------
+// 垂直链（沿用六足偏移）：支架翼板顶=底板底-0.5；舵机/舵盘/髋桥/髋轴按固定间距。
+const bracketZ = chassisBottomZ - 7.5;   // 翼板顶 169.5
+const yawServoZ = bracketZ - 19;         // 143.5：舵耳底与托框顶贴合（零体积）
+const discZ = bracketZ + 9;              // 171.5
+const bridgeZ = discZ + 11.5;            // 183
+const hipZ = bracketZ + 37;              // 199.5
+const upperPitch = 0.3;
+for (const leg of legs) {
+  const anchor: V = [leg.at[0],leg.at[1],0];
+  group(`${leg.id}腿总成`,[leg.at[0],leg.at[1],0],leg.yaw);
+  const u: V = [Math.cos(leg.yaw),Math.sin(leg.yaw),0], t: V = [-u[1],u[0],0];
+  const p = (d:number,z:number): V => [anchor[0]+u[0]*d,anchor[1]+u[1]*d,z];
+  const hip = p(60,hipZ), knee = p(60+upperLen*Math.cos(upperPitch),hipZ+upperLen*Math.sin(upperPitch));
+  const drop = knee[2]-27, reach = Math.sqrt(lowerLen**2-drop**2);
+  const foot: V = [knee[0]+u[0]*reach,knee[1]+u[1]*reach,27];
+  instance("HTD-45H总线舵机包络",`${leg.id}偏航舵机（HTD-45H）`,p(0,yawServoZ),leg.yaw,`${leg.id}腿总成`);
+  instance("舱底舵机固定支架",`${leg.id}舱底固定式偏航支架`,p(0,bracketZ),leg.yaw,"机身总成");
+  instance("水平舵盘",`${leg.id}偏航舵盘`,p(0,discZ),leg.yaw,`${leg.id}腿总成`);
+  instance("髋桥",`${leg.id}髋桥`,p(0,bridgeZ),leg.yaw,`${leg.id}腿总成`);
+  for (const [label,at] of [["髋俯仰",hip],["膝俯仰",knee]] as const) {
+    instance("HTD-85H总线舵机包络",`${leg.id}${label}舵机（HTD-85H）`,[...at],0,`${leg.id}腿总成`);
+    const basis = new THREE.Matrix4().makeBasis(new THREE.Vector3(...u),new THREE.Vector3(0,0,-1),new THREE.Vector3(...t)).setPosition(...at);
+    project.components.at(-1)!.transformSI = matrixToTransformSI(basis);
+  }
+  orientedInstance("大腿双侧连杆",`${leg.id}镂空大腿`,hip,knee,t,`${leg.id}腿总成`);
+  orientedInstance("胫节连杆",`${leg.id}胫节`,knee,foot,t,`${leg.id}腿总成`);
+  instance("脚掌",`${leg.id}TPU脚掌`,[foot[0],foot[1],0],leg.yaw,`${leg.id}腿总成`);
+  const rise=knee[2]-hip[2], run=Math.hypot(knee[0]-hip[0],knee[1]-hip[1]);
+  const wireKey=`${leg.id}线束`;
+  define(wireKey,[cable("关节总线保护线束",[[40,-62,-42],[45,-62,-10],[65,-62,8],[100,-62,18+rise*.2],[60+run*.65,-62,rise*.65+23],[60+run-10,-62,rise+18],[60+run+8,-62,rise],[60+run+8,-62,rise-10]],2.2,C.dark),
+    cable("总线识别线",[[67,-62,29],[100,-62,32+rise*.2],[60+run*.65,-62,rise*.65+23],[60+run-12,-62,rise+18]],.8,C.accent)],false);
+  instance(wireKey,`${leg.id}关节总线线束`,p(0,hipZ),leg.yaw,`${leg.id}腿总成`);
+}
+
+// ---------------- 舱内电子 ----------------
+define("幻尔控制板",[
+  block("幻尔总线控制板PCB占位",[110,70,3],[0,0,1.5],C.pcb,3),
+  block("舵机动力螺丝端子占位",[24,12,8],[-35,28,7],C.accent,2),
+  block("12路总线接口占位",[40,10,8],[10,30,7],C.accent,2),
+],false);
+instance("幻尔控制板","幻尔总线舵机控制板（型号待确认）",[0,-25,chassisBottomZ+7]);
+define("树莓派4B",[
+  block("树莓派4B PCB占位",[85,56,1.6],[0,0,1],C.pcb,2),
+  block("树莓派散热器占位",[35,35,7],[0,0,6],C.metal,2),
+  ...[-12,-6,0,6,12].map(x=>block("散热鳍片",[2,34,7],[x,0,13],C.frame,.4)),
+  ...[-16,4,22].map(y=>block("树莓派USB/网口占位",[18,14,15],[36,y,10],C.metal,1)),
+  block("树莓派40针GPIO占位",[53,5,7],[-7,-22,5],C.dark,1),
+],false);
+instance("树莓派4B","树莓派4B主控（85×56占位）",[0,40,chassisBottomZ+8]);
+define("IMU",[block("MPU6050 IMU板",[25,25,2],[0,0,0],C.pcb),block("IMU芯片",[8,8,2],[0,0,2],C.dark)],false);
+// IMU 挂顶盖下表面机身中心：板顶/芯片顶与盖底贴合。
+instance("IMU","机身IMU（MPU6050，孔位待实测）",[0,0,chassisBottomZ+41]);
+
+// ---------------- 顶面：电池 + 传感器桅杆 ----------------
+define("3S电池包",[block("3S 11.1V 3000mAh电池包络（尺寸待实测）",[105,34,24],[0,0,12],C.dark,4),block("3S电池标签",[70,30,1],[0,0,24.5],C.accent,3)],false);
+// 绑带环抱 34×24 截面（内圈 36×26），沿 X 拉伸出 16mm 带身。
+define("电池绑带",[plate("尼龙绑带",[rect(40,32),rect(36,28)],16,[0,0,0],C.frame,[0,1,0],[0,0,1],[1,0,0])],false);
+const coverTopZ = chassisBottomZ + 50; // 220
+instance("3S电池包","3S 11.1V 3000mAh动力电池包（尺寸待实测）",[0,40,coverTopZ+0.5]);
+// 带心对准电池中心 232：底横带 217..219 穿顶盖长槽，侧立带 y 20..22/58..60 避让桅杆。
+for(const x of [-35,35])instance("电池绑带",`电池绑带${x}`,[x-8,40,coverTopZ+12]);
+define("传感器桅杆",[
+  plate("雷达/相机桅杆底板",[chamfer(110,75,8),...[-42,42].flatMap(x=>[-25,25].map(y=>circle(1.7,x,y)))],5,[0,0,0],C.accent),
+  ...[-35,35].map(x=>plate("带走线孔的桅杆侧板",[chamfer(38,102,8,0,51),chamfer(16,60,5,0,53)],6,[x,0,0],C.frame,[0,1,0],[0,0,1],[1,0,0])),
+  block("相机横梁",[82,26,8],[0,0,100],C.accent,3),
+]);
+define("USB相机",[
+  block("USB相机外壳占位",[70,25,38],[0,0,0],C.shell,5),
+  block("USB镜头占位",[24,3,24],[0,-14,0],C.glass,3),
+],false);
+define("YDLIDAR X3 Pro",[
+  block("YDLIDAR X3 Pro雷达包络（安装孔待实测）",[70,70,50],[0,0,0],C.dark,8),
+  block("雷达USB转接板占位",[45,25,5],[0,0,-28],C.pcb,2),
+],false);
+const mastZ = coverTopZ + 0.5; // 桅杆底板落在顶盖上方留 0.5 贴合间隙
+instance("传感器桅杆","中心雷达/相机双柱桅杆",[0,-35,mastZ]);
+instance("YDLIDAR X3 Pro","YDLIDAR X3 Pro雷达（安装孔待实测）",[0,-35,mastZ+135]);
+instance("USB相机","前向USB AI相机（包络占位）",[0,-44,mastZ+179.5]);
+define("急停",[tube("急停底座",12,7,[0,0,0],C.metal),tube("红色急停帽",14,12,[0,0,8],"#b74438")],false);
+instance("急停","顶盖急停开关",[68,50,coverTopZ+4]);
+
+// ---------------- 外购清单（参考选型，非停购） ----------------
+project.purchased = [
+  {id:"servo-85h",name:"幻尔HTD-85H智能总线舵机（髋/膝）",spec:"9~14.8V；堵转85kg·cm@11.1V；0.2s/60°；0~240°；153g；UART总线",qty:"8",unit:"只",vendor:"幻尔旗舰店（淘宝）",note:"参考价¥200/只≈¥1600。若与六足共用库存需合计数量。来源：https://www.hiwonder.com/"},
+  {id:"servo-45h",name:"幻尔HTD-45H智能总线舵机（偏航）",spec:"9~12.6V；堵转45kg·cm@11.1V；0.18s/60°；0~240°；约60g",qty:"4",unit:"只",vendor:"幻尔旗舰店（淘宝）",note:"参考价¥110/只≈¥440。注意耐压上限12.6V，3S满电恰好，不可用4S。来源：https://www.hiwonder.com/products/htd-45h"},
+  {id:"bus-board",name:"幻尔总线舵机控制板",spec:"幻尔总线舵机控制器；型号待确认",qty:"1",unit:"块",vendor:"幻尔旗舰店",note:"参考价¥139。需确认串口协议开放与舵机供电走线方式。"},
+  {id:"controller",name:"树莓派4B主控",spec:"视觉/雷达数据汇聚；UART驱总线板",qty:"1",unit:"块",vendor:"淘宝",note:"参考价¥400~600按内存容量。也可用已有备件。"},
+  {id:"lidar",name:"YDLIDAR X3 Pro",spec:"三角测距12m，4000点/秒，UART TTL，ROS2官方驱动",qty:"1",unit:"台",vendor:"YDLIDAR渠道",note:"参考价¥174。安装孔位到货复测。"},
+  {id:"camera",name:"USB相机720p+",spec:"前向AI识别/图传",qty:"1",unit:"只",vendor:"淘宝",note:"参考价¥50。"},
+  {id:"imu",name:"MPU6050六轴IMU",spec:"I2C姿态反馈",qty:"1",unit:"块",vendor:"淘宝",note:"参考价¥5。"},
+  {id:"battery",name:"3S 11.1V锂电3000mAh（限额）",spec:"XT60+平衡口；12舵机平地行走持续按15A估",qty:"1",unit:"块",vendor:"正规航模商",note:"整项限额¥120。HTD-85H 9~14.8V与HTD-45H上限12.6V兼容3S直供。"},
+  {id:"charger",name:"B3/B6平衡充（2S~4S）",spec:"含电源",qty:"1",unit:"台",vendor:"正规航模商",note:"整项限额¥60，已有可复用则不买。"},
+  {id:"logic-buck",name:"XT60转USB降压线（5V3A）",spec:"输入XT60；输出USB-A直插树莓派/雷达/相机",qty:"1",unit:"块",vendor:"淘宝",note:"参考价¥20。"},
+  {id:"distribution",name:"配电（限额）",spec:"XT60延长×2、WAGO 221×10、20A保险、3S低压报警",qty:"1",unit:"批",vendor:"电气辅料",note:"整项限额¥35。"},
+  {id:"hardware",name:"紧固与连杆标准件（限额）",spec:"M3/M4螺丝螺母、法兰轴承、支腿螺栓",qty:"1",unit:"批",vendor:"标准件商",note:"整项限额¥45。"},
+  {id:"bus-cables",name:"总线舵机线缆（5264-3P）",spec:"四腿菊花链，10/20/30cm搭配",qty:"1",unit:"批",vendor:"幻尔旗舰店",note:"整项限额¥15。"},
+  {id:"stop",name:"急停与快插（限额）",spec:"自锁按钮+电池快插",qty:"1",unit:"批",vendor:"电气商",note:"整项限额¥20。"},
+  {id:"misc",name:"辅料（限额）",spec:"杜邦线、热缩管、扎带、魔术贴",qty:"1",unit:"批",vendor:"辅料商",note:"整项限额¥15。"},
+];
+
+// ---------------- 求值与验收 ----------------
+let maxPrinted = 0, bodyCount = 0;
+for (const [key,{bodies,printed}] of templates) {
+  for (const body of bodies) {
+    try { body.evaluated = evaluateNativeBody(kernel,body); }
+    catch(error) { throw new Error(`${key}/${body.name}: ${String(error)}`); }
+    if (!(body.evaluated.volumeMm3 > 0)) throw new Error(`Invalid solid: ${key}/${body.name}`);
+    const geometry = bodyGeometry(body); geometry.computeBoundingBox();
+    const size = geometry.boundingBox!.getSize(new THREE.Vector3()); geometry.dispose();
+    if (printed) {
+      const extent = Math.max(size.x,size.y,size.z); maxPrinted=Math.max(maxPrinted,extent);
+      if (extent > 250.01) throw new Error(`Print size exceeds 250mm: ${key}/${body.name} ${size.toArray()}`);
+    }
+    bodyCount++;
+  }
+}
+const bounds = new THREE.Box3();
+for(const c of project.components.filter(c=>!c.assembly)) {
+  const bodies=project.parts[`${c.path}|${c.configuration}`].nativeBodies!;
+  for(const body of bodies) {const g=bodyGeometry(body);g.applyMatrix4(worldMatrix(c.transformSI));g.computeBoundingBox();bounds.union(g.boundingBox!);g.dispose();}
+}
+if (project.components.filter(c=>c.name.includes("HTD-85H")).length !== 8) throw new Error("HTD-85H count mismatch");
+if (project.components.filter(c=>c.name.includes("HTD-45H")).length !== 4) throw new Error("HTD-45H count mismatch");
+for (const required of ["3S 11.1V 3000mAh动力电池包（尺寸待实测）", "树莓派4B主控（85×56占位）", "YDLIDAR X3 Pro雷达（安装孔待实测）", "幻尔总线舵机控制板（型号待确认）", "机身IMU（MPU6050，孔位待实测）", "前向USB AI相机（包络占位）"]) {
+  if (!project.components.some(c=>c.name === required)) throw new Error(`Missing required hardware component: ${required}`);
+}
+const servoComponents = project.components.filter(c=>/偏航舵机|髋俯仰舵机|膝俯仰舵机/.test(c.name));
+if (servoComponents.length !== 12) throw new Error(`Servo count mismatch: ${servoComponents.length}`);
+await fs.mkdir(path.dirname(output),{recursive:true});
+try {
+  const previous=await fs.readFile(output,"utf8");
+  const backup=output.replace(/\.f3d\.json$/i,".before-detail.json.bak");
+  try {await fs.writeFile(backup,previous,{flag:"wx"});} catch(e) {if((e as NodeJS.ErrnoException).code!=="EEXIST")throw e;}
+} catch(e) {if((e as NodeJS.ErrnoException).code!=="ENOENT")throw e;}
+await fs.writeFile(output,JSON.stringify(project));
+// 零干涉断言：任何组件对存在正体积交集、或存在无法检查的实体，都视为生成失败。
+// 全装配只允许贴合面（零体积）与穿孔间隙。断言在写盘后执行，快照供定位。
+{
+  const meshes: InterferenceMesh[] = [];
+  for (const c of project.components.filter(c=>!c.assembly)) {
+    const bodies=project.parts[`${c.path}|${c.configuration}`].nativeBodies!;
+    bodies.forEach((body,i)=>{ if(body.evaluated) meshes.push({componentId:c.id,componentName:c.name,bodyIndex:i,positions:body.evaluated.positions,indices:body.evaluated.indices,matrix:worldMatrix(c.transformSI).elements.slice(),source:"native"}); });
+  }
+  const sweep=checkInterferences(kernel,meshes);
+  if (sweep.pairs.length||sweep.uncheckable.length) {
+    const lines=[...sweep.pairs.map(p=>`  ${p.componentA} × ${p.componentB}  ${p.volumeMm3.toFixed(2)} mm³`),...sweep.uncheckable.map(u=>`  无法检查 ${u.componentId} body${u.bodyIndex}：${u.reason}`)];
+    throw new Error(`零干涉断言失败：${sweep.pairs.length} 对实体相交 / ${sweep.uncheckable.length} 项无法检查\n${lines.join("\n")}`);
+  }
+}
+console.log(JSON.stringify({output,components:project.components.length,uniqueParts:templates.size,uniqueBodies:bodyCount,maxPrintedMm:maxPrinted,assemblyMm:bounds.getSize(new THREE.Vector3()).toArray(),servoCount:12,servoBreakdown:{HTD85H:8,HTD45H:4},requiredHardware:['3S battery','Raspberry Pi 4B','YDLIDAR X3 Pro','USB camera','MPU6050 IMU','Hiwonder bus controller'],purchased:project.purchased.length},null,2));

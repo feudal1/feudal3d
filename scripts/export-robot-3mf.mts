@@ -1,16 +1,18 @@
-// 简易机器人：每个 3D 打印件单独一个 3MF。外购/参考件不导出。
-// 用法：npx tsx scripts/export-robot-3mf.mts
+// 机器人打印件导出：项目里的每个打印件单独一个 3MF。外购/参考件不导出。
+// 用法：npx tsx scripts/export-robot-3mf.mts <项目.f3d.json> [输出目录] [额外跳过名,逗号分隔]
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import Module from "manifold-3d";
 import type { NativeBody } from "../src/feudal3dNative.ts";
 import { evaluateNativeBody } from "../src/feudal3dSolidKernel.ts";
 import { build3mf, fileStem3mf } from "../src/feudal3d3mf.ts";
 
-const project = "E:/code/code/ts-assistant/models/简易机器人/简易机器人.f3d.json";
-const outDir = "E:/code/code/ts-assistant/models/简易机器人/打印件";
-/** 模型里的参考件，不是打印件。 */
-const skip = new Set(["MG90S", "面包板", "ESP32", "夹紧螺丝", "前挡螺丝"]);
+const project = process.argv[2] || "E:/code/code/ts-assistant/models/简易机器人/简易机器人.f3d.json";
+const outDir = process.argv[3] || join(dirname(project), "打印件");
+const extraSkip = (process.argv[4] || "").split(",").map((s) => s.trim()).filter(Boolean);
+/** 名字即外购/占位件的跳过规则 */
+const skipRe = /包络|占位|舵机|树莓派|电池包|绑带|相机|雷达|LIDAR|IMU|控制板|支柱|线束|急停|面包板|夹紧螺丝|前挡螺丝|ESP32|MG90S/i;
+const skip = new Set(["MG90S", "面包板", "ESP32", "夹紧螺丝", "前挡螺丝", ...extraSkip]);
 
 const snap = JSON.parse(readFileSync(project, "utf8")) as {
   parts: Record<string, { nativeBodies: NativeBody[] }>;
@@ -22,7 +24,7 @@ kernel.setup();
 mkdirSync(outDir, { recursive: true });
 const names = Object.keys(snap.parts)
   .map((key) => key.replace(/^feudal3d:/, "").replace(/\|默认$/, ""))
-  .filter((name) => !skip.has(name))
+  .filter((name) => !skip.has(name) && !skipRe.test(name))
   .sort((a, b) => a.localeCompare(b, "zh"));
 
 for (const name of names) {
@@ -40,4 +42,4 @@ for (const name of names) {
   writeFileSync(file, build3mf(meshes));
   console.log(`写入 ${file}`);
 }
-console.log(`共 ${names.length} 个打印件，跳过 ${[...skip].join("、")}`);
+console.log(`共 ${names.length} 个打印件`);
