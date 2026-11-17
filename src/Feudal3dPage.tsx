@@ -2568,8 +2568,8 @@ export default function Feudal3dPage() {
               ) : null}
               {topMoreOpen && topMorePos ? (
                 <div role="menu" style={{ ...topMoreMenuStyle, top: topMorePos.top, left: topMorePos.left, maxHeight: `calc(100dvh - ${topMorePos.top + 8}px)`, overflowY: "auto" }}>
-                  {[nativePart?.name, nativeSnap?.message, st.message, clipNote].filter(Boolean).length ? (
-                    <div style={{ fontSize: 12, color: "#b45309", fontWeight: 600, whiteSpace: "pre-wrap", padding: "0 2px 4px" }}>{[nativePart?.name, nativeSnap?.message, st.message, clipNote].filter(Boolean).join("\n")}</div>
+                  {[nativePart?.name, st.mode === "select" && st.hasSelection && st.selectedFeatureName ? `选中：${st.selectedFeatureName}` : null, nativeSnap?.message, st.message, clipNote].filter(Boolean).length ? (
+                    <div style={{ fontSize: 12, color: "#b45309", fontWeight: 600, whiteSpace: "pre-wrap", padding: "0 2px 4px" }}>{[nativePart?.name, st.mode === "select" && st.hasSelection && st.selectedFeatureName ? `选中：${st.selectedFeatureName}` : null, nativeSnap?.message, st.message, clipNote].filter(Boolean).join("\n")}</div>
                   ) : null}
                   <div style={menuSectionStyle}>建模</div>
                   {st.mode === "select" || st.mode === "sketch" ? (

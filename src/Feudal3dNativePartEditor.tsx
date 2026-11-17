@@ -185,7 +185,7 @@ export default function Feudal3dNativePartEditor({part,engine,onClose,mode,tool,
   {
     let sketchNo = 1;
     bodies.forEach((b, i) => {
-      nodes.push({ id: `base:${i}`, body: i, name: b.type === "extrusion" ? `拉伸 ${i + 1}` : b.type === "revolve" ? `旋转 ${i + 1}` : b.type === "sprocket" ? `链轮 ${i + 1}` : `导入实体 ${i + 1}`, type: b.type === "extrusion" ? "拉伸" : b.type === "revolve" ? "旋转" : b.type === "sprocket" ? "链轮" : "基体", hasOp: false, lengthMm: bodyLengthMm(b), depthSign: b.type === "extrusion" || b.type === "sprocket" ? extrudeDepthSign(b.x, b.y, b.axis) : 1, planeOffset: b.planeOffset });
+      nodes.push({ id: `base:${i}`, body: i, name: b.name?.trim() || (b.type === "extrusion" ? `拉伸 ${i + 1}` : b.type === "revolve" ? `旋转 ${i + 1}` : b.type === "sprocket" ? `链轮 ${i + 1}` : `导入实体 ${i + 1}`), type: b.type === "extrusion" ? "拉伸" : b.type === "revolve" ? "旋转" : b.type === "sprocket" ? "链轮" : "基体", hasOp: false, lengthMm: bodyLengthMm(b), depthSign: b.type === "extrusion" || b.type === "sprocket" ? extrudeDepthSign(b.x, b.y, b.axis) : 1, planeOffset: b.planeOffset });
       if (baseHasSketch(b)) nodes.push({ id: `sketch:base:${i}`, body: i, name: `草图${sketchNo++}`, type: "草图", hasOp: false, sketch: true, depth: 1, detail: sketchDetail(b) });
       for (const op of b.operations ?? []) {
         nodes.push({ id: op.id, body: i, name: op.name, type: op.type.startsWith("cut") ? "切除" : "拉伸", op: op.id, hasOp: true, lengthMm: op.depth, depthSign: extrudeDepthSign(op.profile?.x, op.profile?.y, op.axis), planeOffset: op.planeOffset });
