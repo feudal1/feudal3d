@@ -47,6 +47,7 @@ UPPER = 0.175
 LOWER_HORIZONTAL, LOWER_VERTICAL = 0.147, -0.263
 LOWER = math.hypot(LOWER_HORIZONTAL, LOWER_VERTICAL)
 BODY_Z = 0.245
+TRACE_EVERY = int(os.environ.get('HEXAPOD_TRACE_EVERY', '334'))
 START_X = -0.45
 
 
@@ -806,7 +807,7 @@ class StairEnv:
                 while pace_max_z >= pace_next_z:
                     pace_crossings.append(t)
                     pace_next_z += self.rise
-            if trace is not None and terrain and k % 334 == 0:
+            if trace is not None and terrain and k % TRACE_EVERY == 0:
                 contacted_legs = set()
                 for contact in self.data.contact:
                     a, b = int(contact.geom1), int(contact.geom2)
@@ -1077,6 +1078,15 @@ def train(args):
         if args.staged:
             mean, scale = STAGE_MEAN.copy(), STAGE_SCALE.copy()
             bounds_low, bounds_high, scale_floor = STAGE_LOW, STAGE_HIGH, STAGE_SCALE
+        if args.leg_count == 4:
+            # A quadruped's stance polygon is smaller and its legs fold if the
+            # body hangs at hexapod height, so seed the search in the taller
+            # stable regime and let body_height explore above the hex cap.
+            mean, scale = mean.copy(), scale.copy()
+            bounds_low, bounds_high = bounds_low.copy(), bounds_high.copy()
+            mean[2] = max(mean[2], .40)
+            bounds_high[2] = max(bounds_high[2], .55)
+            scale[2] = max(scale[2], .06)
     best = (-1e9, None, None)
     history = []
     if args.resume:

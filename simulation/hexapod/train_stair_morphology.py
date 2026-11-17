@@ -129,6 +129,13 @@ def train(args):
     low = np.concatenate((STAGE_LOW, [-.4, 0., .14, .22, -.22, -.9, -.8] if args.ankle_feet else [.02, .0, .14, .22, -.22, -.9, -.8]))
     high = np.concatenate((STAGE_HIGH, [.4, 2., .55, .80, .22, .9, .8] if args.ankle_feet else [.22, .25, .55, .80, .22, .9, .8]))
     sigma = np.concatenate((STAGE_SCALE*.65, [.03, .04, .06, .08, .075, .25, .25]))*args.sigma_scale
+    if args.leg_count == 4 and not args.ankle_feet:
+        # A quadruped folds its legs if the body hangs at hexapod stance
+        # height, so seed the search in the taller stable regime.
+        mean, low, high, sigma = mean.copy(), low.copy(), high.copy(), sigma.copy()
+        mean[2] = max(mean[2], .42)
+        high[2] = max(high[2], .60)
+        sigma[2] = max(sigma[2], .05)
     rng = np.random.default_rng(args.seed)
     history = []
     env_kwargs = dict(tread=.18, rise=.25, steps=11, seconds=args.seconds,
