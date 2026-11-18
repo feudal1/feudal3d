@@ -125,17 +125,19 @@ instance("前侧装甲","前端护杠",[0,-76.5,chassisBottomZ+25],0,"机身总�
 
 // ---------------- 舵机与关节（复用六足包络/支架/舵盘/髋桥） ----------------
 define("HTD-85H总线舵机包络",[
-  block("HTD-85H铝合金壳体（待实物复测）",[65,30,62],[0,0,0],C.dark,4),
+  block("HTD-85H铝合金壳体（实测：本体长47）",[65,30,47],[0,0,0],C.dark,4),
   plate("HTD-85H安装耳占位（孔距待实测）",[chamfer(82,34,3),...[-30,30].flatMap(x=>[-10,10].map(y=>circle(1.7,x,y)))],4,[0,0,18],C.dark),
-  tube("HTD-85H输出轴占位",7,36,[0,0,46],C.metal,[0,0,1],0),
+  // 实测带前后轴全长61：输出轴伸+8到31.5，后轴伸-6到-29.5
+  tube("HTD-85H输出轴占位",7,8,[0,0,23.5],C.metal,[0,0,1],0),
+  tube("HTD-85H后轴占位",7,6,[0,0,-29.5],C.metal,[0,0,1],0),
   block("HTD-85H总线插头",[13,7,8],[0,18,-14],C.accent,1),
 ],false);
 define("HTD-45H总线舵机包络",[
-  block("HTD-45H铝合金壳体（实测：本体长47）",[55,28,47],[0,0,0],C.dark,4),
+  block("HTD-45H铝合金壳体（实测：本体长41）",[55,28,41],[0,0,0],C.dark,4),
   plate("HTD-45H安装耳占位（孔距待实测）",[chamfer(70,32,3),...[-25,25].flatMap(x=>[-9,9].map(y=>circle(1.7,x,y)))],4,[0,0,15],C.dark),
-  // 实测带前后轴全长61：输出轴伸+8到31.5，后轴伸-6到-29.5
-  tube("HTD-45H输出轴占位",7,8,[0,0,23.5],C.metal,[0,0,1],0),
-  tube("HTD-45H后轴占位",7,6,[0,0,-29.5],C.metal,[0,0,1],0),
+  // 实测带前后轴全长51：输出轴伸+6到26.5，后轴伸-4到-24.5
+  tube("HTD-45H输出轴占位",7,6,[0,0,20.5],C.metal,[0,0,1],0),
+  tube("HTD-45H后轴占位",7,4,[0,0,-24.5],C.metal,[0,0,1],0),
   block("HTD-45H总线插头",[13,7,8],[0,17,-12],C.accent,1),
 ],false);
 define("水平舵盘",[
@@ -195,7 +197,7 @@ define("脚掌",[
 // 垂直链（沿用六足偏移）：支架翼板顶=底板底-0.5；舵机/舵盘/髋桥/髋轴按固定间距。
 const bracketZ = chassisBottomZ - 7.5;   // 翼板顶 169.5
 const yawServoZ = bracketZ - 19;         // 143.5：舵耳底与托框顶贴合（零体积）
-const discZ = bracketZ + 9;              // 171.5
+const discZ = 167;                       // 舵盘降4.5：45H输出轴实测短，轴尖170伸进舵盘中心孔3mm
 const bridgeZ = discZ + 11.5;            // 183
 const hipZ = bracketZ + 37;              // 199.5
 const upperPitch = 0.3;
@@ -211,7 +213,9 @@ for (const leg of legs) {
   instance("舱底舵机固定支架",`${leg.id}舱底固定式偏航支架`,p(0,bracketZ),leg.yaw,"机身总成");
   instance("水平舵盘",`${leg.id}偏航舵盘`,p(0,discZ),leg.yaw,`${leg.id}腿总成`);
   instance("髋桥",`${leg.id}髋桥`,p(0,bridgeZ),leg.yaw,`${leg.id}腿总成`);
-  for (const [label,at] of [["髋俯仰",hip],["膝俯仰",knee]] as const) {
+  // 85H实测本体47：两关节输出面(+23.5)都贴大腿板内面+36（偏+12.5t）。
+  // 髋：舵盘在大腿板外面；膝：轴穿大腿板r7.5孔，轴尖44探入胫节侧舵盘(板内46)约3mm。
+  for (const [label,at] of [["髋俯仰",[hip[0]+t[0]*12.5,hip[1]+t[1]*12.5,hip[2]]],["膝俯仰",[knee[0]+t[0]*12.5,knee[1]+t[1]*12.5,knee[2]]]] as const) {
     instance("HTD-85H总线舵机包络",`${leg.id}${label}舵机（HTD-85H）`,[...at],0,`${leg.id}腿总成`);
     const basis = new THREE.Matrix4().makeBasis(new THREE.Vector3(...u),new THREE.Vector3(0,0,-1),new THREE.Vector3(...t)).setPosition(...at);
     project.components.at(-1)!.transformSI = matrixToTransformSI(basis);
