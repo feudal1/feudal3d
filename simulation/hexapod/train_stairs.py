@@ -677,6 +677,29 @@ class StairEnv:
                             contacted.add(self.leg_of_geom[a])
                         elif b in self.support_ids and a in self.surface_ids:
                             contacted.add(self.leg_of_geom[b])
+                    # Open-riser void check: tread boxes float, so the floor
+                    # under them is reachable. A stance foot contacting the
+                    # ground far below the tread above its x is air-stepping
+                    # inside the staircase, not a real support.
+                    def _tread_top(x):
+                        if x < 0:
+                            return 0.
+                        idx = int(x/self.step_spacing)
+                        if idx >= self.steps:
+                            return self.steps*self.rise
+                        local = x-idx*self.step_spacing
+                        bl = self.tread+(self.landing if idx == self.steps-1 else 0.)
+                        return (idx+1)*self.rise if local < bl else 0.
+                    legit = set()
+                    for leg_i in contacted:
+                        if leg_i >= len(self.foot_ids) or leg_i >= len(self.contact_radii):
+                            legit.add(leg_i)
+                            continue
+                        geom_id = int(self.foot_ids[leg_i])
+                        bottom = float(self.data.geom_xpos[geom_id][2]) - float(self.contact_radii[leg_i])
+                        if _tread_top(float(self.data.geom_xpos[geom_id][0])) <= bottom + .12:
+                            legit.add(leg_i)
+                    contacted = legit
                     swing = getattr(gait, 'active', None)
                     swing_leg = (self.leg_of_geom.get(int(self.gait_feet_ids[swing]))
                                  if swing is not None else None)
