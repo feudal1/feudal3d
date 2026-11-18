@@ -217,7 +217,7 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
       <compiler angle="radian" autolimits="true"/><option timestep=".003" gravity="0 0 -9.81" integrator="implicitfast"/><size njmax="3000" nconmax="1000"/>
       <default><joint armature=".02"/><geom condim="3" friction=".9 .02 .002" solref=".006 1" solimp=".95 .99 .001"/></default>
       <visual><global offwidth="1280" offheight="800"/><quality shadowsize="2048"/><map znear=".01" zfar="30"/></visual>
-      <worldbody><light pos="0 -2 5" dir="0 .3 -1" diffuse=".8 .8 .8"/><camera name="overview" pos="-1.6 -2.6 1.5" xyaxes=".86 -.51 0 .21 .35 .91"/>
+      <worldbody><light pos="0 -2 5" dir="0 .3 -1" diffuse=".8 .8 .8"/><camera name="overview" pos="-1.6 -2.6 1.5" xyaxes=".86 -.51 0 .21 .35 .91"/><camera name="side" pos="0.6 -3.4 0.9" xyaxes="1 0 0 0 0 1"/><camera name="front" pos="4.2 0 1.0" xyaxes="0 1 0 0 -.25 .97"/>
       {''.join(terrain)}
       <body name="torso" pos="-.25 0 {BODY_Z}"><camera name="tracking" pos="-1.1 -2.0 1.1" xyaxes=".86 -.51 0 .21 .35 .91"/><freejoint name="torso_free"/>{chassis_geoms}{counterweight}{''.join(legs)}</body>
       </worldbody><actuator>{''.join(actuators)}</actuator>
@@ -273,7 +273,7 @@ class StairEnv:
         self.video_fps = float(video_fps)
         self.video_width = int(video_width)
         self.video_height = int(video_height)
-        self.video_views = int(video_views)
+        self.video_views = min(int(video_views), 4)
         self.penetration_penalty = float(penetration_penalty)
         self.link_penetration_penalty = (float(penetration_penalty) if link_penetration_penalty is None
                                        else float(link_penetration_penalty))
@@ -288,7 +288,7 @@ class StairEnv:
                            arm_upper if arm_upper is not None else upper_length,
                            arm_lower if arm_lower is not None else lower_length)
                           for x, y, yaw, side, z_offset, arm_upper, arm_lower in self.leg_config)
-        self.gait_legs = self.legs if self.arm_gait else self.legs[:6]
+        self.gait_legs = self.legs[:4] if self.quad_arms else (self.legs if self.arm_gait else self.legs[:6])
         self.slope_home = slope_home
         self.contact_gait, self.rear_home_scale = contact_gait, rear_home_scale
         self.configured_contact_gait = contact_gait
@@ -331,6 +331,8 @@ class StairEnv:
         self.record_path = record_path
         self.renderer = None
         self.tracking_renderer = None
+        self.side_renderer = None
+        self.front_renderer = None
         self.nstep = max(1, round(seconds / self.model.opt.timestep))
         leg_joint_names = ("yaw", "hip", "knee") + (("ankle",) if self.ankle_feet else ())
         self.qpos = [self.model.joint(f"leg{i}_{j}_j").qposadr[0] for i in range(leg_count) for j in leg_joint_names]
@@ -348,7 +350,8 @@ class StairEnv:
         self.foot_ids = np.array([self.model.geom(f"foot{i}").id for i in range(min(leg_count, 6))])
         self.hand_ids = np.array([self.model.geom(f"hand{i}").id for i in range(6, leg_count)])
         self.all_contact_ids = np.concatenate((self.foot_ids, self.hand_ids))
-        self.gait_feet_ids = self.all_contact_ids if self.arm_gait else self.foot_ids
+        self.gait_feet_ids = (self.foot_ids[:4] if self.quad_arms
+                               else self.all_contact_ids if self.arm_gait else self.foot_ids)
         self.contact_radii = np.array([float(self.model.geom_size[g][0]) for g in self.gait_feet_ids])
         # Link-penetration probe: every non-end-effector geom (leg/arm links,
         # chassis, joint covers) is sampled as center + capsule endpoints and
@@ -416,6 +419,10 @@ class StairEnv:
             self.renderer = mujoco.Renderer(self.model, height=self.video_height, width=self.video_width)
             self.tracking_renderer = (mujoco.Renderer(self.model, height=self.video_height, width=self.video_width)
                                       if self.video_views > 1 else None)
+            self.side_renderer = (mujoco.Renderer(self.model, height=self.video_height, width=self.video_width)
+                                  if self.video_views > 2 else None)
+            self.front_renderer = (mujoco.Renderer(self.model, height=self.video_height, width=self.video_width)
+                                   if self.video_views > 3 else None)
 
     def set_morphology(self, upper_leg_z=None, upper_leg_x=None, counterweight_x=None,
                        arm_upper_length=None, arm_lower_length=None, hand_pose=None,
@@ -445,7 +452,7 @@ class StairEnv:
                                    arm_upper if arm_upper is not None else self.upper_length,
                                    arm_lower if arm_lower is not None else self.lower_length)
                                   for x, y, yaw, side, z_offset, arm_upper, arm_lower in self.leg_config)
-                self.gait_legs = self.legs if self.arm_gait else self.legs[:6]
+                self.gait_legs = self.legs[:4] if self.quad_arms else (self.legs if self.arm_gait else self.legs[:6])
                 for leg_index, body_id in zip(((6, 7) if self.leg_count == 8 else (4, 5)), self.upper_leg_body_ids):
                     x, y, yaw, _, z_offset, _, _ = self.leg_config[leg_index]
                     self.model.body_pos[body_id] = [x*self.horizontal_scale, y, -.051+z_offset]
@@ -534,6 +541,12 @@ class StairEnv:
         # Reflected initial joint angles match the symmetric CAD pose.
         self.data.qpos[self.qpos] = 0
         self.data.ctrl[:] = 0
+        if self.quad_arms:
+            # Arms spawn in their fixed outrigger pose; the all-zero joint
+            # pose would bury the hands under the floor during settle.
+            for i in self.arm_indices:
+                self.data.qpos[self.qpos[3*i:3*i+3]] = [0., *self.hand_pose]
+                self.data.ctrl[3*i:3*i+3] = [0., *self.hand_pose]
         if self.counterweight_actuator is not None:
             self.data.ctrl[self.counterweight_actuator] = self.counterweight_target
         mujoco.mj_forward(self.model, self.data)
@@ -756,7 +769,7 @@ class StairEnv:
                 # Keep climb-level progress comparable across six- and
                 # eight-leg morphologies; three loaded feet define a support
                 # plane while the remaining legs continue the crawl.
-                foot_potential = sum(foot_levels)/(len(self.foot_ids)*self.steps)
+                foot_potential = sum(foot_levels)/(len(self.leg_credit_ids)*self.steps)
                 hand_potential = sum(hand_levels)/(2*self.steps) if self.leg_count == 8 else 0.
                 max_support_potential = max(max_support_potential, .75*foot_potential+.25*hand_potential)
                 tick_dt = 10*self.model.opt.timestep
@@ -899,14 +912,18 @@ class StairEnv:
                        'target': (np.round(np.asarray(gait.target, dtype=float), 4).tolist()
                                   if getattr(gait, 'target', None) is not None else None)})
             if writer and (k % frame_period == 0 or k == self.nstep - 1):
-                self.renderer.update_scene(self.data, camera="overview")
-                frame = self.renderer.render()
                 from PIL import Image, ImageDraw
-                image = Image.new("RGB", (self.video_width * self.video_views, self.video_height), (14, 18, 21))
-                image.paste(Image.fromarray(frame), (0, 0))
+                views = [(self.renderer, "overview")]
                 if self.tracking_renderer is not None:
-                    self.tracking_renderer.update_scene(self.data, camera="tracking")
-                    image.paste(Image.fromarray(self.tracking_renderer.render()), (self.video_width, 0))
+                    views.append((self.tracking_renderer, "tracking"))
+                if self.side_renderer is not None:
+                    views.append((self.side_renderer, "side"))
+                if self.front_renderer is not None:
+                    views.append((self.front_renderer, "front"))
+                image = Image.new("RGB", (self.video_width * len(views), self.video_height), (14, 18, 21))
+                for vi, (rend, cam) in enumerate(views):
+                    rend.update_scene(self.data, camera=cam)
+                    image.paste(Image.fromarray(rend.render()), (self.video_width * vi, 0))
                 draw = ImageDraw.Draw(image)
                 progress = float(self.data.qpos[self.base]) - start_x
                 frame_rotation = np.empty(9)
@@ -1076,8 +1093,9 @@ class StairEnv:
         if writer:
             writer.close()
             self.renderer.close()
-            if self.tracking_renderer is not None:
-                self.tracking_renderer.close()
+            for rend in (self.tracking_renderer, self.side_renderer, self.front_renderer):
+                if rend is not None:
+                    rend.close()
         return score, info
 
     def top_supports(self):

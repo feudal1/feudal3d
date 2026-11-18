@@ -91,7 +91,7 @@ class TerrainGait:
         self.home = self.feet[:, :2]-env.data.qpos[:2]
         self.home[:, 1] *= params[4]
         if env.summit_gait:
-            self.home[[2, 3] if env.leg_count == 4 else [2, 5], 0] *= env.rear_home_scale
+            self.home[[2, 3] if env.leg_count == 4 or getattr(env, 'quad_arms', False) else [2, 5], 0] *= env.rear_home_scale
         self.reference_x = float(env.data.qpos[0])
         self.reference_y = 0.
         self.reference_z = float(env.data.qpos[2])
@@ -187,12 +187,8 @@ class TerrainGait:
             # Front feet wait for the middle pair; the middle pair waits for
             # the rear pair. This prevents front legs climbing out of reach
             # while the hind legs are still on the ground.
-            if self.env.leg_count == 4:
+            if self.env.leg_count == 4 or getattr(self.env, 'quad_arms', False):
                 followers = (2, 3) if active in (0, 1) else (0, 1)
-            elif getattr(self.env, 'quad_arms', False):
-                followers = ((2, 3, 4, 5) if active in (0, 1)
-                             else (0, 1, 4, 5) if active in (2, 3)
-                             else (0, 1, 2, 3))
             else:
                 followers = (1, 4) if active in (0, 3, 6, 7) else (2, 5) if active in (1, 4) else (0, 3)
             allowed_level = (self.env.steps if not getattr(self.env, 'level_gate', True)

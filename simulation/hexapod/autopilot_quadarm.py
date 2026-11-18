@@ -29,6 +29,7 @@ ARGS = [
     "--sigma-scale", "2.0", "--eval-seconds", "1200",
     "--trials", "2", "--video-seconds", "1200",
     "--video-fps", "10", "--video-width", "640", "--video-height", "368",
+    "--video-views", "4",
     "--penetration-penalty", "100", "--link-penetration-penalty", "300",
     "--stuck-penalty", "0.05", "--pace-penalty", "0.05",
     "--launch-penalty", "50", "--contort-penalty", "0.3",
