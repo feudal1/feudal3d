@@ -83,6 +83,17 @@ function orientedInstance(key: string, id: string, a: V, b: V, tangent: V, paren
   instance(key,id,a,0,parentId);
   project.components.at(-1)!.transformSI = matrixToTransformSI(new THREE.Matrix4().makeBasis(x,y,z).setPosition(...a));
 }
+// 左腿镜像件：负局部y（t侧翻转）。基向量按 M=diag(1,-1,1) 变换后 y 列再取负翻回右手系；
+// 草图点 (px,py)→(px,-py) 且点序倒转保旋向，外轮廓/孔的分类与原件一致。
+function mirrorBodies(bodies: NativeBody[]): NativeBody[] {
+  const my = (v: V): V => [v[0], -v[1], v[2]];
+  return bodies.map(b => ({
+    ...b,
+    loops: b.loops.map(l => l.map(([x, y]) => [x, -y]).reverse()),
+    origin: my(b.origin), x: my(b.x), y: [-b.y[0], b.y[1], -b.y[2]] as V, axis: my(b.axis),
+    operations: b.operations?.map(o => ({ ...o, origin: o.origin ? my(o.origin as V) : o.origin, axis: o.axis ? my(o.axis as V) : o.axis })),
+  }));
+}
 
 // ---------------- 机身 ----------------
 // 单件底盘 200×150；四条腿的舱底支架安装孔由腿锚点反算，另有支柱/过线孔。
@@ -205,6 +216,11 @@ define("脚掌",[
   plate("脚踝座+凸舌",[[-14,12],[14,12],[14,24],[4,24],[4,33],[-13,33],[-13,24],[-14,24],circle(1.25,-7.8,30.4),circle(1.25,0.2,29.2)],24,[0,12,0],C.accent,[1,0,0],[0,0,1],[0,-1,0]),
   ...[-15,-5,5,15].map(y=>block("防滑横向齿",[42,3,3],[0,y,3],C.dark,.7)),
 ]);
+// 左腿用镜像模板（y不对称的件才出镜像版；脚掌/支架/舵盘/围板等y对称件左右共用）。
+define("左髋桥", mirrorBodies(templates.get("髋桥")!.bodies));
+define("左大腿双侧连杆", mirrorBodies(templates.get("大腿双侧连杆")!.bodies));
+define("左胫节连杆", mirrorBodies(templates.get("胫节连杆")!.bodies));
+define("左HTD-45H总线舵机包络", mirrorBodies(templates.get("HTD-45H总线舵机包络")!.bodies), false);
 
 // ---------------- 四条腿 ----------------
 // 垂直链（沿用六足偏移）：支架翼板顶=底板底-0.5；舵机/舵盘/髋桥/髋轴按固定间距。
@@ -218,28 +234,30 @@ for (const leg of legs) {
   const anchor: V = [leg.at[0],leg.at[1],0];
   group(`${leg.id}腿总成`,[leg.at[0],leg.at[1],0],leg.yaw);
   const u: V = [Math.cos(leg.yaw),Math.sin(leg.yaw),0], t: V = [-u[1],u[0],0];
+  const left = leg.id.startsWith("左"), sgn = left ? -1 : 1;
   const p = (d:number,z:number): V => [anchor[0]+u[0]*d,anchor[1]+u[1]*d,z];
   const hip = p(60,hipZ), knee = p(60+upperLen*Math.cos(upperPitch),hipZ+upperLen*Math.sin(upperPitch));
   const drop = knee[2]-27, reach = Math.sqrt(lowerLen**2-drop**2);
   const foot: V = [knee[0]+u[0]*reach,knee[1]+u[1]*reach,27];
-  instance("HTD-45H总线舵机包络",`${leg.id}偏航舵机（HTD-45H）`,p(0,yawServoZ),leg.yaw,`${leg.id}腿总成`);
+  instance(left?"左HTD-45H总线舵机包络":"HTD-45H总线舵机包络",`${leg.id}偏航舵机（HTD-45H）`,p(0,yawServoZ),leg.yaw,`${leg.id}腿总成`);
   instance("舱底舵机固定支架",`${leg.id}舱底固定式偏航支架`,p(0,bracketZ),leg.yaw,"机身总成");
   instance("水平舵盘",`${leg.id}偏航舵盘`,p(0,discZ),leg.yaw,`${leg.id}腿总成`);
-  instance("髋桥",`${leg.id}髋桥`,p(0,bridgeZ),leg.yaw,`${leg.id}腿总成`);
-  // 85H实测本体47：两关节输出面(+23.5)都贴大腿板内面+36（偏+12.5t）。
+  instance(left?"左髋桥":"髋桥",`${leg.id}髋桥`,p(0,bridgeZ),leg.yaw,`${leg.id}腿总成`);
+  // 85H实测本体47：两关节输出面(+23.5)都贴大腿板内面+36（偏+12.5t，左腿取-t）。
   // 髋：舵盘在大腿板外面；膝：轴穿大腿板r7.5孔，轴尖44探入胫节侧舵盘(板内46)约3mm。
-  for (const [label,at] of [["髋俯仰",[hip[0]+t[0]*12.5,hip[1]+t[1]*12.5,hip[2]]],["膝俯仰",[knee[0]+t[0]*12.5,knee[1]+t[1]*12.5,knee[2]]]] as const) {
+  // 左腿基向量绕u转180°（y=+z,z=-t）让输出面朝-t，仍是右手系变换。
+  for (const [label,at] of [["髋俯仰",[hip[0]+t[0]*12.5*sgn,hip[1]+t[1]*12.5*sgn,hip[2]]],["膝俯仰",[knee[0]+t[0]*12.5*sgn,knee[1]+t[1]*12.5*sgn,knee[2]]]] as const) {
     instance("HTD-85H总线舵机包络",`${leg.id}${label}舵机（HTD-85H）`,[...at],0,`${leg.id}腿总成`);
-    const basis = new THREE.Matrix4().makeBasis(new THREE.Vector3(...u),new THREE.Vector3(0,0,-1),new THREE.Vector3(...t)).setPosition(...at);
+    const basis = new THREE.Matrix4().makeBasis(new THREE.Vector3(...u),new THREE.Vector3(0,0,-sgn),new THREE.Vector3(t[0]*sgn,t[1]*sgn,0)).setPosition(...at);
     project.components.at(-1)!.transformSI = matrixToTransformSI(basis);
   }
-  orientedInstance("大腿双侧连杆",`${leg.id}镂空大腿`,hip,knee,t,`${leg.id}腿总成`);
-  orientedInstance("胫节连杆",`${leg.id}胫节`,knee,foot,t,`${leg.id}腿总成`);
+  orientedInstance(left?"左大腿双侧连杆":"大腿双侧连杆",`${leg.id}镂空大腿`,hip,knee,t,`${leg.id}腿总成`);
+  orientedInstance(left?"左胫节连杆":"胫节连杆",`${leg.id}胫节`,knee,foot,t,`${leg.id}腿总成`);
   instance("脚掌",`${leg.id}TPU脚掌`,[foot[0],foot[1],0],leg.yaw,`${leg.id}腿总成`);
   const rise=knee[2]-hip[2], run=Math.hypot(knee[0]-hip[0],knee[1]-hip[1]);
-  const wireKey=`${leg.id}线束`;
-  define(wireKey,[cable("关节总线保护线束",[[40,-62,-42],[45,-62,-10],[65,-62,8],[100,-62,18+rise*.2],[60+run*.65,-62,rise*.65+23],[60+run-10,-62,rise+18],[60+run+8,-62,rise],[60+run+8,-62,rise-10]],2.2,C.dark),
-    cable("总线识别线",[[67,-62,29],[100,-62,32+rise*.2],[60+run*.65,-62,rise*.65+23],[60+run-12,-62,rise+18]],.8,C.accent)],false);
+  const wireKey=`${leg.id}线束`, wy = -62*sgn;
+  define(wireKey,[cable("关节总线保护线束",[[40,wy,-42],[45,wy,-10],[65,wy,8],[100,wy,18+rise*.2],[60+run*.65,wy,rise*.65+23],[60+run-10,wy,rise+18],[60+run+8,wy,rise],[60+run+8,wy,rise-10]],2.2,C.dark),
+    cable("总线识别线",[[67,wy,29],[100,wy,32+rise*.2],[60+run*.65,wy,rise*.65+23],[60+run-12,wy,rise+18]],.8,C.accent)],false);
   instance(wireKey,`${leg.id}关节总线线束`,p(0,hipZ),leg.yaw,`${leg.id}腿总成`);
 }
 
