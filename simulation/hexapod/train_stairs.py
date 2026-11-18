@@ -28,10 +28,8 @@ CAD_LEGS = ((-.130, -.118, -2.55, -1), (-.132, 0, math.pi, -1), (-.130, .118, 2.
 # Rotate the CAD's forward (-Y) axis to world +X so the stair run stays easy to inspect.
 LEGS = tuple((-y, x, yaw + math.pi / 2, side) for x, y, yaw, side in CAD_LEGS)
 def leg_layout(leg_count, upper_leg_z=.08, upper_leg_x=.118,
-               arm_upper_length=.22, arm_lower_length=.42):
+               arm_upper_length=.22, arm_lower_length=.42, quad_arms=False):
     lower = tuple((*leg, 0., None, None) for leg in LEGS)
-    if leg_count == 6:
-        return lower
     if leg_count == 4:
         # Quadruped: front station pair (LEGS 0,3) + rear station pair
         # (LEGS 2,5); the middle station is dropped. New order: 0,1 front;
@@ -39,6 +37,12 @@ def leg_layout(leg_count, upper_leg_z=.08, upper_leg_x=.118,
         return (lower[0], lower[3], lower[2], lower[5])
     upper = tuple((upper_leg_x, side*.132, side*(math.pi/2-5.*upper_leg_x), side, upper_leg_z)
                   + (arm_upper_length, arm_lower_length) for side in (-1, 1))
+    if leg_count == 6 and quad_arms:
+        # 18-servo quadruped + two arm outriggers: limbs 0-3 keep the quad
+        # stations, limbs 4,5 mount on the upper deck as arms.
+        return (lower[0], lower[3], lower[2], lower[5]) + upper
+    if leg_count == 6:
+        return lower
     return lower + upper
 
 
@@ -231,7 +235,8 @@ class StairEnv:
     def __init__(self, tread: float, rise: float, steps: int, seconds: float, render: bool = False, record_path: str | None = None, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), low_reach_cap: float = .40, torque_weight: float = 1., mass_scale: float = 1., pitch_limit: float = .72, open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False, upper_length: float = .175, lower_length: float = LOWER, summit_gait: bool = False, contact_gait: bool = False, rear_home_scale: float = .7, slope_home: bool = False, horizontal_scale: float = 1., step_levels: int = 1, simultaneous_levels: bool = False, foot_forward: float = 0., leg_count: int = 6, tread_gap: float = 0., counterweight_mass: float = 0., counterweight_x: float = 0., upper_leg_z: float = .08, upper_leg_x: float = .118, arm_upper_length: float = .22, arm_lower_length: float = .42, level_gate: bool = True, arm_gait: bool = False, pitch_servo: bool = False, progress_weight: float = 1., tail_step_levels: int = 0, hand_paddle: bool = False, video_fps: float = 30., ankle_feet: bool = False,
         video_width: int = 640, video_height: int = 720, video_views: int = 2,
         penetration_penalty: float = 0., link_penetration_penalty: float | None = None,
-        stuck_penalty: float = 0., pace_penalty: float = 0., launch_penalty: float = 0., contort_penalty: float = 0., air_penalty: float = 0., foot_shape: str = 'sphere', start_x: float = START_X, roll_penalty: float = 0., pitch_penalty: float = 0.):
+        stuck_penalty: float = 0., pace_penalty: float = 0., launch_penalty: float = 0., contort_penalty: float = 0., air_penalty: float = 0., foot_shape: str = 'sphere', start_x: float = START_X, roll_penalty: float = 0., pitch_penalty: float = 0.,
+        quad_arms: bool = False):
         self.foot_shape = foot_shape if foot_shape in ('sphere', 'flat', 'point') else 'sphere'
         self.ankle_feet = bool(ankle_feet)
         self.start_x = float(start_x)
@@ -243,10 +248,12 @@ class StairEnv:
         self.ankle_bias = 0.
         self.ankle_pitch_gain = 1.
         self.leg_count = leg_count
+        self.quad_arms = bool(quad_arms) and leg_count == 6 and not self.ankle_feet
         self.upper_leg_z, self.upper_leg_x = float(upper_leg_z), float(upper_leg_x)
         self.arm_upper_length, self.arm_lower_length = float(arm_upper_length), float(arm_lower_length)
         self.hand_pose = (-.55, .45)
-        self.leg_config = leg_layout(leg_count, upper_leg_z, upper_leg_x, arm_upper_length, arm_lower_length)
+        self.leg_config = leg_layout(leg_count, upper_leg_z, upper_leg_x, arm_upper_length, arm_lower_length,
+                                     quad_arms=self.quad_arms)
         if counterweight_mass < 0 or not -.22 <= counterweight_x <= .22:
             raise ValueError('counterweight mass must be nonnegative and x must be within +/-0.14 m')
         self.counterweight_mass = float(counterweight_mass)
@@ -394,7 +401,9 @@ class StairEnv:
                 self.support_ids.add(pad)
         self.base = self.model.joint("torso_free").qposadr[0]
         self.upper_leg_body_ids = ([self.model.body(f'leg{i}_yaw').id for i in (6, 7)]
-                                   if leg_count == 8 else [])
+                                   if leg_count == 8 else
+                                   [self.model.body(f'leg{i}_yaw').id for i in (4, 5)]
+                                   if self.quad_arms else [])
         if render:
             from mujoco import viewer
             self.viewer = viewer.launch_passive(self.model, self.data)
@@ -423,15 +432,16 @@ class StairEnv:
             self.arm_lower_length = self.arm_lower_length if arm_lower_length is None else float(arm_lower_length)
             if not .1 <= self.arm_upper_length <= .55 or not .15 <= self.arm_lower_length <= .8:
                 raise ValueError('arm lengths are outside the supported model range')
-            if self.leg_count == 8:
-                self.leg_config = leg_layout(8, self.upper_leg_z, self.upper_leg_x,
-                                             self.arm_upper_length, self.arm_lower_length)
+            if self.leg_count == 8 or self.quad_arms:
+                self.leg_config = leg_layout(self.leg_count, self.upper_leg_z, self.upper_leg_x,
+                                             self.arm_upper_length, self.arm_lower_length,
+                                             quad_arms=self.quad_arms)
                 self.legs = tuple((x*self.horizontal_scale, y, yaw, side, .005+z_offset,
                                    arm_upper if arm_upper is not None else self.upper_length,
                                    arm_lower if arm_lower is not None else self.lower_length)
                                   for x, y, yaw, side, z_offset, arm_upper, arm_lower in self.leg_config)
                 self.gait_legs = self.legs if self.arm_gait else self.legs[:6]
-                for leg_index, body_id in zip((6, 7), self.upper_leg_body_ids):
+                for leg_index, body_id in zip(((6, 7) if self.leg_count == 8 else (4, 5)), self.upper_leg_body_ids):
                     x, y, yaw, _, z_offset, _, _ = self.leg_config[leg_index]
                     self.model.body_pos[body_id] = [x*self.horizontal_scale, y, -.051+z_offset]
                     self.model.body_quat[body_id] = [math.cos(yaw/2), 0., 0., math.sin(yaw/2)]
@@ -454,7 +464,7 @@ class StairEnv:
                         self.model.geom_quat[vis_id] = vq
                         self.model.geom_size[vis_id] = vs
                     lower_length_scale = self.arm_lower_length/LOWER
-                    hand = self.model.geom(f'hand{leg_index}').id
+                    hand = self.model.geom(f'{"hand" if leg_index >= 6 else "foot"}{leg_index}').id
                     self.model.geom_pos[hand, 0] = LOWER_HORIZONTAL*lower_length_scale*hs
                     self.model.geom_pos[hand, 2] = LOWER_VERTICAL*lower_length_scale
                     for geom_id in range(self.model.ngeom):
@@ -1102,9 +1112,9 @@ class StairEnv:
 _WORKER_ENV = None
 
 
-def _init_search_worker(tread, rise, steps, seconds, landing=0., efforts=(6, 15, 15), travel=(.9, .8), low_reach_cap=.40, torque_weight=1., mass_scale=1., pitch_limit=.72, open_risers=False, foot_friction=1.1, servo_kp=30., hook_feet=False, upper_length=.175, lower_length=LOWER, summit_gait=False, contact_gait=False, rear_home_scale=.7, slope_home=False, horizontal_scale=1., step_levels=1, simultaneous_levels=False, foot_forward=0., leg_count=6, tread_gap=0.):
+def _init_search_worker(tread, rise, steps, seconds, landing=0., efforts=(6, 15, 15), travel=(.9, .8), low_reach_cap=.40, torque_weight=1., mass_scale=1., pitch_limit=.72, open_risers=False, foot_friction=1.1, servo_kp=30., hook_feet=False, upper_length=.175, lower_length=LOWER, summit_gait=False, contact_gait=False, rear_home_scale=.7, slope_home=False, horizontal_scale=1., step_levels=1, simultaneous_levels=False, foot_forward=0., leg_count=6, tread_gap=0., quad_arms=False):
     global _WORKER_ENV
-    _WORKER_ENV = StairEnv(tread, rise, steps, seconds, landing=landing, efforts=efforts, travel=travel, low_reach_cap=low_reach_cap, torque_weight=torque_weight, mass_scale=mass_scale, pitch_limit=pitch_limit, open_risers=open_risers, foot_friction=foot_friction, servo_kp=servo_kp, hook_feet=hook_feet, upper_length=upper_length, lower_length=lower_length, summit_gait=summit_gait, contact_gait=contact_gait, rear_home_scale=rear_home_scale, slope_home=slope_home, horizontal_scale=horizontal_scale, step_levels=step_levels, simultaneous_levels=simultaneous_levels, foot_forward=foot_forward, leg_count=leg_count, tread_gap=tread_gap)
+    _WORKER_ENV = StairEnv(tread, rise, steps, seconds, landing=landing, efforts=efforts, travel=travel, low_reach_cap=low_reach_cap, torque_weight=torque_weight, mass_scale=mass_scale, pitch_limit=pitch_limit, open_risers=open_risers, foot_friction=foot_friction, servo_kp=servo_kp, hook_feet=hook_feet, upper_length=upper_length, lower_length=lower_length, summit_gait=summit_gait, contact_gait=contact_gait, rear_home_scale=rear_home_scale, slope_home=slope_home, horizontal_scale=horizontal_scale, step_levels=step_levels, simultaneous_levels=simultaneous_levels, foot_forward=foot_forward, leg_count=leg_count, tread_gap=tread_gap, quad_arms=quad_arms)
 
 
 def _search_rollout(parameters):
@@ -1125,7 +1135,7 @@ def train(args):
     terrain = args.method == 'terrain'
     efforts = (args.effort_yaw, args.effort_hip, args.effort_knee)
     travel = (args.travel_hip, args.travel_knee)
-    env = StairEnv(args.tread, args.rise, args.steps, args.seconds, landing=args.landing, efforts=efforts, travel=travel, low_reach_cap=args.low_reach_cap, torque_weight=args.torque_weight, mass_scale=args.mass_scale, pitch_limit=args.pitch_limit, open_risers=not args.solid_stairs, foot_friction=args.foot_friction, servo_kp=args.servo_kp, hook_feet=args.hook_feet, upper_length=args.upper_length, lower_length=args.lower_length, summit_gait=args.summit_gait, contact_gait=args.contact_gait, rear_home_scale=args.rear_home_scale, slope_home=args.slope_home, horizontal_scale=args.horizontal_scale, step_levels=args.step_levels, simultaneous_levels=args.simultaneous_levels, foot_forward=args.foot_forward, leg_count=args.leg_count, tread_gap=args.tread_gap)
+    env = StairEnv(args.tread, args.rise, args.steps, args.seconds, landing=args.landing, efforts=efforts, travel=travel, low_reach_cap=args.low_reach_cap, torque_weight=args.torque_weight, mass_scale=args.mass_scale, pitch_limit=args.pitch_limit, open_risers=not args.solid_stairs, foot_friction=args.foot_friction, servo_kp=args.servo_kp, hook_feet=args.hook_feet, upper_length=args.upper_length, lower_length=args.lower_length, summit_gait=args.summit_gait, contact_gait=args.contact_gait, rear_home_scale=args.rear_home_scale, slope_home=args.slope_home, horizontal_scale=args.horizontal_scale, step_levels=args.step_levels, simultaneous_levels=args.simultaneous_levels, foot_forward=args.foot_forward, leg_count=args.leg_count, tread_gap=args.tread_gap, quad_arms=args.quad_arms)
     rng = np.random.default_rng(args.seed)
     mean = np.array([0, math.pi, 0, math.pi, math.pi, 0, .45, .5, .35, .7, .22], dtype=float)
     # Compact search over 11 gait values: 6 leg phases, three amplitudes, frequency, stance lift.
@@ -1136,7 +1146,7 @@ def train(args):
         if args.staged:
             mean, scale = STAGE_MEAN.copy(), STAGE_SCALE.copy()
             bounds_low, bounds_high, scale_floor = STAGE_LOW, STAGE_HIGH, STAGE_SCALE
-        if args.leg_count == 4:
+        if args.leg_count == 4 or args.quad_arms:
             # A quadruped's stance polygon is smaller and its legs fold if the
             # body hangs at hexapod height, so seed the search in the taller
             # stable regime and let body_height explore above the hex cap.
@@ -1159,7 +1169,7 @@ def train(args):
         score, info = env.rollout(mean, terrain=terrain)
         best = (score, mean.copy(), info)
     pool = ProcessPoolExecutor(max_workers=args.workers, initializer=_init_search_worker,
-                               initargs=(args.tread, args.rise, args.steps, args.seconds, args.landing, efforts, travel, args.low_reach_cap, args.torque_weight, args.mass_scale, args.pitch_limit, not args.solid_stairs, args.foot_friction, args.servo_kp, args.hook_feet, args.upper_length, args.lower_length, args.summit_gait, args.contact_gait, args.rear_home_scale, args.slope_home, args.horizontal_scale, args.step_levels, args.simultaneous_levels, args.foot_forward, args.leg_count, args.tread_gap)) if args.workers > 1 else None
+                               initargs=(args.tread, args.rise, args.steps, args.seconds, args.landing, efforts, travel, args.low_reach_cap, args.torque_weight, args.mass_scale, args.pitch_limit, not args.solid_stairs, args.foot_friction, args.servo_kp, args.hook_feet, args.upper_length, args.lower_length, args.summit_gait, args.contact_gait, args.rear_home_scale, args.slope_home, args.horizontal_scale, args.step_levels, args.simultaneous_levels, args.foot_forward, args.leg_count, args.tread_gap, args.quad_arms)) if args.workers > 1 else None
     started = time.monotonic()
     for generation in range(args.generations):
         candidates = mean + rng.normal(size=(args.population, len(mean))) * scale
@@ -1397,6 +1407,7 @@ def main():
     train_parser.add_argument('--simultaneous-levels', action='store_true', help='allow leg groups to advance two stair levels without waiting for the adjacent group')
     train_parser.add_argument('--foot-forward', type=float, default=0., help='extend the foot contact point forward along the shin in metres')
     train_parser.add_argument('--leg-count', type=int, choices=(6, 8), default=6, help='simulate six or eight legs')
+    train_parser.add_argument('--quad-arms', action='store_true', help='six-limb layout: four walking legs plus two arm outriggers (18 servos)')
     train_parser.add_argument('--slope-home', action='store_true')
     train_parser.add_argument('--contact-gait', action='store_true')
     train_parser.add_argument('--rear-home-scale', type=float, default=.7)

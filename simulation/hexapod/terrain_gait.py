@@ -16,6 +16,10 @@ ARM_ORDER = (0, 3, 6, 7, 1, 4, 2, 5)
 # Arms swing once per two foot cycles: they hold their grip twice as long,
 # which keeps three or more supports loaded while the feet keep stepping.
 ARM_SCHEDULE = (0, 3, 6, 1, 4, 7, 2, 5, 0, 3, 1, 4, 2, 5)
+# Quadruped + two arm outriggers (18 servos): the four legs keep the proven
+# diagonal order; arms interleave between leg pairs so lateral supports
+# replant mid-cycle instead of swinging back-to-back at the cycle tail.
+QUAD_ARM_ORDER = (0, 3, 4, 1, 5, 2)
 MEAN = np.array([.045, .65, .32, .055, .95, 1., .045, .015, .7, .03, 0., .13])
 SCALE = np.array([.02, .18, .04, .025, .12, .25, .02, .035, .2, .08, .1, .05])
 LOW = np.array([.012, .25, .22, .025, .7, .35, .012, -.08, 0., -.12, -.18, 0.])
@@ -76,6 +80,8 @@ class TerrainGait:
     def order(self):
         if getattr(self.env, 'arm_gait', False):
             return ARM_ORDER
+        if getattr(self.env, 'quad_arms', False):
+            return QUAD_ARM_ORDER
         return self.order_for(self.env.leg_count)
 
     def __init__(self, env, params, legs):
@@ -182,6 +188,10 @@ class TerrainGait:
             # while the hind legs are still on the ground.
             if self.env.leg_count == 4:
                 followers = (2, 3) if active in (0, 1) else (0, 1)
+            elif getattr(self.env, 'quad_arms', False):
+                followers = ((2, 3, 4, 5) if active in (0, 1)
+                             else (0, 1, 4, 5) if active in (2, 3)
+                             else (0, 1, 2, 3))
             else:
                 followers = (1, 4) if active in (0, 3, 6, 7) else (2, 5) if active in (1, 4) else (0, 3)
             allowed_level = (self.env.steps if not getattr(self.env, 'level_gate', True)
@@ -190,12 +200,12 @@ class TerrainGait:
                 target_x = allowed_level*spacing-margin
             if self.env.summit_gait:
                 target_x = min(target_x, (self.env.steps-1)*spacing+self.env.tread+self.env.landing-margin)
-            hind_feet = (2, 3) if self.env.leg_count == 4 else (2, 5)
+            hind_feet = (2, 3) if self.env.leg_count == 4 or getattr(self.env, 'quad_arms', False) else (2, 5)
             if self.env.contact_gait and active in hind_feet:
                 # Hind feet follow only after front and middle pairs support the
                 # next configured level, avoiding an unsupported group leap.
                 contacts = self.env.top_supports()
-                front_middle = (0, 1) if self.env.leg_count == 4 else (0, 1, 3, 4)
+                front_middle = (0, 1) if self.env.leg_count == 4 or getattr(self.env, 'quad_arms', False) else (0, 1, 3, 4)
                 next_level = min(contacts.get(i, 0) for i in front_middle)
                 follow_trigger_x = (old_level + .45) * spacing
                 if next_level > old_level and self.env.data.qpos[self.env.base] >= follow_trigger_x:
@@ -383,5 +393,5 @@ class StagedTerrainGait(TerrainGait):
         self.p = base
         self.home = self.initial_home.copy()
         self.home[:, 1] *= 1.+blend*(extra[13]-1.)
-        self.home[[2, 3] if self.env.leg_count == 4 else [2, 5], 0] *= 1.+blend*(extra[5]-1.)
+        self.home[[2, 3] if self.env.leg_count == 4 or getattr(self.env, 'quad_arms', False) else [2, 5], 0] *= 1.+blend*(extra[5]-1.)
         return super().control(t)

@@ -129,7 +129,7 @@ def train(args):
     low = np.concatenate((STAGE_LOW, [-.4, 0., .14, .22, -.22, -.9, -.8] if args.ankle_feet else [.02, .0, .14, .22, -.22, -.9, -.8]))
     high = np.concatenate((STAGE_HIGH, [.4, 2., .55, .80, .22, .9, .8] if args.ankle_feet else [.22, .25, .55, .80, .22, .9, .8]))
     sigma = np.concatenate((STAGE_SCALE*.65, [.03, .04, .06, .08, .075, .25, .25]))*args.sigma_scale
-    if args.leg_count == 4 and not args.ankle_feet:
+    if (args.leg_count == 4 or args.quad_arms) and not args.ankle_feet:
         # A quadruped folds its legs if the body hangs at hexapod stance
         # height, so seed the search in the taller stable regime.
         mean, low, high, sigma = mean.copy(), low.copy(), high.copy(), sigma.copy()
@@ -154,6 +154,7 @@ def train(args):
                       level_gate=not args.no_level_gate,
                       contact_gait=args.contact_gait,
                       arm_gait=args.arm_gait and not args.ankle_feet and args.leg_count == 8,
+                      quad_arms=args.quad_arms and not args.ankle_feet and args.leg_count == 6,
                       mass_scale=args.mass_scale, servo_kp=args.servo_kp,
                       step_levels=args.step_levels,
                       slope_home=args.slope_home,
@@ -226,7 +227,9 @@ def train(args):
             'parameter_names': list(STAGE_NAMES), 'controller': 'terrain', 'staged': True,
             'leg_count': 6 if args.ankle_feet else args.leg_count,
             'leg_layout': ('six four-joint legs' if args.ankle_feet else
-                           'six feet and two hands' if args.leg_count == 8 else 'six feet'),
+                           'six feet and two hands' if args.leg_count == 8 else
+                           'quadruped plus two arm outriggers' if args.quad_arms else 'six feet'),
+            'quad_arms': bool(args.quad_arms),
             'counterweight_mass_kg_assumed': args.counterweight_mass,
             'horizontal_scale': args.horizontal_scale,
             'level_gate': not args.no_level_gate,
@@ -344,6 +347,7 @@ def main():
     parser.add_argument('--leg-count', type=int, choices=(4, 6, 8), default=8,
                         help='leg count for non-ankle builds; 6 = six 3-joint legs, no hands (18 servos)')
     parser.add_argument('--arm-gait', action='store_true', help='drive the two hands with the terrain gait instead of a fixed pose')
+    parser.add_argument('--quad-arms', action='store_true', help='leg-count 6 layout: four walking legs plus two arm outriggers (18 servos)')
     parser.add_argument('--seconds', type=float, default=12.)
     parser.add_argument('--generations', type=int, default=5)
     parser.add_argument('--population', type=int, default=12)
