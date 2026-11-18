@@ -202,6 +202,11 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
     for i in range(len(legs_config)):
         for joint, effort, span in joint_specs:
             actuators.append(f'<position name="leg{i}_{joint}_servo" joint="leg{i}_{joint}_j" kp="{servo_kp:.3g}" kv="2.5" ctrlrange="{-span} {span}" forcerange="{-effort} {effort}"/>')
+    arm_mounts = ''.join(
+        f'<geom type="box" pos="{x*horizontal_scale:.5f} {side*.106:.5f} {-.051+z_offset:.5f}" '
+        f'size=".045 .028 .022" mass="0" contype="0" conaffinity="0" rgba=".45 .45 .48 1"/>'
+        for x, y, yaw_home, side, z_offset, arm_upper, arm_lower in legs_config
+        if arm_upper is not None)
     counterweight = ''
     if counterweight_mass > 0:
         counterweight = f'<geom name="counterweight_rail" type="box" size=".14 .008 .008" pos="0 0 .055" mass=".08" rgba=".30 .34 .37 1"/><body name="counterweight_carriage" pos="0 0 .055"><joint name="counterweight_slide" type="slide" axis="1 0 0" range="-.22 .22" damping="8"/><geom name="counterweight" type="box" size=".04 .03 .006" mass="{counterweight_mass:.4g}" rgba=".82 .36 .13 1"/></body>'
@@ -219,7 +224,7 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
       <visual><global offwidth="1280" offheight="800"/><quality shadowsize="2048"/><map znear=".01" zfar="30"/></visual>
       <worldbody><light pos="0 -2 5" dir="0 .3 -1" diffuse=".8 .8 .8"/><camera name="overview" pos="-1.6 -2.6 1.5" xyaxes=".86 -.51 0 .21 .35 .91"/><camera name="side" pos="0.6 -3.4 0.9" xyaxes="1 0 0 0 0 1"/><camera name="front" pos="4.2 0 1.0" xyaxes="0 1 0 0 -.25 .97"/>
       {''.join(terrain)}
-      <body name="torso" pos="-.25 0 {BODY_Z}"><camera name="tracking" pos="-1.1 -2.0 1.1" xyaxes=".86 -.51 0 .21 .35 .91"/><freejoint name="torso_free"/>{chassis_geoms}{counterweight}{''.join(legs)}</body>
+      <body name="torso" pos="-.25 0 {BODY_Z}"><camera name="tracking" pos="-1.1 -2.0 1.1" xyaxes=".86 -.51 0 .21 .35 .91"/><freejoint name="torso_free"/>{chassis_geoms}{arm_mounts}{counterweight}{''.join(legs)}</body>
       </worldbody><actuator>{''.join(actuators)}</actuator>
     </mujoco>'''
     if mass_scale != 1.:
