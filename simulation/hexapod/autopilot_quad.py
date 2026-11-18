@@ -32,7 +32,7 @@ ARGS = [
     "--penetration-penalty", "100", "--link-penetration-penalty", "300",
     "--stuck-penalty", "0.05", "--pace-penalty", "0.05",
     "--launch-penalty", "50", "--contort-penalty", "0.3",
-    "--air-penalty", "3.0", "--roll-penalty", "2.0",
+    "--air-penalty", "3.0", "--roll-penalty", "2.0", "--pitch-penalty", "2.0",
     "--counterweight-mass", ".5",
     "--workers", "8",
 ]
