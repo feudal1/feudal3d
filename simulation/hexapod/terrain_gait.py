@@ -211,6 +211,23 @@ class TerrainGait:
                     follow_level = min(next_level, old_level + 1)
                     target_x = max(target_x, follow_level*spacing + margin)
                     target_x = min(target_x, self.start[0] + spacing)
+            if getattr(self.env, 'foothold_plan', False):
+                # Explicit foothold commit: a foot aiming at a tread is snapped
+                # fully inside the board's landing interval so it can never
+                # touch down in a gap, on an overhanging edge, or drag through
+                # the open-riser void below the slab.
+                self.env.foothold_checks = getattr(self.env, 'foothold_checks', 0) + 1
+                if self.height(target_x, self.home[active, 1]) > 0.:
+                    self.env.foothold_tread = getattr(self.env, 'foothold_tread', 0) + 1
+                    lvl = min(self.env.steps-1, max(0, int(target_x/spacing)))
+                    edge = lvl*spacing
+                    board = self.env.tread + (self.env.landing if lvl == self.env.steps-1 else 0.)
+                    lo, hi = edge+margin, edge+board-margin
+                    if lo < hi:
+                        snapped = min(max(target_x, lo), hi)
+                        if snapped != target_x:
+                            self.env.foothold_snaps = getattr(self.env, 'foothold_snaps', 0) + 1
+                            target_x = snapped
             self.target = np.array([target_x, self.home[active, 1],
                                     self.height(target_x, self.home[active, 1])
                                     + getattr(self.env, 'foot_clearance', .032)

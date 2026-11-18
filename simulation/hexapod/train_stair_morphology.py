@@ -180,7 +180,8 @@ def train(args):
                       pace_penalty=args.pace_penalty,
                       launch_penalty=args.launch_penalty,
                       contort_penalty=args.contort_penalty,
-                      air_penalty=args.air_penalty, roll_penalty=args.roll_penalty, pitch_penalty=args.pitch_penalty, start_x=args.start_x)
+                      air_penalty=args.air_penalty, roll_penalty=args.roll_penalty, pitch_penalty=args.pitch_penalty, start_x=args.start_x,
+                      foothold_plan=args.foothold_plan)
     n_workers = args.workers or max(1, min(10, (os.cpu_count() or 4) - 2))
     pool = None
     if n_workers > 1:
@@ -354,6 +355,7 @@ def main():
                         help='leg count for non-ankle builds; 6 = six 3-joint legs, no hands (18 servos)')
     parser.add_argument('--arm-gait', action='store_true', help='drive the two hands with the terrain gait instead of a fixed pose')
     parser.add_argument('--quad-arms', action='store_true', help='leg-count 6 layout: four walking legs plus two arm outriggers (18 servos)')
+    parser.add_argument('--foothold-plan', action='store_true', help='snap swing foot targets fully inside the target tread landing interval')
     parser.add_argument('--seconds', type=float, default=12.)
     parser.add_argument('--generations', type=int, default=5)
     parser.add_argument('--population', type=int, default=12)

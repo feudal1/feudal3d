@@ -112,9 +112,9 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
         leg_lower = arm_lower if arm_lower is not None else lower_length
         leg_lower_horizontal = LOWER_HORIZONTAL * leg_lower / LOWER * horizontal_scale
         leg_lower_vertical = LOWER_VERTICAL * leg_lower / LOWER
-        contact_name = f'hand{i}' if i >= 6 else f'foot{i}'
+        contact_name = f'hand{i}' if arm_upper is not None else f'foot{i}'
         arm_strut = arm_vis_upper = arm_vis_lower = ''
-        if i >= 6:
+        if arm_upper is not None:
             s_pos, s_quat, s_size = _capsule_frame((.015, 0., .025),
                                                  (.060*horizontal_scale-.015, 0., .050), .02)
             sp = ' '.join(f'{v:.5f}' for v in s_pos)
@@ -136,12 +136,12 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
             arm_vis_lower = _vis(f'arm_vis_lower{i}', vl_pos, vl_quat, vl_size, '.32 .38 .42 1')
         def _foot_geoms(fx, fy, fz):
             pos = f'{fx:.5f} {fy:.5f} {fz:.5f}'
-            rgba = '.89 .60 .18 1' if i >= 6 else '.18 .22 .21 1'
-            if i >= 6 and hand_paddle:
+            rgba = '.89 .60 .18 1' if arm_upper is not None else '.18 .22 .21 1'
+            if arm_upper is not None and hand_paddle:
                 contact = (f'<geom name="{contact_name}" type="box" pos="{pos}" '
                            f'size=".026 .015 .011" mass=".05" friction="{foot_friction:.3g} .02 .002" '
                            f'rgba="{rgba}"/>')
-            elif foot_shape == 'point' and i < 6:
+            elif foot_shape == 'point' and arm_upper is None:
                 # Sleek spheroid foot aligned with the shin: narrow contact
                 # patch that can hook tread edges without ball-wedging.
                 import math as _m
@@ -151,7 +151,7 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
                            f'euler="0 {alpha:.5f} 0" size=".016 .016 .034" mass=".05" '
                            f'friction="{foot_friction:.3g} .02 .002" '
                            f'rgba="{rgba}"/>')
-            elif foot_shape == 'flat' and i < 6:
+            elif foot_shape == 'flat' and arm_upper is None:
                 # Low wide pad: bottom face roughly matches the old sphere's
                 # contact plane; tilts with the shank like any rigid foot.
                 contact = (f'<geom name="{contact_name}" type="box" pos="{fx:.5f} {fy:.5f} {fz-.022:.5f}" '
@@ -159,15 +159,15 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
                            f'friction="{foot_friction:.3g} .02 .002" '
                            f'rgba="{rgba}"/>')
             else:
-                size = '.038' if i >= 6 else '.032'
+                size = '.038' if arm_upper is not None else '.032'
                 contact = (f'<geom name="{contact_name}" type="sphere" pos="{pos}" '
                            f'size="{size}" mass=".05" '
                            f'friction="{foot_friction:.3g} .02 .002" '
                            f'rgba="{rgba}"/>')
             pad = (f'<geom name="foot_pad{i}" type="capsule" fromto="{pos} {fx+foot_forward:.5f} {fy:.5f} {fz:.5f}" size=".022" mass=".02" friction="{foot_friction:.3g} .02 .002" rgba=".18 .22 .21 1"/>'
-                   if foot_forward > 0 and i < 6 else '')
+                   if foot_forward > 0 and arm_upper is None else '')
             toe = ('<geom name="toe%d" type="sphere" pos="%.5f 0 %.5f" size=".012" mass=".01" friction="%s .02 .002" rgba=".30 .30 .32 1"/>'
-                   % (i, fx+.026, fz-.040, '%.3g' % foot_friction) if hook_feet and i < 6 else '')
+                   % (i, fx+.026, fz-.040, '%.3g' % foot_friction) if hook_feet and arm_upper is None else '')
             return contact + pad + toe
         if ankle_feet:
             # The ankle pivot sits 20 mm behind and 15 mm above the old foot
@@ -186,11 +186,11 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
           <body name="leg{i}_upper" pos="{.060*horizontal_scale:.5f} 0 .056">
             <joint name="leg{i}_hip_j" type="hinge" axis="0 1 0" range="{-travel[0]} {travel[0]}" damping=".55"/>
             <geom type="box" size=".024 .018 .023" mass=".07" rgba=".82 .36 .13 1"/>
-            <geom type="capsule" fromto="0 0 0 {leg_upper*horizontal_scale:.5f} 0 .04100" size=".022" mass=".18" rgba="{'.25 .31 .36 0' if i >= 6 else '.25 .31 .36 1'}"/>{arm_vis_upper}
+            <geom type="capsule" fromto="0 0 0 {leg_upper*horizontal_scale:.5f} 0 .04100" size=".022" mass=".18" rgba="{'.25 .31 .36 0' if arm_upper is not None else '.25 .31 .36 1'}"/>{arm_vis_upper}
             <body name="leg{i}_lower" pos="{leg_upper*horizontal_scale:.5f} 0 .04100">
               <joint name="leg{i}_knee_j" type="hinge" axis="0 1 0" range="{-travel[1]} {travel[1]}" damping=".5"/>
               <geom type="box" size=".024 .018 .023" mass=".07" rgba=".82 .36 .13 1"/>
-              <geom type="capsule" fromto="0 0 0 {leg_lower_horizontal:.5f} 0 {leg_lower_vertical:.5f}" size=".018" mass=".23" rgba="{'.32 .38 .42 0' if i >= 6 else '.32 .38 .42 1'}"/>{arm_vis_lower}
+              <geom type="capsule" fromto="0 0 0 {leg_lower_horizontal:.5f} 0 {leg_lower_vertical:.5f}" size=".018" mass=".23" rgba="{'.32 .38 .42 0' if arm_upper is not None else '.32 .38 .42 1'}"/>{arm_vis_lower}
               {distal}
             </body>
           </body>
@@ -236,7 +236,7 @@ class StairEnv:
         video_width: int = 640, video_height: int = 720, video_views: int = 2,
         penetration_penalty: float = 0., link_penetration_penalty: float | None = None,
         stuck_penalty: float = 0., pace_penalty: float = 0., launch_penalty: float = 0., contort_penalty: float = 0., air_penalty: float = 0., foot_shape: str = 'sphere', start_x: float = START_X, roll_penalty: float = 0., pitch_penalty: float = 0.,
-        quad_arms: bool = False):
+        quad_arms: bool = False, foothold_plan: bool = False):
         self.foot_shape = foot_shape if foot_shape in ('sphere', 'flat', 'point') else 'sphere'
         self.ankle_feet = bool(ankle_feet)
         self.start_x = float(start_x)
@@ -249,6 +249,7 @@ class StairEnv:
         self.ankle_pitch_gain = 1.
         self.leg_count = leg_count
         self.quad_arms = bool(quad_arms) and leg_count == 6 and not self.ankle_feet
+        self.foothold_plan = bool(foothold_plan)
         self.arm_indices = ((6, 7) if leg_count == 8 else (4, 5)) if (leg_count == 8 or self.quad_arms) else ()
         self.upper_leg_z, self.upper_leg_x = float(upper_leg_z), float(upper_leg_x)
         self.arm_upper_length, self.arm_lower_length = float(arm_upper_length), float(arm_lower_length)
@@ -347,8 +348,10 @@ class StairEnv:
                                    if pitch_servo else None)
         self.chassis_pitch_dof = (self.model.joint('chassis_pitch_j').dofadr[0]
                                   if pitch_servo else None)
-        self.foot_ids = np.array([self.model.geom(f"foot{i}").id for i in range(min(leg_count, 6))])
-        self.hand_ids = np.array([self.model.geom(f"hand{i}").id for i in range(6, leg_count)])
+        _arm_set = set(self.arm_indices)
+        self.foot_ids = np.array([self.model.geom(f"foot{i}").id
+                                  for i in range(leg_count) if i not in _arm_set])
+        self.hand_ids = np.array([self.model.geom(f"hand{i}").id for i in self.arm_indices])
         self.all_contact_ids = np.concatenate((self.foot_ids, self.hand_ids))
         self.gait_feet_ids = (self.foot_ids[:4] if self.quad_arms
                                else self.all_contact_ids if self.arm_gait else self.foot_ids)
@@ -390,7 +393,7 @@ class StairEnv:
         # Hook toes share the leg's support accounting; one leg stays one support.
         self.leg_of_geom = {int(g): i for i, g in enumerate(self.foot_ids)}
         self.support_ids = set(int(g) for g in self.foot_ids)
-        for i, geom_id in enumerate(self.hand_ids, start=6):
+        for i, geom_id in zip(self.arm_indices, self.hand_ids):
             self.leg_of_geom[int(geom_id)] = i
             self.support_ids.add(int(geom_id))
         if self.hook_feet:
@@ -476,7 +479,7 @@ class StairEnv:
                         self.model.geom_quat[vis_id] = vq
                         self.model.geom_size[vis_id] = vs
                     lower_length_scale = self.arm_lower_length/LOWER
-                    hand = self.model.geom(f'{"hand" if leg_index >= 6 else "foot"}{leg_index}').id
+                    hand = self.model.geom(f'{"hand" if leg_index in self.arm_indices else "foot"}{leg_index}').id
                     self.model.geom_pos[hand, 0] = LOWER_HORIZONTAL*lower_length_scale*hs
                     self.model.geom_pos[hand, 2] = LOWER_VERTICAL*lower_length_scale
                     for geom_id in range(self.model.ngeom):
@@ -770,7 +773,7 @@ class StairEnv:
                 # eight-leg morphologies; three loaded feet define a support
                 # plane while the remaining legs continue the crawl.
                 foot_potential = sum(foot_levels)/(len(self.leg_credit_ids)*self.steps)
-                hand_potential = sum(hand_levels)/(2*self.steps) if self.leg_count == 8 else 0.
+                hand_potential = sum(hand_levels)/(2*self.steps) if self.arm_indices else 0.
                 max_support_potential = max(max_support_potential, .75*foot_potential+.25*hand_potential)
                 tick_dt = 10*self.model.opt.timestep
                 # Only count support while the torso stays climb-upright:
@@ -1125,7 +1128,8 @@ class StairEnv:
 
     def support_counts(self):
         supports = self.top_supports()
-        return (sum(i < 6 for i in supports), sum(i >= 6 for i in supports))
+        return (sum(i in self.leg_credit_ids for i in supports),
+                sum(i not in self.leg_credit_ids for i in supports))
 
     def close(self):
         if self.viewer:
