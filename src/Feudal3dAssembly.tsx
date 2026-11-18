@@ -2255,7 +2255,7 @@ function featureOverlayMaterial() {
   });
 }
 
-function View({ root, fit, selected, hidden, ghost, isolated, componentNames, facePicks, pickFaces, pickLines, lineMarks, moveMode, moveTargetId, moveLockedIds, canMove, constrainDelta, onMoveCommit, onMoveBlocked, onSelect, onHiddenChange, onGhostChange, onPickFace, focusKey, focusPoints, onCameraOrientation, align, featureFocus, featureSource }: { root: THREE.Group | null; fit: number; selected: string[]; hidden: Set<string>; ghost: Set<string>; isolated:string|null; componentNames: { id: string; name: string }[]; facePicks?: (MateFacePick & { slot?: number })[]; pickFaces?: boolean; pickLines?: boolean; lineMarks?: MeasureLine[]; moveMode?: boolean; moveTargetId?: string; moveLockedIds?: Set<string>; canMove?: (id: string) => boolean; constrainDelta?: (id: string, delta: THREE.Matrix4) => THREE.Matrix4 | null; onMoveCommit?: (id: string, delta: THREE.Matrix4) => Promise<boolean> | boolean | void; onMoveBlocked?: () => void; onSelect: (id: string) => void; onHiddenChange?: (id: string, hidden: boolean) => void; onGhostChange?: (id: string, on: boolean) => void; onPickFace?: (face: MateFacePick | null, componentId: string, line?: MeasureLine | null, faceIndex?: number, object?: THREE.Object3D) => void; focusKey?: string; focusPoints?: MateFocusPoint[]; onCameraOrientation?: (q: THREE.Quaternion) => void; align?: AssemblyViewAlign | null; featureFocus?: FeatureFocus | null; featureSource?: FittedPart | null }) {
+function View({ root, fit, selected, hidden, ghost, isolated, componentNames, facePicks, pickFaces, pickLines, lineMarks, moveMode, moveTargetId, moveLockedIds, canMove, constrainDelta, onMoveCommit, onMoveBlocked, onSelect, onHiddenChange, onGhostChange, onPickFace, focusKey, focusPoints, onCameraOrientation, align, featureFocus, featureSource }: { root: THREE.Group | null; fit: number; selected: string[]; hidden: Set<string>; ghost: Set<string>; isolated:string|null; componentNames: { id: string; name: string }[]; facePicks?: (MateFacePick & { slot?: number })[]; pickFaces?: boolean; pickLines?: boolean; lineMarks?: MeasureLine[]; moveMode?: boolean; moveTargetId?: string; moveLockedIds?: Set<string>; canMove?: (id: string) => boolean; constrainDelta?: (id: string, delta: THREE.Matrix4) => THREE.Matrix4 | null; onMoveCommit?: (id: string, delta: THREE.Matrix4) => Promise<boolean> | boolean | void; onMoveBlocked?: () => void; onSelect: (id: string, additive?: boolean) => void; onHiddenChange?: (id: string, hidden: boolean) => void; onGhostChange?: (id: string, on: boolean) => void; onPickFace?: (face: MateFacePick | null, componentId: string, line?: MeasureLine | null, faceIndex?: number, object?: THREE.Object3D) => void; focusKey?: string; focusPoints?: MateFocusPoint[]; onCameraOrientation?: (q: THREE.Quaternion) => void; align?: AssemblyViewAlign | null; featureFocus?: FeatureFocus | null; featureSource?: FittedPart | null }) {
   const { camera, size, gl, scene } = useThree();
   const orbit = useRef<any>(null);
   const gestureRef = useRef<MoveGesture | null>(null);
@@ -3021,13 +3021,13 @@ function View({ root, fit, selected, hidden, ghost, isolated, componentNames, fa
       // 空白处轻点：未命中任何模型 → 取消选中（多选/单选/隔离一起清），实体菜单随之收起
       // 移动 / 配合 / 测量模式下不当作"取消"，保持原有行为
       if (!start.hit && dist <= slop) {
-        if (!moveModeRef.current && !pickFacesRef.current) onSelectRef.current("");
+        if (!moveModeRef.current && !pickFacesRef.current) onSelectRef.current("", e.ctrlKey || e.metaKey);
         return;
       }
       if (!start.hit || dist > slop) return;
       const componentId = String(start.hit.object.userData.componentId || "");
       if (pickFacesRef.current) onPickFaceRef.current?.(facePickFromHit(start.hit), componentId, start.hit.line, start.hit.faceIndex, start.hit.object);
-      else if (!moveModeRef.current || componentId) onSelectRef.current(componentId);
+      else if (!moveModeRef.current || componentId) onSelectRef.current(componentId, e.ctrlKey || e.metaKey);
     }
     el.addEventListener("pointerdown", onNavDown, true);
     el.addEventListener("pointerdown", onDown);
@@ -4156,7 +4156,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       { id: "motor-run", label: motorPlaying ? "停止电机仿真" : "运行电机仿真", group: "电机", disabled: !(snapshot?.motors?.length ?? 0), run: () => { if (motorPlaying) stopMotorSim(); else startMotorSim(); } },
       { id: "motor-collide", label: motorCollide ? "碰撞检测：开" : "碰撞检测：关", group: "电机", disabled: !(snapshot?.motors?.length ?? 0), run: () => { const next = !motorCollide; setMotorCollide(next); if (next) void measureMotorRanges(); else { motorPhysLimits.current.clear(); setMessage("碰撞检测已关闭，电机自由旋转（可能穿模）"); } } },
     ];
-    actions.push({ id: "pose-save", label: "保存位姿快照", group: "项目", disabled: !snapshot || busy, run: () => { const name = window.prompt("快照名称", `快照 ${(snapshot?.snapshots?.length ?? 0) + 1}`)?.trim(); if (name) savePoseSnapshot(name); } });
+    actions.push({ id: "pose-save", label: multiSelectedIds.size ? `保存位姿快照（选中 ${multiSelectedIds.size} 件）` : "保存位姿快照", group: "项目", disabled: !snapshot || busy, run: () => { const name = window.prompt("快照名称", `快照 ${(snapshot?.snapshots?.length ?? 0) + 1}`)?.trim(); if (name) void savePoseSnapshot(name); } });
     for (const s of snapshot?.snapshots ?? []) {
       actions.push(
         { id: `pose-open-${s.id}`, label: `▶ ${s.name}`, group: "快照", disabled: busy, run: () => { void applyPoseSnapshot(s.id); } },
@@ -4479,12 +4479,35 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     schedulePurchasedFlush();
     return true;
   }
-  function savePoseSnapshot(name: string) {
+  async function savePoseSnapshot(name: string) {
     const cur = snapshotRef.current;
     if (!cur) { setMessage("先打开项目再存快照"); return; }
-    const poses = Object.fromEntries(cur.components.filter(c => !c.assembly && c.transformSI && !hidden.has(c.id) && !c.hidden).map(c => [c.id, c.transformSI!.slice()]));
+    // Ctrl+点选 / 多选模式选中的模型：快照只记这些件（选中子装配会展开到它全部零件后代），存完立即只显示它们
+    const scope = multiSelectedIds.size ? [...multiSelectedIds] : null;
+    const scoped = scope ? new Set(cur.components.filter(c => {
+      if (c.assembly) return false;
+      return scope.some(id => {
+        if (c.id === id || c.id.startsWith(id + "/")) return true;
+        let node: Component | undefined = c;
+        while (node?.parentId) {
+          if (node.parentId === id) return true;
+          node = cur.components.find(x => x.id === node!.parentId);
+        }
+        return false;
+      });
+    }).map(c => c.id)) : null;
+    const poses = Object.fromEntries(cur.components.filter(c => !c.assembly && c.transformSI && !hidden.has(c.id) && !c.hidden && (!scoped || scoped.has(c.id))).map(c => [c.id, c.transformSI!.slice()]));
+    if (scoped && !Object.keys(poses).length) { setMessage("选中的模型里没有可保存位姿的零件"); return; }
     const entry = { id: `pose-${Date.now().toString(36)}`, name, poses };
-    const next: AssemblySnapshot = { ...cur, snapshots: [...(cur.snapshots ?? []).filter(s => s.name !== name), entry] };
+    const snapshots = [...(cur.snapshots ?? []).filter(s => s.name !== name), entry];
+    if (scoped) {
+      const next: AssemblySnapshot = { ...cur, snapshots, components: cur.components.map(c => c.assembly ? c : { ...c, hidden: !poses[c.id] }) };
+      try { validate(next); } catch (e) { setMessage(String(e)); return; }
+      await accept(next, { selectedId: selected || undefined });
+      setMessage(`已存快照「${name}」，只显示选中的 ${Object.keys(poses).length} 件`);
+      return;
+    }
+    const next: AssemblySnapshot = { ...cur, snapshots };
     remember(cur);
     snapshotRef.current = next;
     setSnapshot(next);
@@ -4677,7 +4700,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     if (!changed) return;
     setMessage(on ? `已透明化「${comp.name}」。指针放回原处按 Shift+Tab 可还原` : `已还原「${comp.name}」`);
   }
-  function pickComponent(id: string) {
+  function pickComponent(id: string, additive = false) {
     setFeatureFocus(null);
     if (moveMode) {
       if (!id || !snapshot) return;
@@ -4715,6 +4738,20 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       setMateId("");
       setIsolated(null);
       setMessage(next.size === 2 ? "已选中 2 个模型，可测量它们之间的最近间距" : `已选中 ${next.size} 个模型；选择两件后可测量间距`);
+      return;
+    }
+    // Ctrl/Cmd+点零件：不开多选模式也能把零件加进/移出多选集合；配合草稿下照旧单选
+    if (additive && !mateDraft) {
+      if (!id) return;
+      const next = new Set(multiSelectedIds);
+      if (!next.size && selected) next.add(selected);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      setMultiSelectedIds(next);
+      setSelected(next.has(id) ? id : [...next].at(-1) ?? "");
+      setMateId("");
+      setIsolated(null);
+      setEntityMenu(null);
+      setMessage(next.size ? `已选中 ${next.size} 个模型（Ctrl+点击可加选/取消；「保存位姿快照」只存选中件）` : "已清空多选");
       return;
     }
     setMultiSelectedIds(new Set());
@@ -5547,7 +5584,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     const folded = canFold && collapsed.has(c.id) && !componentSearchIds;
     const featureOpen = !c.assembly && featureTreeIds.has(c.id);
     return <div key={c.id}>
-    <div data-tree-id={c.id} style={{ ...(selected === c.id || multiSelectedIds.has(c.id) ? treeItemSelectedStyle : treeItemStyle), paddingLeft: depth * 12 + 4 }} title={c.assembly ? undefined : "单击选中并弹出实体菜单（编辑模型 / 透明 / 隐藏 / 删除）"} onClick={e => { pickComponent(c.id); if (!c.assembly && !moveMode && !multiSelectMode && !mateDraft) setEntityMenu({ id: c.id, x: e.clientX, y: e.clientY }); }}>
+    <div data-tree-id={c.id} style={{ ...(selected === c.id || multiSelectedIds.has(c.id) ? treeItemSelectedStyle : treeItemStyle), paddingLeft: depth * 12 + 4 }} title={c.assembly ? undefined : "单击选中并弹出实体菜单（编辑模型 / 透明 / 隐藏 / 删除）；Ctrl+点击加选/取消多选"} onClick={e => { const additive = e.ctrlKey || e.metaKey; pickComponent(c.id, additive); if (!additive && !c.assembly && !moveMode && !multiSelectMode && !mateDraft) setEntityMenu({ id: c.id, x: e.clientX, y: e.clientY }); }}>
       {canFold ? (
         <button
           type="button"
@@ -5766,7 +5803,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
                 ghost: { active: ghostIds().length > 0 && ghostIds().every(id => ghost.has(id)), disabled: !ghostIds().length, onToggle: () => toggleGhostSelected() },
                 ghostClear: ghost.size ? { onClear: () => { setGhost(new Set()); setMessage("已恢复全部实体"); } } : undefined,
               }),
-              { id: "pose-save", section: "快照", label: "保存位姿快照", title: "把当前所有零件的位姿存成命名快照，随项目文件保存", disabled: !snapshot || busy, run: () => { const name = window.prompt("快照名称", `快照 ${(snapshot?.snapshots?.length ?? 0) + 1}`)?.trim(); if (name) savePoseSnapshot(name); } },
+              { id: "pose-save", section: "快照", label: multiSelectedIds.size ? `保存位姿快照（选中 ${multiSelectedIds.size} 件）` : "保存位姿快照", title: "把当前所有零件的位姿存成命名快照，随项目文件保存；Ctrl+点选多个零件后只存选中件并立即只显示它们", disabled: !snapshot || busy, run: () => { const name = window.prompt("快照名称", `快照 ${(snapshot?.snapshots?.length ?? 0) + 1}`)?.trim(); if (name) void savePoseSnapshot(name); } },
               ...(snapshot?.snapshots ?? []).flatMap(s => [
                 { id: `pose-open-${s.id}`, section: "快照", label: `▶ ${s.name}`, title: "把快照里存了位姿的零件恢复到保存位置", disabled: busy, run: () => { void applyPoseSnapshot(s.id); } },
                 { id: `pose-del-${s.id}`, section: "快照", label: `删除「${s.name}」`, disabled: busy, run: () => deletePoseSnapshot(s.id) },
@@ -5835,7 +5872,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
             {projectModels.length ? projectModels.map(c => {
               const parent = c.parentId ? snapshot?.components.find(x => x.id === c.parentId) : undefined;
               const tags = [parent ? `子装配「${parent.name}」内` : "顶层", c.fixed ? "固定" : "", c.suppressed ? "压缩" : "", hidden.has(c.id) ? "隐藏" : "", componentIsGhost(c.id) ? "透明" : ""].filter(Boolean).join(" · ");
-              return <button type="button" key={c.id} style={{ ...(selected === c.id || multiSelectedIds.has(c.id) ? treeItemSelectedStyle : treeItemStyle), boxSizing: "border-box" }} title={`选中「${c.name}」；并弹出实体菜单（编辑模型 / 透明 / 隐藏 / 删除）`} onClick={e => { pickComponent(c.id); if (!moveMode && !multiSelectMode && !mateDraft) setEntityMenu({ id: c.id, x: e.clientX, y: e.clientY }); }}>
+              return <button type="button" key={c.id} style={{ ...(selected === c.id || multiSelectedIds.has(c.id) ? treeItemSelectedStyle : treeItemStyle), boxSizing: "border-box" }} title={`选中「${c.name}」；并弹出实体菜单（编辑模型 / 透明 / 隐藏 / 删除）；Ctrl+点击加选/取消多选`} onClick={e => { const additive = e.ctrlKey || e.metaKey; pickComponent(c.id, additive); if (!additive && !moveMode && !multiSelectMode && !mateDraft) setEntityMenu({ id: c.id, x: e.clientX, y: e.clientY }); }}>
                 <span style={{ minWidth: 0, flex: 1, display: "flex", flexDirection: "column", alignItems: "stretch" }}>
                   <span style={treeItemNameStyle}>◇ {c.name}</span>
                   <span style={{ fontSize: 10.5, color: "#909399", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{tags}</span>
