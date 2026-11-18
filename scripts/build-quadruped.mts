@@ -104,8 +104,11 @@ for (const leg of legs) {
   wireHoles.push(circle(3,leg.at[0]-50*u[0],leg.at[1]-50*u[1]));
 }
 const chassisBottomZ = 170; // 底板顶面 176
-define("底盘",[plate("200×150四足底板",[chamfer(200,150,20),...strutXY.map(([x,y])=>circle(1.7,x,y)),...bracketHoles,...wireHoles],6,[0,0,-3],C.frame)]);
-define("舱壁",[plate("200×150围板（带前端出线缺口）",[chamfer(200,150,20),chamfer(190,140,12),rect(30,10,0,-71)],39,[0,0,0],C.shell)]);
+define("底盘",[
+  plate("200×150四足底板",[chamfer(200,150,20),...strutXY.map(([x,y])=>circle(1.7,x,y)),...bracketHoles,...wireHoles],6,[0,0,-3],C.frame),
+  plate("围板定位止口",[chamfer(189.4,139.4,12),chamfer(185.4,135.4,10)],2.5,[0,0,2.5],C.frame),
+]);
+define("舱壁",[plate("200×150围板（前端出线窗）",[chamfer(200,150,20),chamfer(190,140,12),rect(30,3.6,0,-72.7)],39,[0,0,0],C.shell)]);
 const mastHoleXY = [[-42,-60],[42,-60],[-42,-10],[42,-10]] as [number,number][];
 define("顶盖",[
   plate("可拆检修顶盖（含绑带长槽）",[chamfer(200,150,20),...[-60,-20,20,60].map(x=>chamfer(8,40,3,x,-45)),...strutXY.map(([x,y])=>circle(1.7,x,y)),...mastHoleXY.map(([x,y])=>circle(1.7,x,y)),rect(17,44,-35,39),rect(17,44,35,41),circle(11,68,50)],5,[0,0,0],C.shell),
