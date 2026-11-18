@@ -106,7 +106,7 @@ for (const leg of legs) {
 const chassisBottomZ = 170; // 底板顶面 176
 define("底盘",[
   plate("200×150四足底板",[chamfer(200,150,20),...strutXY.map(([x,y])=>circle(1.7,x,y)),...bracketHoles,...wireHoles],6,[0,0,-3],C.frame),
-  plate("围板定位止口",[chamfer(189.4,139.4,12),chamfer(185.4,135.4,10)],2.5,[0,0,2.5],C.frame),
+  plate("围板定位止口",[chamfer(189.4,139.4,12),chamfer(185.4,135.4,10)],4.5,[0,0,2.5],C.frame),
 ]);
 define("舱壁",[plate("200×150围板（前端出线窗）",[chamfer(200,150,20),chamfer(190,140,12),rect(30,3.6,0,-72.7)],39,[0,0,0],C.shell)]);
 const mastHoleXY = [[-42,-60],[42,-60],[-42,-10],[42,-10]] as [number,number][];
@@ -236,7 +236,7 @@ define("树莓派4B",[
   ...[-16,4,22].map(y=>block("树莓派USB/网口占位",[18,14,15],[36,y,10],C.metal,1)),
   block("树莓派40针GPIO占位",[53,5,7],[-7,-22,5],C.dark,1),
 ],false);
-instance("树莓派4B","树莓派4B主控（85×56占位）",[0,40,chassisBottomZ+8]);
+instance("树莓派4B","树莓派4B主控（85×56占位）",[0,40,chassisBottomZ+11]);
 define("IMU",[block("MPU6050 IMU板",[25,25,2],[0,0,0],C.pcb),block("IMU芯片",[8,8,2],[0,0,2],C.dark)],false);
 // IMU 挂顶盖下表面机身中心：板顶/芯片顶与盖底贴合。
 instance("IMU","机身IMU（MPU6050，孔位待实测）",[0,0,chassisBottomZ+41]);
