@@ -81,7 +81,8 @@ class TerrainGait:
         if getattr(self.env, 'arm_gait', False):
             return ARM_ORDER
         if getattr(self.env, 'quad_arms', False):
-            return QUAD_ARM_ORDER
+            # Arms are fixed outriggers, not gait limbs: only the four legs step.
+            return (0, 3, 1, 2)
         return self.order_for(self.env.leg_count)
 
     def __init__(self, env, params, legs):

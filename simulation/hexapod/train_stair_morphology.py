@@ -142,6 +142,12 @@ def train(args):
         if spread_high:
             high[4] = max(high[4], spread_high)
             mean[4] = min(high[4], max(mean[4], spread_high-.25))
+    if args.quad_arms and not args.ankle_feet:
+        # Arms are outriggers, not grappling hooks: cap them at leg length so
+        # a hand cannot stretch a body-length ahead of the torso and fake
+        # supported-step credit.
+        high[-5] = min(high[-5], .30)
+        high[-4] = min(high[-4], .55)
     rng = np.random.default_rng(args.seed)
     history = []
     env_kwargs = dict(tread=.18, rise=.25, steps=11, seconds=args.seconds,

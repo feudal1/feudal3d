@@ -249,6 +249,7 @@ class StairEnv:
         self.ankle_pitch_gain = 1.
         self.leg_count = leg_count
         self.quad_arms = bool(quad_arms) and leg_count == 6 and not self.ankle_feet
+        self.arm_indices = ((6, 7) if leg_count == 8 else (4, 5)) if (leg_count == 8 or self.quad_arms) else ()
         self.upper_leg_z, self.upper_leg_x = float(upper_leg_z), float(upper_leg_x)
         self.arm_upper_length, self.arm_lower_length = float(arm_upper_length), float(arm_lower_length)
         self.hand_pose = (-.55, .45)
@@ -399,6 +400,10 @@ class StairEnv:
                 pad = int(self.model.geom(f"foot_pad{i}").id)
                 self.leg_of_geom[pad] = i
                 self.support_ids.add(pad)
+        # Only walking limbs earn per-level support credit; arm outriggers
+        # stabilize but cannot shoulder a stair level on their own.
+        self.leg_credit_ids = frozenset(range(4 if self.quad_arms else min(leg_count, 6)))
+        self.credit_foot_ids = self.foot_ids[:len(self.leg_credit_ids)]
         self.base = self.model.joint("torso_free").qposadr[0]
         self.upper_leg_body_ids = ([self.model.body(f'leg{i}_yaw').id for i in (6, 7)]
                                    if leg_count == 8 else
@@ -542,9 +547,9 @@ class StairEnv:
         gait = ((StagedTerrainGait if len(chain[0]) == len(STAGE_NAMES) else TerrainGait)(self, chain[0], self.gait_legs)
                 if terrain else None)
         self.step_levels = chain_levels[active]
-        if terrain and self.leg_count == 8 and not self.arm_gait:
-            # Keep the two hands extended while the six feet execute the crawl.
-            for i in (6, 7):
+        if terrain and (self.leg_count == 8 or self.quad_arms) and not self.arm_gait:
+            # Keep the two hands extended while the feet execute the crawl.
+            for i in self.arm_indices:
                 self.data.ctrl[3*i:3*i+3] = [0., *self.hand_pose]
         writer = None
         frame_period = max(1, round(1 / (self.video_fps * self.model.opt.timestep)))
@@ -644,8 +649,8 @@ class StairEnv:
                 if k % 5 == 0:
                     commands = gait.control(t)
                     self.data.ctrl[:len(commands)] = commands
-                    if self.leg_count == 8 and not self.arm_gait:
-                        for i in (6, 7):
+                    if (self.leg_count == 8 or self.quad_arms) and not self.arm_gait:
+                        for i in self.arm_indices:
                             self.data.ctrl[3*i:3*i+3] = [0., *self.hand_pose]
                     if self.counterweight_actuator is not None:
                         self.data.ctrl[self.counterweight_actuator] = self.counterweight_target
@@ -673,8 +678,8 @@ class StairEnv:
             force_steps += 1
             if k % 10 == 0:
                 supported = self.top_supports()
-                foot_levels = [v for i, v in supported.items() if i < 6]
-                hand_levels = [v for i, v in supported.items() if i >= 6]
+                foot_levels = [v for i, v in supported.items() if i in self.leg_credit_ids]
+                hand_levels = [v for i, v in supported.items() if i not in self.leg_credit_ids]
                 max_foot_contacts = max(max_foot_contacts, len(foot_levels))
                 max_hand_contacts = max(max_hand_contacts, len(hand_levels))
                 if active == len(warm_segments):
@@ -764,7 +769,7 @@ class StairEnv:
                 _roll = abs(math.atan2(float(_rot[7]), float(_rot[8])))
                 if _pitch < min(.8, self.pitch_limit*.6) and _roll < .8:
                     for leg_i, lvl in supported.items():
-                        if leg_i < 6:
+                        if leg_i in self.leg_credit_ids:
                             leg_level_time[leg_i, min(self.steps, lvl)] += tick_dt
                 max_lateral = max(max_lateral, abs(float(self.data.qpos[self.base+1])))
                 cur_x = float(self.data.qpos[self.base])
@@ -779,14 +784,14 @@ class StairEnv:
                     max_gated_x = cur_x
                     peak_air_seconds = air_seconds
                     peak_stuck_seconds = stuck_seconds
-                feet_x = self.data.geom_xpos[self.foot_ids, 0]
+                feet_x = self.data.geom_xpos[self.credit_foot_ids, 0]
                 hand_supports = sum(v == self.steps for v in hand_levels)
                 feet_on_top = sum(v == self.steps for v in foot_levels)
                 all_on_top = (np.min(feet_x) > (self.steps-1)*self.step_spacing+.04
                               and np.max(feet_x) < (self.steps-1)*self.step_spacing+self.tread+self.landing-.04
-                              and np.max(np.abs(self.data.geom_xpos[self.foot_ids, 1])) < 1.16
-                              and np.min(self.data.geom_xpos[self.foot_ids, 2]) > self.steps*self.rise+.012
-                              and feet_on_top == len(self.foot_ids)
+                              and np.max(np.abs(self.data.geom_xpos[self.credit_foot_ids, 1])) < 1.16
+                              and np.min(self.data.geom_xpos[self.credit_foot_ids, 2]) > self.steps*self.rise+.012
+                              and feet_on_top == len(self.leg_credit_ids)
                               and (self.leg_count != 8 or hand_supports == 2))
                 if all_on_top and self.data.qpos[self.base] > (self.steps-1)*self.step_spacing+.25:
                     success_hold += 10*self.model.opt.timestep
