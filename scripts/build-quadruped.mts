@@ -9,7 +9,7 @@ import type { AssemblySnapshot } from "../src/Feudal3dAssembly.tsx";
 
 // Run: npx tsx scripts/build-quadruped.mts [absolute-output.f3d.json]
 // 四足版：复用六足关节/舵机包络/髋桥/脚掌模板，4 腿平地行走定位，
-// 雷达（YDLIDAR X3 Pro）+ IMU + USB 相机按占位安装。胫节单件化，
+// 雷达（YDLIDAR X3 Pro）+ IMU + USB 相机按占位安装。小腿单件化，
 // 无中段夹板；机身单件底盘 + 单层舱。全部打印件 ≤250mm。
 const output = process.argv[2] || "E:/code/feudal3d/examples/quadruped/quadruped.f3d.json";
 const kernel = await Module();
@@ -22,7 +22,7 @@ const project: AssemblySnapshot = {
   configuration: "默认", capturedAt: new Date().toISOString(), components: [], parts: {}, mates: [], motors: [], purchased: [], interferenceRules: [],
   warnings: [
     "四足12舵机：HTD-45H偏航×4、HTD-85H髋/膝×8，复用六足同型号包络与关节结构；舵机外形、安装孔距仍是待实物复测的包络占位。",
-    "定位平地行走，不含爬梯要求；胫节改单件220mm（六足的两段式+中段夹板是300mm爬梯构型），打印件单件≤250mm。",
+    "定位平地行走，不含爬梯要求；小腿改单件220mm（六足的两段式+中段夹板是300mm爬梯构型），打印件单件≤250mm。",
     "YDLIDAR X3 Pro雷达、前向USB相机、MPU6050 IMU按占位布置；雷达/相机安装孔、IMU固定孔位待实物到货复测。",
     "3S电池在顶盖上方绑带固定（绑带穿过顶盖长槽）；幻尔控制板、树莓派4B、IMU在舱内；电池实际外形与绑带长度待实测。",
     "当前姿态通过零实体干涉检查；完整关节扫掠、步态、实物扭矩与孔位均未验收，结构方案不是成品验证。",
@@ -212,19 +212,19 @@ define("大腿双侧连杆",[
   // 撑块下延到侧板底边-24从床面生根（block的at为中心），两端各嵌板2mm（内面-14/37.5嵌到-16/39.5）。
   ...[62,82].map(x=>block("大腿横向撑块",[10,55.5,34],[x,11.75,-7],C.frame,2)),
 ]);
-// 胫节单件 220mm：膝孔 r7.5；板跟随大腿收窄——-t板内面-20.5包大腿外面-18，
+// 小腿单件 220mm：膝孔 r7.5；板跟随大腿收窄——-t板内面-20.5包大腿外面-18，
 // +t板内面46给膝舵盘留4.5位，足端双叉板夹踝座。
 const lowerLen = 220;
 // 底边拉平到-23：整边着床零支撑，平边即底部加强脊。
 const lowerOutline: Loop = [[-16,-9],[-12,-23],[205,-23],[214,-14],[lowerLen+7,-8],[lowerLen+10,7],[lowerLen-12,13],[31,19],[0,22],[-15,11]];
 const lowerHoles = [circle(7.5),...jointBolt(0),[[45,-9],[110,-7],[95,10],[45,11]],[[130,-8],[190,-6],[175,9],[130,10]]];
-define("胫节连杆",[
-  plate("胫节镂空肋板",[lowerOutline,...lowerHoles],5,[0,-20.5,0],C.frame,[1,0,0],[0,0,1],[0,-1,0]),
+define("小腿连杆",[
+  plate("小腿镂空肋板",[lowerOutline,...lowerHoles],5,[0,-20.5,0],C.frame,[1,0,0],[0,0,1],[0,-1,0]),
   // +t板内面收到45（板厚5→6）：膝输出盘到t44.5，原46内面留1.5缝栓不紧盘；现留0.5垫片位。
-  plate("胫节镂空肋板",[lowerOutline,...lowerHoles],6,[0,51,0],C.frame,[1,0,0],[0,0,1],[0,-1,0]),
+  plate("小腿镂空肋板",[lowerOutline,...lowerHoles],6,[0,51,0],C.frame,[1,0,0],[0,0,1],[0,-1,0]),
   // 桥撑/足端件下延到侧板底边-23从床面生根（block的at为中心）。
   // 桥撑两端嵌板2mm（内面-20.5/46嵌到-22.5/48）；-t过渡块收短贴新板位。
-  ...[60,150].map(x=>block("胫节桥撑",[14,70.5,30.5],[x,12.75,-7.75],C.accent,2)),
+  ...[60,150].map(x=>block("小腿桥撑",[14,70.5,30.5],[x,12.75,-7.75],C.accent,2)),
   block("足端叉板过渡",[20,8.5,35],[lowerLen-8,-18.25,-5.5],C.accent,1),
   block("足端叉板过渡",[20,34,35],[lowerLen-8,31,-5.5],C.accent,1),
   // 叉板开Ø3.2过孔，配踝座凸舌Ø2.5自攻孔；螺栓沿侧向(y)贯穿。
@@ -232,14 +232,14 @@ define("胫节连杆",[
 ]);
 define("脚掌",[
   plate("可换脚掌（PLA硬底，靠底部横齿防滑）",[chamfer(54,42,12),circle(2.2,-12),circle(2.2,12)],12,[0,0,4],C.rubber),
-  // 踝座上伸凸舌插进胫节叉板缝(内口25mm/舌宽24)，两颗M3沿侧向锁。
+  // 踝座上伸凸舌插进小腿叉板缝(内口25mm/舌宽24)，两颗M3沿侧向锁。
   plate("脚踝座+凸舌",[[[-14,12],[14,12],[14,24],[4,24],[4,33],[-13,33],[-13,24],[-14,24]],circle(1.25,-7.8,30.4),circle(1.25,0.2,29.2)],24,[0,12,0],C.accent,[1,0,0],[0,0,1],[0,-1,0]),
   ...[-15,-5,5,15].map(y=>block("防滑横向齿",[42,3,3],[0,y,3],C.dark,.7)),
 ]);
 // 左腿用镜像模板（y不对称的件才出镜像版；脚掌/支架/舵盘/围板等y对称件左右共用）。
 define("左髋桥", mirrorBodies(templates.get("髋桥")!.bodies));
 define("左大腿双侧连杆", mirrorBodies(templates.get("大腿双侧连杆")!.bodies));
-define("左胫节连杆", mirrorBodies(templates.get("胫节连杆")!.bodies));
+define("左小腿连杆", mirrorBodies(templates.get("小腿连杆")!.bodies));
 define("左HTD-45H总线舵机包络", mirrorBodies(templates.get("HTD-45H总线舵机包络")!.bodies), false);
 
 // ---------------- 四条腿 ----------------
@@ -264,7 +264,7 @@ for (const leg of legs) {
   instance("水平舵盘",`${leg.id}偏航舵盘`,p(0,discZ),leg.yaw,`${leg.id}腿总成`);
   instance(left?"左髋桥":"髋桥",`${leg.id}髋桥`,p(0,bridgeZ),leg.yaw,`${leg.id}腿总成`);
   // 85H实测机身49：偏+12.5t→输出盘面+37贴大腿板内面37.5（左腿取-t）。
-  // 髋：舵盘在大腿板外面；膝：轴穿大腿板r7.5孔，轴尖44探入胫节侧舵盘(板内46)约3mm。
+  // 髋：舵盘在大腿板外面；膝：轴穿大腿板r7.5孔，轴尖44探入小腿侧舵盘(板内46)约3mm。
   // 左腿基向量绕u转180°（y=+z,z=-t）让输出面朝-t，仍是右手系变换。
   for (const [label,at] of [["髋俯仰",[hip[0]+t[0]*12.5*sgn,hip[1]+t[1]*12.5*sgn,hip[2]]],["膝俯仰",[knee[0]+t[0]*12.5*sgn,knee[1]+t[1]*12.5*sgn,knee[2]]]] as const) {
     instance("HTD-85H总线舵机包络",`${leg.id}${label}舵机（HTD-85H）`,[...at],0,`${leg.id}腿总成`);
@@ -272,7 +272,7 @@ for (const leg of legs) {
     project.components.at(-1)!.transformSI = matrixToTransformSI(basis);
   }
   orientedInstance(left?"左大腿双侧连杆":"大腿双侧连杆",`${leg.id}镂空大腿`,hip,knee,t,`${leg.id}腿总成`);
-  orientedInstance(left?"左胫节连杆":"胫节连杆",`${leg.id}胫节`,knee,foot,t,`${leg.id}腿总成`);
+  orientedInstance(left?"左小腿连杆":"小腿连杆",`${leg.id}小腿`,knee,foot,t,`${leg.id}腿总成`);
   instance("脚掌",`${leg.id}脚掌`,[foot[0],foot[1],0],leg.yaw,`${leg.id}腿总成`);
   const rise=knee[2]-hip[2], run=Math.hypot(knee[0]-hip[0],knee[1]-hip[1]);
   const wireKey=`${leg.id}线束`, wy = -62*sgn;
