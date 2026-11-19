@@ -1744,12 +1744,18 @@ export default function Feudal3dPage() {
     setPendingPart(null);
   }, [pendingPart]);
 
+  // 深链参数在挂载渲染时抓一次：写回 effect 会把 project/part 从地址栏删掉，StrictMode 双挂载后第二遍再读就空了
+  const [deepLinkPart] = useState(() => {
+    const q = new URLSearchParams(window.location.search);
+    if (q.get("view") !== "part") return null;
+    const project = (q.get("project") ?? "").trim();
+    const part = (q.get("part") ?? "").trim();
+    return project && part ? { project, part } : null;
+  });
   // ?view=part&project=<项目路径>&part=<零件 key> 深链：新窗口建模页直接编辑装配里的零件，写回共享项目文件
   useEffect(() => {
-    const q = new URLSearchParams(window.location.search);
-    if (q.get("view") !== "part") return;
-    const project = (q.get("project") ?? "").trim();
-    const partKey = (q.get("part") ?? "").trim();
+    const project = deepLinkPart?.project ?? "";
+    const partKey = deepLinkPart?.part ?? "";
     if (!project || !partKey) return;
     let cancelled = false;
     void (async () => {
@@ -1815,7 +1821,7 @@ export default function Feudal3dPage() {
       }
     })();
     return () => { cancelled = true; };
-  }, []);
+  }, [deepLinkPart]);
 
   // 当前视图+打开的零件写回地址栏：?view=assembly|part&project=项目&part=partKey，刷新按上面深链恢复。
   // 声明在深链恢复 effect 之后：挂载时先让上面读到 project/part，恢复完成后 setNativePart 再触发本 effect 写回。
@@ -2563,6 +2569,11 @@ export default function Feudal3dPage() {
               >
                 更多{topMoreOpen ? "▴" : "▾"}
               </button>
+              {nativePart?.name || st.partName ? (
+                <span style={{ fontSize: 12, fontWeight: 600, color: "#4b5563", maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={nativePart?.name || st.partName}>
+                  {nativePart?.name || st.partName}
+                </span>
+              ) : null}
               {st.sceneModel ? (
                 <button
                   type="button"
@@ -2595,8 +2606,8 @@ export default function Feudal3dPage() {
               ) : null}
               {topMoreOpen && topMorePos ? (
                 <div role="menu" style={{ ...topMoreMenuStyle, top: topMorePos.top, left: topMorePos.left, maxHeight: `calc(100dvh - ${topMorePos.top + 8}px)`, overflowY: "auto" }}>
-                  {[nativePart?.name, st.mode === "select" && st.hasSelection && st.selectedFeatureName ? `选中：${st.selectedFeatureName}` : null, nativeSnap?.message, st.message, clipNote].filter(Boolean).length ? (
-                    <div style={{ fontSize: 12, color: "#b45309", fontWeight: 600, whiteSpace: "pre-wrap", padding: "0 2px 4px" }}>{[nativePart?.name, st.mode === "select" && st.hasSelection && st.selectedFeatureName ? `选中：${st.selectedFeatureName}` : null, nativeSnap?.message, st.message, clipNote].filter(Boolean).join("\n")}</div>
+                  {[nativePart?.name || st.partName || null, st.mode === "select" && st.hasSelection && st.selectedFeatureName ? `选中：${st.selectedFeatureName}` : null, nativeSnap?.message, st.message, clipNote].filter(Boolean).length ? (
+                    <div style={{ fontSize: 12, color: "#b45309", fontWeight: 600, whiteSpace: "pre-wrap", padding: "0 2px 4px" }}>{[nativePart?.name || st.partName || null, st.mode === "select" && st.hasSelection && st.selectedFeatureName ? `选中：${st.selectedFeatureName}` : null, nativeSnap?.message, st.message, clipNote].filter(Boolean).join("\n")}</div>
                   ) : null}
                   <div style={menuSectionStyle}>建模</div>
                   {st.mode === "select" || st.mode === "sketch" ? (
