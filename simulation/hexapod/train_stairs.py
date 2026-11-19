@@ -594,6 +594,7 @@ class StairEnv:
         max_foot_contacts = 0
         max_hand_contacts = 0
         max_foot_proximity = 0.
+        max_hand_proximity = 0.
         max_penetration = 0.
         max_link_penetration = 0.
         # Penetration observed while the candidate tail expert controls (all
@@ -757,6 +758,18 @@ class StairEnv:
                         nearest = min(nearest, math.hypot(dx, dz))
                     proximity.append(max(0., 1.-nearest/.45))
                 max_foot_proximity = max(max_foot_proximity, float(np.mean(proximity)))
+                if len(self.hand_ids):
+                    hprox = []
+                    for hx, hy, hz in self.data.geom_xpos[self.hand_ids]:
+                        nearest = math.inf
+                        for step in range(self.steps):
+                            left = step*self.step_spacing
+                            right = left+self.tread
+                            dx = left-hx if hx < left else hx-right if hx > right else 0.
+                            dz = hz-((step+1)*self.rise+.038)
+                            nearest = min(nearest, math.hypot(dx, dz))
+                        hprox.append(max(0., 1.-nearest/.45))
+                    max_hand_proximity = max(max_hand_proximity, float(np.mean(hprox)))
                 tips = self.data.geom_xpos[self.gait_feet_ids]
                 for pos, rad in zip(tips, self.contact_radii):
                     for si in range(self.steps):
@@ -1065,6 +1078,7 @@ class StairEnv:
             force_mean = force_sum / max(1, force_steps)
             score = (self.progress_weight*(max_gated_x-start_x) + 1.5*max_supported_step + .15*max_feet_on_steps
                      + .8*max_foot_contacts + .2*max_hand_contacts + 2.*max_foot_proximity
+                     + .5*max_hand_proximity
                      + .7*min(max(0., z-BODY_Z), self.steps*self.rise)
                      - .7*max_lateral - .6*pitch - .8*roll - (2 if fallen else 0)
                      + (10 if max_success_hold >= 3. and not fallen else 0)
@@ -1094,7 +1108,7 @@ class StairEnv:
                       + self.pitch_penalty*pitch_seconds)
         if terrain and (self.summit_gait or len(params) > len(TERRAIN_NAMES)):
             score += 1.2*max_support_potential + .8*sum(self.top_supports().values())/self.leg_count + self.progress_weight*.5*(x-start_x) - (2 if fallen else 0)
-        info = {"progress_m": round(x-start_x, 3), "peak_progress_m": round(max_base_x-start_x, 3), "peak_climb_m": round(max_gated_x-start_x, 3), "base_height_m": round(z, 3), "pitch_rad": round(pitch, 3), "roll_rad": round(roll, 3), "max_supported_step": int(max_supported_step), "max_feet_on_steps": int(max_feet_on_steps), "max_foot_contacts": int(max_foot_contacts), "max_hand_contacts": int(max_hand_contacts), "max_foot_proximity": round(max_foot_proximity, 3), "max_penetration_m": round(max_penetration, 4), "max_link_penetration_m": round(max_link_penetration, 4), "max_penetration_tail_m": round(max_penetration_tail, 4), "max_link_penetration_tail_m": round(max_link_penetration_tail, 4), "stuck_seconds": round(stuck_seconds, 1), "pace_excess_s": round(pace_excess, 1), "launch_excess_s": round(launch_excess, 1), "contort_seconds": round(contort_seconds, 1), "roll_seconds": round(roll_seconds, 1), "pitch_seconds": round(pitch_seconds, 1), "air_seconds": round(air_seconds, 1), "air_seconds_at_peak": round(peak_air_seconds, 1), "stuck_seconds_at_peak": round(peak_stuck_seconds, 1), "step_times_s": [round(s, 1) for s in step_times] if len(pace_crossings) >= 3 else [], "success": bool(max_success_hold >= 3. and not fallen), "top_support_hold_s": round(max_success_hold, 3), "lateral_m": round(float(self.data.qpos[self.base+1]), 3), "support_potential": round(max_support_potential, 3), "sim_seconds": round(time_used, 2), "fallen": bool(fallen)}
+        info = {"progress_m": round(x-start_x, 3), "peak_progress_m": round(max_base_x-start_x, 3), "peak_climb_m": round(max_gated_x-start_x, 3), "base_height_m": round(z, 3), "pitch_rad": round(pitch, 3), "roll_rad": round(roll, 3), "max_supported_step": int(max_supported_step), "max_feet_on_steps": int(max_feet_on_steps), "max_foot_contacts": int(max_foot_contacts), "max_hand_contacts": int(max_hand_contacts), "max_foot_proximity": round(max_foot_proximity, 3), "max_hand_proximity": round(max_hand_proximity, 3), "max_penetration_m": round(max_penetration, 4), "max_link_penetration_m": round(max_link_penetration, 4), "max_penetration_tail_m": round(max_penetration_tail, 4), "max_link_penetration_tail_m": round(max_link_penetration_tail, 4), "stuck_seconds": round(stuck_seconds, 1), "pace_excess_s": round(pace_excess, 1), "launch_excess_s": round(launch_excess, 1), "contort_seconds": round(contort_seconds, 1), "roll_seconds": round(roll_seconds, 1), "pitch_seconds": round(pitch_seconds, 1), "air_seconds": round(air_seconds, 1), "air_seconds_at_peak": round(peak_air_seconds, 1), "stuck_seconds_at_peak": round(peak_stuck_seconds, 1), "step_times_s": [round(s, 1) for s in step_times] if len(pace_crossings) >= 3 else [], "success": bool(max_success_hold >= 3. and not fallen), "top_support_hold_s": round(max_success_hold, 3), "lateral_m": round(float(self.data.qpos[self.base+1]), 3), "support_potential": round(max_support_potential, 3), "sim_seconds": round(time_used, 2), "fallen": bool(fallen)}
         if terrain:
             info["force_mean_Nm"] = round(float(force_mean.max()), 2)
             info["force_peak_Nm"] = round(float(force_peak.max()), 2)
