@@ -66,9 +66,20 @@ export function translateNativeBody(body:NativeBody, delta:readonly number[]):Na
   return {...body,operations,evaluated,origin:shift(body.origin)};
 }
 
+/** 兜底归一：有的数据把轮廓点直接平铺进 loops 顶层（裸 [x,y] 和嵌套 loop 混排），把连续裸点段并回一个 loop。 */
+function normalizeLoops(loops:number[][][]):number[][][]{
+  const out:number[][][]=[];let run:number[][]=[];
+  for(const l of loops){
+    if(Array.isArray(l?.[0])){if(run.length){out.push(run);run=[];}out.push(l);}
+    else run.push(l as unknown as number[]);
+  }
+  if(run.length)out.push(run);
+  return out;
+}
+
 export function copyNativeBody(body:NativeBody):NativeBody{
   const operations=body.operations?.map(o=>({...o,origin:[...o.origin],axis:[...o.axis],sketchPrim:o.sketchPrim?{...o.sketchPrim}:undefined,profile:o.profile?{x:[...o.profile.x],y:[...o.profile.y],loops:o.profile.loops.map(l=>l.map(p=>[...p]))}:undefined}));
-  if(body.type==="extrusion")return {...body,operations,origin:[...body.origin],axis:[...body.axis],x:[...body.x],y:[...body.y],suppressedLoops:body.suppressedLoops?.slice(),loops:body.loops.map(l=>l.map(p=>[...p]))};
+  if(body.type==="extrusion")return {...body,operations,origin:[...body.origin],axis:[...body.axis],x:[...body.x],y:[...body.y],suppressedLoops:body.suppressedLoops?.slice(),loops:normalizeLoops(body.loops).map(l=>l.map(p=>[...p]))};
   if(body.type==="revolve")return {...body,operations,origin:[...body.origin],axis:[...body.axis],x:[...body.x],profile:body.profile.map(p=>[...p])};
   if(body.type==="sprocket")return {...body,operations,origin:[...body.origin],axis:[...body.axis],x:[...body.x],y:[...body.y]};
   return {...body,operations,scale:[...body.scale]};
