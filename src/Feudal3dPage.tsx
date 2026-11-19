@@ -131,6 +131,7 @@ const initialState: Feudal3dState = {
   measureCount: 0,
   measureKind: null,
   measureValue: null,
+  measureDelta: null,
   measureError: null,
   moveMode: false,
   moveSnapHasBase: false,
@@ -1051,9 +1052,10 @@ function modeHint(st: Feudal3dState): string {
   if (st.mode === "measure") {
     const kindLabel = st.measureKind === "diameter" ? "直径 ⌀" : st.measureKind === "axisGap" ? "中心距" : st.measureKind === "axisPlane" ? "轴面距" : "垂直距离";
     if (st.measureValue != null) {
+      const delta = st.measureDelta ? `（Δx ${st.measureDelta[0].toFixed(1)} Δy ${st.measureDelta[1].toFixed(1)} Δz ${st.measureDelta[2].toFixed(1)}）` : "";
       return st.measureCount < 2
-        ? `${kindLabel} ${st.measureValue.toFixed(1)} mm；再点一个面量距离，或点空白退出`
-        : `${kindLabel} ${st.measureValue.toFixed(1)} mm；再点一个面重新开始，或点空白退出`;
+        ? `${kindLabel} ${st.measureValue.toFixed(1)} mm${delta}；再点一个面量距离，或点空白退出`
+        : `${kindLabel} ${st.measureValue.toFixed(1)} mm${delta}；再点一个面重新开始，或点空白退出`;
     }
     if (st.measureError) return `${st.measureError}；再点一个面重新开始，或点空白退出`;
     return "测量：点平面或圆柱面。单点圆柱面显示直径，两个面量距离；点空白退出";
@@ -3396,7 +3398,7 @@ export default function Feudal3dPage() {
         <div style={bottomBarStyle}>
           <span>
             {st.measureValue != null
-              ? `${st.measureKind === "diameter" ? "直径 ⌀" : st.measureKind === "axisGap" ? "中心距" : st.measureKind === "axisPlane" ? "轴面距" : "垂直距离"} ${st.measureValue.toFixed(1)} mm${st.measureCount === 1 ? "，再点面量距离" : ""}`
+              ? `${st.measureKind === "diameter" ? "直径 ⌀" : st.measureKind === "axisGap" ? "中心距" : st.measureKind === "axisPlane" ? "轴面距" : "垂直距离"} ${st.measureValue.toFixed(1)} mm${st.measureDelta ? `（Δx ${st.measureDelta[0].toFixed(1)} Δy ${st.measureDelta[1].toFixed(1)} Δz ${st.measureDelta[2].toFixed(1)}）` : ""}${st.measureCount === 1 ? "，再点面量距离" : ""}`
               : st.measureError
                 ? st.measureError
                 : st.measureCount === 0

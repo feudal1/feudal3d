@@ -3,6 +3,7 @@ import { getChatProxyOrigin } from "./chatProxyUrl";
 import { circularOutline, leadAwayFrom, regionAtPoint, sketchRegions, type SketchRegion } from "./sketchRegions";
 import { applyDimKey, evalDimExpr, sanitizeDimExpr } from "./dimExpr";
 import {bodyGeometry, copyNativeBody, frameNormal, nativeFeatureOnPlane, offsetExtrudeStart, signedExtrudeDepth, type NativeBody,type NativeOperation} from "./feudal3dNative";
+import { feudal3dBodyTexture } from "./feudal3dTextures";
 import { operationHighlightGeometry } from "./feudal3dFeatureHighlight";
 import {subtractGeometry} from "./feudal3dCsg";
 import { sprocketGeometry, sprocketLoop, sprocketTipRadius, SPROCKET_08B } from "./feudal3dSprocket";
@@ -58,7 +59,7 @@ import {
  * 几何烘焙到世界坐标（mesh 无变换），三角形按「法线+平面距离」聚类成可拾取的面。
  */
 
-/** 工作模式：select=选择面；sketch=面上画草图；extrude=拉伸预览；edgeFillet=选边倒圆角；baseFlange/edgeFlange=钣金；measure=两面垂直距离 */
+/** 工作模式：select=选择面；sketch=面上画草图；extrude=拉伸预览；edgeFillet=选边倒圆角；baseFlange/edgeFlange=钣金；measure=点面测量（平面距/圆柱直径/轴距） */
 export type Feudal3dMode = "select" | "sketch" | "extrude" | "edgeFillet" | "baseFlange" | "edgeFlange" | "measure";
 export type Feudal3dWorkspace = "solid" | "sheet";
 
@@ -156,10 +157,16 @@ export type Feudal3dState = {
   sketchSelCount: number;
   /** 草图内已选中的线条数（含整图选中） */
   sketchLineSelCount: number;
-  /** 测量：已点选的平面数 0/1/2 */
+  /** 测量：已点选的面数 0/1/2 */
   measureCount: number;
-  /** 测量：两平行平面的垂直距离（mm）；未完成或不平行为 null */
-  measureDistance: number | null;
+  /** 测量结果类型：distance=两面垂直距离 diameter=圆柱直径 axisGap=两圆柱中心距 axisPlane=轴面距 */
+  measureKind: "distance" | "diameter" | "axisGap" | "axisPlane" | null;
+  /** 测量结果数值（mm）；未出结果或组合不支持为 null */
+  measureValue: number | null;
+  /** 测量线段在 xyz 三轴上的分量（mm）；直径等无分量结果为 null */
+  measureDelta: [number, number, number] | null;
+  /** 已选面但组合量不了时的原因 */
+  measureError: string | null;
   /** 移动模式：拖动零件平移，不旋转、不切到正对视角 */
   moveMode: boolean;
   /** 草图移动：已选参考点（待吸附到目标） */
@@ -204,6 +211,16 @@ export type Feudal3dSketchPattern = {
 };
 
 type SketchSegRef = { chain: number; edge: number };
+
+/** 测量取面几何：平面给原点+法线，圆柱面给轴上点+轴+半径（世界坐标） */
+type MeasureGeom =
+  | { kind: "plane"; origin: THREE.Vector3; normal: THREE.Vector3 }
+  | { kind: "cylinder"; origin: THREE.Vector3; axis: THREE.Vector3; radius: number };
+
+/** 测量结果：distance=两面垂直距离 diameter=圆柱直径 axisGap=两圆柱中心距 axisPlane=轴面距。delta=测量线段在 xyz 三轴上的分量 */
+type MeasureResult =
+  | { kind: "distance" | "diameter" | "axisGap" | "axisPlane"; value: number; delta?: [number, number, number] }
+  | { error: string };
 
 type Solid = {
   mesh: THREE.Mesh;
@@ -1229,7 +1246,7 @@ export class Feudal3dEngine {
     if (this.holdSketchEdit && this.nativeGroup && this.mode === "sketch" && bodies.length === this.nativeSolids.length) {
       try {
         const nextGeos = bodies.map((b) => bodyGeometry(b));
-        nextGeos.forEach((g, i) => this.applySolidGeometry(this.nativeSolids[i], g));
+        nextGeos.forEach((g, i) => { this.applySolidGeometry(this.nativeSolids[i], g); this.syncNativeBodySurface(this.nativeSolids[i], bodies[i]); });
         this.nativeBodies = bodies;
         this.nativePick = onPick;
         this.nativeDim = keepDim;
@@ -1243,7 +1260,7 @@ export class Feudal3dEngine {
     const geometries=bodies.map(b=>bodyGeometry(b));
     this.backToSelectHard();this.hideNativeBodies(true);const group=new THREE.Group();this.nativeGroup=group;this.nativePick=onPick;this.nativeBodies=bodies;this.nativeDim=keepDim;
     for (const i of [...this.nativeHidden]) if (i >= bodies.length) this.nativeHidden.delete(i);
-    geometries.forEach((g,i)=>{const solid=this.addSolid(g);this.solids.pop();solid.mesh.userData.bodyIndex=i;group.add(solid.mesh);this.nativeSolids.push(solid);if(this.nativeGhost.has(i))this.ghostSolids.add(solid);this.syncSolidGhost(solid);this.syncSolidHidden(solid);});
+    geometries.forEach((g,i)=>{const solid=this.addSolid(g);this.solids.pop();solid.mesh.userData.bodyIndex=i;group.add(solid.mesh);this.nativeSolids.push(solid);this.syncNativeBodySurface(solid,bodies[i]);if(this.nativeGhost.has(i))this.ghostSolids.add(solid);this.syncSolidGhost(solid);this.syncSolidHidden(solid);});
     for(const solid of this.solids)solid.mesh.visible=false;
     this.scene.add(group);if(fit){this.setOrtho(true);this.fitView();}
     if(this.moveMode)this.canvas.style.cursor="move";
@@ -1374,7 +1391,27 @@ export class Feudal3dEngine {
     } else {
       for (let i = 0; i < attr.count; i++) indices.push(i);
     }
-    return { type: "importedBody", name, positions, indices, scale: [1, 1, 1], evaluated: { positions, indices, volumeMm3: 0 } };
+    const body: NativeBody = { type: "importedBody", name, positions, indices, scale: [1, 1, 1], evaluated: { positions, indices, volumeMm3: 0 } };
+    if (body.type === "importedBody") {
+      const uv = mesh.geometry.getAttribute("uv");
+      if (uv && uv.count === attr.count) body.uvs = Array.from(uv.array as Float32Array);
+      const col = mesh.geometry.getAttribute("color");
+      if (col && col.count === attr.count) body.colors = Array.from(col.array as Float32Array);
+      const map = (mesh.material as THREE.MeshStandardMaterial)?.map;
+      const img = map?.image as CanvasImageSource | undefined;
+      try {
+        if (img && (img as { width?: number }).width) {
+          const canvas = document.createElement("canvas");
+          canvas.width = (img as { width: number }).width;
+          canvas.height = (img as { height: number }).height;
+          canvas.getContext("2d")!.drawImage(img, 0, 0);
+          body.texture = canvas.toDataURL("image/png");
+        }
+      } catch {
+        /* 图片跨域/不可读就只带几何 */
+      }
+    }
+    return body;
   }
 
 
@@ -1529,7 +1566,7 @@ export class Feudal3dEngine {
   private sprocketTeeth = 11;
   /** 倒圆角模式的边线高亮 */
   private edgeHiGroup = new THREE.Group();
-  /** 测量：已点选的平面（最多两个） */
+  /** 测量：已点选的面（最多两个；平面或圆柱面） */
   private measureFaces: { solid: Solid; faceId: number }[] = [];
   private workspace: Feudal3dWorkspace = "solid";
   private sheetThickness = 2;
@@ -6184,7 +6221,7 @@ export class Feudal3dEngine {
 
   // ===== 倒圆角（选中面 → 点选边线 → 设半径） =====
 
-  /** 进入测量：点选两个平面，显示沿法向的垂直距离 */
+  /** 进入测量：点平面或圆柱面。单个圆柱面直接显示直径；两个面量距离 */
   enterMeasure() {
     if (this.mode === "measure") {
       this.exitMeasure();
@@ -6198,18 +6235,22 @@ export class Feudal3dEngine {
     this.canvas.style.cursor = "crosshair";
     if (this.selected) {
       const sel = this.selected;
-      const plane = this.sketchPlaneOf(sel.solid, sel.faceId);
+      const geom = this.measureGeomOf({ solid: sel.solid, faceId: sel.faceId });
       this.forgetFaceSelection(undefined, false);
-      if (!plane) {
+      if (!geom) {
         this.repaint(sel.solid);
-        this.msg("测量只支持平面：请点选第一个平面");
+        this.msg("测量只支持平面和圆柱面：请点选第一个面");
       } else {
         this.measureFaces = [{ solid: sel.solid, faceId: sel.faceId }];
         this.repaint(sel.solid);
-        this.msg("已选第一个面，再点选第二个平面");
+        this.msg(
+          geom.kind === "cylinder"
+            ? `圆柱面直径 ⌀ ${fmtDim(geom.radius * 2)} mm；再点一个面量距离`
+            : "已选第一个面，再点选第二个面",
+        );
       }
     } else {
-      this.msg("点选第一个平面");
+      this.msg("点选平面或圆柱面（圆柱面直接显示直径）");
     }
     if (this.selectedPlaneIdx !== null) {
       const i = this.selectedPlaneIdx;
@@ -6650,13 +6691,15 @@ export class Feudal3dEngine {
     const { triFace, faceTris,surfaces } = groupCadFaces(geo);
     solid.surfaces=surfaces;
     const count = geo.getAttribute("position").count;
-    const colors = new Float32Array(count * 3);
-    for (let i = 0; i < count; i++) {
-      colors[i * 3] = this.baseColor.r;
-      colors[i * 3 + 1] = this.baseColor.g;
-      colors[i * 3 + 2] = this.baseColor.b;
+    if (!geo.getAttribute("color")) {
+      const colors = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        colors[i * 3] = this.baseColor.r;
+        colors[i * 3 + 1] = this.baseColor.g;
+        colors[i * 3 + 2] = this.baseColor.b;
+      }
+      geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
     }
-    geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
     for (const child of [...solid.mesh.children]) {
       if (child instanceof THREE.LineSegments) {
         solid.mesh.remove(child);
@@ -6680,6 +6723,20 @@ export class Feudal3dEngine {
     solid.center = center;
     this.syncSolidGhost(solid);
     this.syncSolidHidden(solid);
+  }
+
+  /** 导入体的贴图/顶点色挂到实体材质上；有贴图时顶点色刷白避免叠色 */
+  private syncNativeBodySurface(solid: Solid, body: NativeBody) {
+    const mat = solid.mesh.material as THREE.MeshStandardMaterial;
+    const tex = body.type === "importedBody" && body.texture && body.uvs?.length ? feudal3dBodyTexture(body.texture) : null;
+    if (mat.map !== tex) {
+      mat.map = tex;
+      mat.needsUpdate = true;
+    }
+    if (tex) {
+      const count = solid.mesh.geometry.getAttribute("position").count;
+      solid.mesh.geometry.setAttribute("color", new THREE.BufferAttribute(new Float32Array(count * 3).fill(1), 3));
+    }
   }
 
   // ===== 特征树 =====
@@ -9304,36 +9361,180 @@ export class Feudal3dEngine {
     this.addDimLabel(aa.clone().add(bb).multiplyScalar(0.5), text, id);
   }
 
-  private measurePlaneOf(face: { solid: Solid; faceId: number }): SketchPlane | null {
-    return this.sketchPlaneOf(face.solid, face.faceId);
+  /** 取测量面几何：平面走草图平面推导；圆柱面用 surfaces 里的解析圆柱（轴/轴上点/半径，世界坐标） */
+  private measureGeomOf(face: { solid: Solid; faceId: number }): MeasureGeom | null {
+    const surface = face.solid.surfaces?.get(face.faceId);
+    if (surface?.kind === "cylinder") {
+      face.solid.mesh.updateWorldMatrix(true, false);
+      const origin = new THREE.Vector3().fromArray(surface.origin).applyMatrix4(face.solid.mesh.matrixWorld);
+      const axis = new THREE.Vector3().fromArray(surface.axis).transformDirection(face.solid.mesh.matrixWorld);
+      if (axis.lengthSq() < 1e-8 || !(surface.radius > 0)) return null;
+      return { kind: "cylinder", origin, axis: axis.normalize(), radius: surface.radius };
+    }
+    if (surface?.kind !== "plane") return null;
+    const plane = this.sketchPlaneOf(face.solid, face.faceId);
+    return plane ? { kind: "plane", origin: plane.origin, normal: plane.normal } : null;
   }
 
-  private measureDistanceOf(): number | null {
-    if (this.measureFaces.length !== 2) return null;
-    const a = this.measurePlaneOf(this.measureFaces[0]);
-    const b = this.measurePlaneOf(this.measureFaces[1]);
-    if (!a || !b) return null;
-    if (Math.abs(Math.abs(a.normal.dot(b.normal)) - 1) > 0.02) return null;
-    return Math.abs(a.normal.dot(b.origin.clone().sub(a.origin)));
+  /** 面三角顶点重心（世界坐标）：直径标注线取朝向面中点的径向 */
+  private measureFaceCentroid(face: { solid: Solid; faceId: number }): THREE.Vector3 {
+    const tris = face.solid.faceTris.get(face.faceId) ?? [];
+    const pos = face.solid.mesh.geometry.getAttribute("position");
+    const acc = new THREE.Vector3();
+    const v = new THREE.Vector3();
+    let n = 0;
+    for (const t of tris) {
+      for (let k = 0; k < 3; k++) {
+        v.fromBufferAttribute(pos, t * 3 + k);
+        acc.add(v);
+        n++;
+      }
+    }
+    if (n) acc.multiplyScalar(1 / n);
+    return acc.applyMatrix4(face.solid.mesh.matrixWorld);
+  }
+
+  /** 当前测量结果；error=组合量不了；null=还没选够 */
+  private measureResultOf(): MeasureResult | null {
+    const faces = this.measureFaces;
+    if (!faces.length || faces.length > 2) return null;
+    const a = this.measureGeomOf(faces[0]);
+    if (!a) return { error: "这类曲面量不了，请点平面或圆柱面" };
+    if (faces.length === 1) {
+      return a.kind === "cylinder" ? { kind: "diameter", value: a.radius * 2 } : null;
+    }
+    const b = this.measureGeomOf(faces[1]);
+    if (!b) return { error: "这类曲面量不了，请点平面或圆柱面" };
+    if (a.kind === "plane" && b.kind === "plane") {
+      if (Math.abs(Math.abs(a.normal.dot(b.normal)) - 1) > 0.02) return { error: "两个面不平行，量不了垂直距离" };
+      const d = a.normal.clone().multiplyScalar(a.normal.dot(b.origin.clone().sub(a.origin)));
+      return { kind: "distance", value: Math.abs(d.length()), delta: [d.x, d.y, d.z] };
+    }
+    if (a.kind === "cylinder" && b.kind === "cylinder") {
+      const r = b.origin.clone().sub(a.origin);
+      const n = a.axis.clone().cross(b.axis);
+      const nn = n.lengthSq();
+      let p1: THREE.Vector3;
+      let p2: THREE.Vector3;
+      if (nn < 1e-8) {
+        p1 = a.origin.clone().addScaledVector(a.axis, r.dot(a.axis));
+        p2 = b.origin.clone();
+      } else {
+        const t = r.clone().cross(b.axis).dot(n) / nn;
+        const s = r.clone().cross(a.axis).dot(n) / nn;
+        p1 = a.origin.clone().addScaledVector(a.axis, t);
+        p2 = b.origin.clone().addScaledVector(b.axis, s);
+      }
+      const d = p2.clone().sub(p1);
+      return { kind: "axisGap", value: d.length(), delta: [d.x, d.y, d.z] };
+    }
+    const cyl = a.kind === "cylinder" ? a : b.kind === "cylinder" ? b : null;
+    const plane = a.kind === "plane" ? a : b.kind === "plane" ? b : null;
+    if (cyl && plane) {
+      if (Math.abs(cyl.axis.dot(plane.normal)) >= 0.02) return { error: "轴与面不平行，量不了" };
+      const d = plane.normal.clone().multiplyScalar(-plane.normal.dot(cyl.origin.clone().sub(plane.origin)));
+      return { kind: "axisPlane", value: Math.abs(d.length()), delta: [d.x, d.y, d.z] };
+    }
+    return { error: "这类曲面量不了，请点平面或圆柱面" };
+  }
+
+  /** 测量结果的展示文案 */
+  private measureTextOf(res: { kind: "distance" | "diameter" | "axisGap" | "axisPlane"; value: number; delta?: [number, number, number] }): string {
+    const v = fmtDim(res.value);
+    const main = (() => {
+      switch (res.kind) {
+        case "diameter": return `直径 ⌀ ${v} mm`;
+        case "axisGap": return `中心距 ${v} mm`;
+        case "axisPlane": return `轴面距 ${v} mm`;
+        default: return `垂直距离 ${v} mm`;
+      }
+    })();
+    if (!res.delta) return main;
+    const [dx, dy, dz] = res.delta.map(fmtDim);
+    return `${main}（Δx ${dx} Δy ${dy} Δz ${dz}）`;
+  }
+
+  /** 尺寸线外移方向：垂直于尺寸线的一个侧向 */
+  private measureSideOffset(dir: THREE.Vector3): THREE.Vector3 {
+    const aux = Math.abs(dir.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+    return new THREE.Vector3().crossVectors(dir, aux).normalize().multiplyScalar(DIM_OFFSET);
   }
 
   private buildMeasureDims() {
-    if (this.measureFaces.length !== 2) return;
-    const a = this.measurePlaneOf(this.measureFaces[0]);
-    const b = this.measurePlaneOf(this.measureFaces[1]);
-    if (!a || !b) return;
-    if (Math.abs(Math.abs(a.normal.dot(b.normal)) - 1) > 0.02) return;
-    const dist = a.normal.dot(b.origin.clone().sub(a.origin));
-    const p2 = b.origin.clone();
-    const p1 = p2.clone().addScaledVector(a.normal, -dist);
-    const abs = Math.abs(dist);
-    if (abs < 1e-6) {
-      this.addDimLabel(p2.clone().addScaledVector(a.normal, 0.3), `${fmtDim(0)} mm`, "measure-dist");
+    const faces = this.measureFaces;
+    if (!faces.length || faces.length > 2) return;
+    const a = this.measureGeomOf(faces[0]);
+    if (!a) return;
+    if (faces.length === 1) {
+      if (a.kind !== "cylinder") return;
+      // 直径：过轴心、沿面重心径向画一条贯穿圆截面的尺寸线
+      const mid = this.measureFaceCentroid(faces[0]);
+      const toMid = mid.clone().sub(a.origin);
+      let dir = toMid.clone().addScaledVector(a.axis, -toMid.dot(a.axis));
+      if (dir.lengthSq() < 1e-10) {
+        const aux = Math.abs(a.axis.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+        dir = new THREE.Vector3().crossVectors(aux, a.axis);
+      }
+      dir.normalize();
+      const center = a.origin.clone().addScaledVector(a.axis, toMid.dot(a.axis));
+      const p1 = center.clone().addScaledVector(dir, -a.radius);
+      const p2 = center.clone().addScaledVector(dir, a.radius);
+      this.addWorldLinearDim(p1, p2, a.axis.clone().multiplyScalar(DIM_OFFSET), `⌀ ${fmtDim(a.radius * 2)} mm`, "measure-dist");
       return;
     }
-    const aux = Math.abs(a.normal.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
-    const side = new THREE.Vector3().crossVectors(aux, a.normal).normalize().multiplyScalar(DIM_OFFSET);
-    this.addWorldLinearDim(p1, p2, side, `${fmtDim(abs)} mm`, "measure-dist");
+    const b = this.measureGeomOf(faces[1]);
+    if (!b) return;
+    if (a.kind === "plane" && b.kind === "plane") {
+      if (Math.abs(Math.abs(a.normal.dot(b.normal)) - 1) > 0.02) return;
+      const dist = a.normal.dot(b.origin.clone().sub(a.origin));
+      const p2 = b.origin.clone();
+      const p1 = p2.clone().addScaledVector(a.normal, -dist);
+      const abs = Math.abs(dist);
+      if (abs < 1e-6) {
+        this.addDimLabel(p2.clone().addScaledVector(a.normal, 0.3), `${fmtDim(0)} mm`, "measure-dist");
+        return;
+      }
+      const side = this.measureSideOffset(a.normal);
+      this.addWorldLinearDim(p1, p2, side, `${fmtDim(abs)} mm`, "measure-dist");
+      return;
+    }
+    if (a.kind === "cylinder" && b.kind === "cylinder") {
+      // 两轴线最近点连线：平行轴取垂足，异面轴取公垂线两端
+      const r = b.origin.clone().sub(a.origin);
+      const n = a.axis.clone().cross(b.axis);
+      const nn = n.lengthSq();
+      let p1: THREE.Vector3;
+      let p2: THREE.Vector3;
+      if (nn < 1e-8) {
+        p1 = a.origin.clone().addScaledVector(a.axis, r.dot(a.axis));
+        p2 = b.origin.clone();
+      } else {
+        const t = r.clone().cross(b.axis).dot(n) / nn;
+        const s = r.clone().cross(a.axis).dot(n) / nn;
+        p1 = a.origin.clone().addScaledVector(a.axis, t);
+        p2 = b.origin.clone().addScaledVector(b.axis, s);
+      }
+      const gap = p1.distanceTo(p2);
+      if (gap < 1e-6) {
+        this.addDimLabel(p1.clone().addScaledVector(a.axis, 0.3), `中心距 ${fmtDim(0)} mm`, "measure-dist");
+        return;
+      }
+      const side = this.measureSideOffset(p2.clone().sub(p1).normalize());
+      this.addWorldLinearDim(p1, p2, side, `中心距 ${fmtDim(gap)} mm`, "measure-dist");
+      return;
+    }
+    const cyl = a.kind === "cylinder" ? a : b.kind === "cylinder" ? b : null;
+    const plane = a.kind === "plane" ? a : b.kind === "plane" ? b : null;
+    if (!cyl || !plane || Math.abs(cyl.axis.dot(plane.normal)) >= 0.02) return;
+    const p1 = cyl.origin.clone();
+    const p2 = p1.clone().addScaledVector(plane.normal, -plane.normal.dot(p1.clone().sub(plane.origin)));
+    const gap = p1.distanceTo(p2);
+    if (gap < 1e-6) {
+      this.addDimLabel(p1.clone().addScaledVector(plane.normal, 0.3), `轴面距 ${fmtDim(0)} mm`, "measure-dist");
+      return;
+    }
+    const side = this.measureSideOffset(plane.normal);
+    this.addWorldLinearDim(p1, p2, side, `轴面距 ${fmtDim(gap)} mm`, "measure-dist");
   }
 
   /** 选中特征的 3D 尺寸标注（点标注文字可直接改数值，id 走 feat-* 路由） */
@@ -12848,12 +13049,13 @@ export class Feudal3dEngine {
     }
     const target = this.pickNearest(e);
     if (target?.kind !== "face") {
-      this.msg("请点选实体平面");
+      this.msg("请点选实体的平面或圆柱面");
       return;
     }
     const hit = { solid: target.solid, faceId: target.faceId };
-    if (!this.sketchPlaneOf(hit.solid, hit.faceId)) {
-      this.msg("测量只支持平面，请点选平面");
+    const geom = this.measureGeomOf(hit);
+    if (!geom) {
+      this.msg("测量只支持平面和圆柱面，请重选");
       return;
     }
     if (
@@ -12861,7 +13063,7 @@ export class Feudal3dEngine {
       this.measureFaces[0].solid === hit.solid &&
       this.measureFaces[0].faceId === hit.faceId
     ) {
-      this.msg("请点选另一个平面");
+      this.msg("请点选另一个面");
       return;
     }
     const prev = this.measureFaces.slice();
@@ -12869,11 +13071,10 @@ export class Feudal3dEngine {
     else this.measureFaces.push(hit);
     const solids = new Set([...prev, ...this.measureFaces].map((f) => f.solid));
     for (const solid of solids) this.repaint(solid);
-    if (this.measureFaces.length === 1) this.msg("已选第一个面，再点选第二个平面");
-    else {
-      const d = this.measureDistanceOf();
-      this.msg(d == null ? "两个面不平行，无法测垂直距离" : `垂直距离 ${fmtDim(d)} mm`);
-    }
+    const res = this.measureResultOf();
+    if (res && "error" in res) this.msg(res.error);
+    else if (res) this.msg(this.measureTextOf(res));
+    else this.msg("已选第一个面，再点选第二个面");
     this.updateDims();
     this.emit();
   }
@@ -13597,7 +13798,22 @@ export class Feudal3dEngine {
       sketchSelCount: this.selectedSketchPts.length,
       sketchLineSelCount: this.sketchLineSelCount(),
       measureCount: this.mode === "measure" ? this.measureFaces.length : 0,
-      measureDistance: this.mode === "measure" ? this.measureDistanceOf() : null,
+      measureKind: (() => {
+        const res = this.mode === "measure" ? this.measureResultOf() : null;
+        return res && "kind" in res ? res.kind : null;
+      })(),
+      measureValue: (() => {
+        const res = this.mode === "measure" ? this.measureResultOf() : null;
+        return res && "kind" in res ? res.value : null;
+      })(),
+      measureDelta: (() => {
+        const res = this.mode === "measure" ? this.measureResultOf() : null;
+        return res && "kind" in res ? (res.delta ?? null) : null;
+      })(),
+      measureError: (() => {
+        const res = this.mode === "measure" ? this.measureResultOf() : null;
+        return res && "error" in res ? res.error : null;
+      })(),
       moveMode: this.moveMode,
       moveSnapHasBase: this.isSketchMoveMode() && this.moveBaseIdx != null,
       moveSnapActive: this.isSketchMoveMode() && !!(this.moveDrag?.snapped || this.moveSnapHover),
