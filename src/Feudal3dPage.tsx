@@ -1371,6 +1371,8 @@ export default function Feudal3dPage() {
     };
   }, [entityMenu]);
   useEffect(() => { if (!treeOpen) setEntityMenu(null); }, [treeOpen]);
+  // 打开零件自动展开特征树：实体/草图节点是原生零件的编辑入口，树收起时看起来像不能编辑
+  useEffect(() => { if (nativePart || pendingPart) setTreeOpen(true); }, [nativePart, pendingPart]);
 
   // F9：展开/收起特征树（同 SolidWorks 设计树快捷键）
   useEffect(() => {
