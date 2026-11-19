@@ -2806,6 +2806,16 @@ function View({ root, fit, selected, hidden, ghost, isolated, componentNames, fa
     });
   }, [markers]);
   const [suppressRotate, setSuppressRotate] = useState(false);
+  /** Ctrl/⌘ 按住期间彻底关轨迹球旋转：即便按下事件先被它拿到，也不会边转边平移 */
+  const [navHeld, setNavHeld] = useState(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Control" || e.key === "Meta") setNavHeld(e.type === "keydown"); };
+    const onBlur = () => setNavHeld(false);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("keyup", onKey);
+    window.addEventListener("blur", onBlur);
+    return () => { window.removeEventListener("keydown", onKey); window.removeEventListener("keyup", onKey); window.removeEventListener("blur", onBlur); };
+  }, []);
   const pickLinesRef = useRef(!!pickLines);
   pickLinesRef.current = !!pickLines;
   const pickFacesRef = useRef(!!pickFaces);
@@ -3071,7 +3081,7 @@ function View({ root, fit, selected, hidden, ghost, isolated, componentNames, fa
     });
   }, [lineGroup]);
   if (!root) return null;
-  return <>{markers ? <primitive object={markers} /> : null}<primitive object={lineGroup} /><primitive object={root} /><TrackballControls ref={orbit} makeDefault rotateSpeed={1.35} staticMoving noRotate={!!moveMode || suppressRotate} onChange={() => onCameraOrientationRef.current?.(camera.quaternion.clone())} /></>;
+  return <>{markers ? <primitive object={markers} /> : null}<primitive object={lineGroup} /><primitive object={root} /><TrackballControls ref={orbit} makeDefault rotateSpeed={1.35} staticMoving noRotate={!!moveMode || suppressRotate || navHeld} onChange={() => onCameraOrientationRef.current?.(camera.quaternion.clone())} /></>;
 }
 
 type OrbitPad = {
