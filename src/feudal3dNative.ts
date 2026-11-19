@@ -45,7 +45,13 @@ export type NativeBody = (
   | { type:"extrusion"; name:string; origin:number[]; x:number[]; y:number[]; axis:number[]; depth:number; loops:number[][][]; suppressedLoops?:number[] }
   | { type:"revolve"; name:string; origin:number[]; x:number[]; axis:number[]; profile:number[][]; segments?:number }
   | { type:"sprocket"; name:string; origin:number[]; x:number[]; y:number[]; axis:number[]; depth:number; teeth:number; chamfer?:number; tipR?:number; cx?:number; cy?:number; pitch?:number }
-  | { type:"importedBody"; name:string; positions:number[]; indices:number[]; scale:number[] }
+  | { type:"importedBody"; name:string; positions:number[]; indices:number[]; scale:number[];
+      /** glTF 约定的 UV（v 原点在上，纹理按 flipY=false 加载）；与 positions 一一对应 */
+      uvs?:number[];
+      /** 每顶点 RGB（0..1），与 positions 一一对应；有贴图时不需要 */
+      colors?:number[];
+      /** data URL 贴图（data:image/...;base64,...），配合 uvs 生效 */
+      texture?:string }
 ) & { operations?:NativeOperation[]; evaluated?:EvaluatedBody; planeOffset?: number; color?: string; opacity?: number };
 
 /** Source boundary and evaluated arrays are immutable; copying history must not duplicate them. */
@@ -284,7 +290,10 @@ export function bodyGeometry(body:NativeBody,baseOnly=false):THREE.BufferGeometr
   if(!baseOnly&&(body.operations?.length??0)>0)throw new Error(`${body.name||"实体"}有追加特征但缺少求值网格，不能只画基体`);
   if(body.type==="importedBody"){
     if(body.scale.length!==3||body.scale.some(v=>!Number.isFinite(v)||v<=0))throw new Error("实体比例必须是三个正数");
-    const g=new THREE.BufferGeometry();g.setAttribute("position",new THREE.Float32BufferAttribute(body.positions,3));g.setIndex(body.indices);g.scale(body.scale[0],body.scale[1],body.scale[2]);g.computeVertexNormals();return g;
+    const g=new THREE.BufferGeometry();g.setAttribute("position",new THREE.Float32BufferAttribute(body.positions,3));g.setIndex(body.indices);g.scale(body.scale[0],body.scale[1],body.scale[2]);
+    if(body.uvs?.length===body.positions.length/3*2)g.setAttribute("uv",new THREE.Float32BufferAttribute(body.uvs,2));
+    if(body.colors?.length===body.positions.length)g.setAttribute("color",new THREE.Float32BufferAttribute(body.colors,3));
+    g.computeVertexNormals();return g;
   }
   if(body.type==="sprocket"){
     const g=sprocketGeometry(body);
