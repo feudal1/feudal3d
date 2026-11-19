@@ -5902,9 +5902,10 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
         return (
           <div ref={entityMenuRef} role="menu" aria-label={`实体菜单 ${comp.name}`} style={{ ...popupMenuStyle, top, left }}>
             <div style={popupMenuSectionStyle}>{comp.name} · 零件</div>
-            <button type="button" role="menuitem" style={popupMenuPrimaryItemStyle} title={part ? "去建模页编辑这个零件（草图 / 特征 / 钣金）" : "此零件还没有拟合出可编辑的建模数据"} disabled={!part} onClick={() => {
+            <button type="button" role="menuitem" style={popupMenuPrimaryItemStyle} title={part ? "去建模页编辑这个零件（草图 / 特征 / 钣金）" : "此零件还没有拟合出可编辑的建模数据"} onClick={() => {
               close();
-              if (!part || !snapshot) return;
+              if (!snapshot) return;
+              if (!part) { setMessage("这个零件还没有拟合出可编辑的建模数据，等重建完成再点"); return; }
               if (part.sheet) { onOpenPart?.({ name: comp.name, features: [], sheet: part.sheet, partKey: docKeyOf(comp), sourcePath: snapshot.sourcePath, capturedAt: snapshot.capturedAt }); return; }
               if (part.nativeBodies) { onOpenPart?.({ name: comp.name, features: [], nativeBodies: part.nativeBodies.map(copyNativeBody), partKey: docKeyOf(comp), sourcePath: snapshot.sourcePath, capturedAt: snapshot.capturedAt }); return; }
               onOpenPart?.({ name: comp.name, features: part.features });
