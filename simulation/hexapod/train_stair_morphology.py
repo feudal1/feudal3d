@@ -358,6 +358,7 @@ def main():
     parser.add_argument('--quad-arms', action='store_true', help='leg-count 6 layout: four walking legs plus two arm outriggers (18 servos)')
     parser.add_argument('--foothold-plan', action='store_true', help='snap swing foot targets fully inside the target tread landing interval')
     parser.add_argument('--arm-swing', action='store_true', help='quad_arms: swing both arms together once per leg cycle instead of holding a fixed pose')
+    parser.add_argument('--anti-tip', action='store_true', help='passive side skid rails arrest roll at small angles')
     parser.add_argument('--seconds', type=float, default=12.)
     parser.add_argument('--generations', type=int, default=5)
     parser.add_argument('--population', type=int, default=12)

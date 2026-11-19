@@ -92,11 +92,12 @@ def _hull2d(points):
     return lower[:-1] + upper[:-1]
 
 
-def xml_model(tread: float, rise: float, steps: int, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), mass_scale: float = 1., open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False, upper_length: float = .175, lower_length: float = LOWER, summit_gait: bool = False, contact_gait: bool = False, rear_home_scale: float = .7, slope_home: bool = False, horizontal_scale: float = 1., foot_forward: float = 0., legs_config=None, tread_gap: float = 0., counterweight_mass: float = 0., pitch_servo: bool = False, hand_paddle: bool = False, ankle_feet: bool = False, foot_shape: str = 'sphere') -> str:
+def xml_model(tread: float, rise: float, steps: int, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), mass_scale: float = 1., open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False, upper_length: float = .175, lower_length: float = LOWER, summit_gait: bool = False, contact_gait: bool = False, rear_home_scale: float = .7, slope_home: bool = False, horizontal_scale: float = 1., foot_forward: float = 0., legs_config=None, tread_gap: float = 0., counterweight_mass: float = 0., pitch_servo: bool = False, hand_paddle: bool = False, ankle_feet: bool = False, foot_shape: str = 'sphere', anti_tip: bool = False) -> str:
     if legs_config is None:
         legs_config = leg_layout(6)
     upper = upper_length*horizontal_scale
-    terrain = ['<geom name="ground" type="plane" size="20 5 .1" pos="0 0 -.02" rgba=".42 .45 .43 1"/>']
+    terr_aff = ' conaffinity="3"' if anti_tip else ''
+    terrain = [f'<geom name="ground" type="plane" size="20 5 .1" pos="0 0 -.02" rgba=".42 .45 .43 1"{terr_aff}/>']
     spacing = tread + tread_gap
     for i in range(steps):
         x0 = i * spacing
@@ -104,7 +105,7 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
         length = tread + (landing if i == steps-1 else 0.)
         # 20 mm board thickness is an unmeasured modelling assumption.
         thickness = min(.02, rise) if open_risers else z
-        terrain.append(f'<geom name="step{i}" type="box" pos="{x0+length/2:.4f} 0 {z-thickness/2:.4f}" size="{length/2:.4f} 1.2 {thickness/2:.4f}" rgba=".62 .64 .61 1"/>')
+        terrain.append(f'<geom name="step{i}" type="box" pos="{x0+length/2:.4f} 0 {z-thickness/2:.4f}" size="{length/2:.4f} 1.2 {thickness/2:.4f}" rgba=".62 .64 .61 1"{terr_aff}/>')
     legs = []
     for i, (x, y, yaw_home, side, z_offset, arm_upper, arm_lower) in enumerate(legs_config):
         x, y = x*horizontal_scale, y
@@ -214,6 +215,27 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
     chassis_geoms = (f'<geom name="chassis" type="box" size="{(.22 if len(legs_config) == 8 else .185)*horizontal_scale:.5f} .10 .035" mass="4.2" rgba=".78 .81 .83 1"/>'
                      '<geom type="box" size=".045 .018 .025" pos=".04 0 .095" mass=".02" rgba=".19 .48 .62 1"/>'
                      '<geom type="box" size=".03 .03 .025" pos=".04 0 .13" mass=".01" rgba=".82 .36 .13 1"/>')
+    if anti_tip:
+        # Passive roll cage: side rails + front chin + rear tail.  Tips hang
+        # ~7 cm above the foot plane upright so roll/pitch arrests near
+        # 15-25 deg; every rail end is upturned like a ski nose so it rides
+        # up risers instead of spearing them.  Contact bits 2/2 + terrain
+        # conaffinity 3 keep the cage terrain-only (limbs pass through).
+        SK = 'contype="2" conaffinity="2" friction=".3 .02 .002" rgba=".85 .55 .15 1"'
+        hx = .16*horizontal_scale
+        cage = ''.join(
+            f'<geom name="skid_post{s}f" type="capsule" fromto="{.11*horizontal_scale:.5f} {sd*.10:.5f} -.03 {.14*horizontal_scale:.5f} {sd*.28:.5f} -.44" size=".013" mass=".08" {SK}/>'
+            f'<geom name="skid_post{s}r" type="capsule" fromto="{-.11*horizontal_scale:.5f} {sd*.10:.5f} -.03 {-.14*horizontal_scale:.5f} {sd*.28:.5f} -.44" size=".013" mass=".08" {SK}/>'
+            f'<geom name="skid_rail{s}" type="capsule" fromto="{-hx:.5f} {sd*.28:.5f} -.44 {hx:.5f} {sd*.28:.5f} -.44" size=".016" mass=".12" {SK}/>'
+            f'<geom name="skid_nose{s}f" type="capsule" fromto="{hx:.5f} {sd*.28:.5f} -.44 {hx+.07:.5f} {sd*.28:.5f} -.35" size=".014" mass=".04" {SK}/>'
+            f'<geom name="skid_nose{s}r" type="capsule" fromto="{-hx:.5f} {sd*.28:.5f} -.44 {-hx-.07:.5f} {sd*.28:.5f} -.35" size=".014" mass=".04" {SK}/>'
+            for s, sd in (('l', 1.), ('r', -1.)))
+        cage += (
+            f'<geom name="skid_chin" type="capsule" fromto="{.10*horizontal_scale:.5f} 0 -.03 {.26:.5f} 0 -.44" size=".015" mass=".10" {SK}/>'
+            f'<geom name="skid_chin_nose" type="capsule" fromto="{.26:.5f} 0 -.44 {.33:.5f} 0 -.35" size=".014" mass=".04" {SK}/>'
+            f'<geom name="skid_tail" type="capsule" fromto="{-.10*horizontal_scale:.5f} 0 -.03 {-.26:.5f} 0 -.44" size=".015" mass=".10" {SK}/>'
+            f'<geom name="skid_tail_nose" type="capsule" fromto="{-.26:.5f} 0 -.44 {-.33:.5f} 0 -.35" size=".014" mass=".04" {SK}/>')
+        chassis_geoms += cage
     if pitch_servo:
         chassis_geoms = ('<body name="chassis_pitch" pos="0 0 0"><joint name="chassis_pitch_j" type="hinge" axis="0 1 0" range="-.55 .55" damping=".6"/>'
                          + chassis_geoms + '</body>')
@@ -242,7 +264,7 @@ class StairEnv:
         penetration_penalty: float = 0., link_penetration_penalty: float | None = None,
         stuck_penalty: float = 0., pace_penalty: float = 0., launch_penalty: float = 0., contort_penalty: float = 0., air_penalty: float = 0., foot_shape: str = 'sphere', start_x: float = START_X, roll_penalty: float = 0., pitch_penalty: float = 0.,
         quad_arms: bool = False, foothold_plan: bool = False,
-        arm_swing: bool = False):
+        arm_swing: bool = False, anti_tip: bool = False):
         self.foot_shape = foot_shape if foot_shape in ('sphere', 'flat', 'point') else 'sphere'
         self.ankle_feet = bool(ankle_feet)
         self.start_x = float(start_x)
@@ -258,6 +280,7 @@ class StairEnv:
         self.foothold_plan = bool(foothold_plan)
         self.arm_indices = ((6, 7) if leg_count == 8 else (4, 5)) if (leg_count == 8 or self.quad_arms) else ()
         self.arm_swing = bool(arm_swing) and self.quad_arms
+        self.anti_tip = bool(anti_tip)
         self.upper_leg_z, self.upper_leg_x = float(upper_leg_z), float(upper_leg_x)
         self.arm_upper_length, self.arm_lower_length = float(arm_upper_length), float(arm_lower_length)
         self.hand_pose = (-.55, .45)
@@ -267,7 +290,7 @@ class StairEnv:
             raise ValueError('counterweight mass must be nonnegative and x must be within +/-0.14 m')
         self.counterweight_mass = float(counterweight_mass)
         self.counterweight_target = float(counterweight_x)
-        self.model = mujoco.MjModel.from_xml_string(xml_model(tread, rise, steps, landing, efforts, travel, mass_scale, open_risers, foot_friction, servo_kp, hook_feet, upper_length, lower_length, summit_gait, horizontal_scale=horizontal_scale, foot_forward=foot_forward, legs_config=self.leg_config, tread_gap=tread_gap, counterweight_mass=counterweight_mass, pitch_servo=pitch_servo, hand_paddle=hand_paddle, ankle_feet=self.ankle_feet, foot_shape=self.foot_shape))
+        self.model = mujoco.MjModel.from_xml_string(xml_model(tread, rise, steps, landing, efforts, travel, mass_scale, open_risers, foot_friction, servo_kp, hook_feet, upper_length, lower_length, summit_gait, horizontal_scale=horizontal_scale, foot_forward=foot_forward, legs_config=self.leg_config, tread_gap=tread_gap, counterweight_mass=counterweight_mass, pitch_servo=pitch_servo, hand_paddle=hand_paddle, ankle_feet=self.ankle_feet, foot_shape=self.foot_shape, anti_tip=self.anti_tip))
         self.initial_body_z = BODY_Z - (lower_length-LOWER)*LOWER_VERTICAL/LOWER
         self.upper_length, self.lower_length = upper_length, lower_length
         self.horizontal_scale = horizontal_scale
