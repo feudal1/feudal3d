@@ -5904,11 +5904,17 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
             <div style={popupMenuSectionStyle}>{comp.name} · 零件</div>
             <button type="button" role="menuitem" style={popupMenuPrimaryItemStyle} title={part ? "去建模页编辑这个零件（草图 / 特征 / 钣金）" : "此零件还没有拟合出可编辑的建模数据"} onClick={() => {
               close();
-              if (!snapshot) return;
-              if (!part) { setMessage("这个零件还没有拟合出可编辑的建模数据，等重建完成再点"); return; }
-              if (part.sheet) { onOpenPart?.({ name: comp.name, features: [], sheet: part.sheet, partKey: docKeyOf(comp), sourcePath: snapshot.sourcePath, capturedAt: snapshot.capturedAt }); return; }
-              if (part.nativeBodies) { onOpenPart?.({ name: comp.name, features: [], nativeBodies: part.nativeBodies.map(copyNativeBody), partKey: docKeyOf(comp), sourcePath: snapshot.sourcePath, capturedAt: snapshot.capturedAt }); return; }
-              onOpenPart?.({ name: comp.name, features: part.features });
+              if (!snapshot) { setMessage("装配快照还没有加载完，等一下再点"); return; }
+              if (!part) { setMessage(`零件还没有拟合出可编辑的建模数据（键 ${docKeyOf(comp)}，已拟合 ${fittedCache.current.size} 个），等重建完成再点`); return; }
+              if (!onOpenPart) { setMessage("这个窗口没有接「编辑模型」入口"); return; }
+              try {
+                if (part.error) { setMessage(`零件拟合失败：${part.error}`); return; }
+                if (part.sheet) { onOpenPart({ name: comp.name, features: [], sheet: part.sheet, partKey: docKeyOf(comp), sourcePath: snapshot.sourcePath, capturedAt: snapshot.capturedAt }); return; }
+                if (part.nativeBodies) { onOpenPart({ name: comp.name, features: [], nativeBodies: part.nativeBodies.map(copyNativeBody), partKey: docKeyOf(comp), sourcePath: snapshot.sourcePath, capturedAt: snapshot.capturedAt }); return; }
+                onOpenPart({ name: comp.name, features: part.features });
+              } catch (e) {
+                setMessage(`打开零件编辑失败：${e instanceof Error ? e.message : String(e)}`);
+              }
             }}>编辑模型</button>
             <button type="button" role="menuitem" style={popupMenuItemStyle} title={`复制当前项名称：${comp.name}`} onClick={() => {
               close();
