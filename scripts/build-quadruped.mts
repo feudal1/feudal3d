@@ -303,12 +303,12 @@ define("传感器桅杆",[
   plate("雷达/相机桅杆底板",[chamfer(110,75,8),...[-42,42].flatMap(x=>[-25,25].map(y=>circle(1.7,x,y)))],5,[0,0,0],C.accent),
   ...[-35,35].map(x=>plate("带走线孔的桅杆侧板",[chamfer(38,102,8,0,51),chamfer(16,60,5,0,53)],6,[x,0,0],C.frame,[0,1,0],[0,0,1],[1,0,0])),
   block("桅杆中部横撑",[82,26,8],[0,0,55],C.accent,3),
-  // 雷达台板：实测固定位Ø80四等分(±28.3对角分布)；+y向电机避让孔(电机在Ø80圆边相切，朝后侧板空档)；r8走线；前缘y-40/-23四孔=相机顶面吊挂自攻底孔。
-  plate("雷达安装台板",[chamfer(95,95,8),...[-28.3,28.3].flatMap(x=>[-28.3,28.3].map(y=>circle(1.7,x,y))),circle(11,0,36),circle(8,0,0),...[-28,28].flatMap(x=>[-40,-23].map(y=>circle(1.25,x,y)))],5,[0,0,100],C.accent),
+  // 雷达台板：实测固定位Ø80四等分(±28.3对角分布)；+y向电机避让孔(电机在Ø80圆边相切，朝后侧板空档)；r8走线；前缘y-37一对Ø2.5底孔=相机顶面栓孔(实测孔距17.5)。
+  plate("雷达安装台板",[chamfer(95,95,8),...[-28.3,28.3].flatMap(x=>[-28.3,28.3].map(y=>circle(1.7,x,y))),circle(11,0,36),circle(8,0,0),circle(1.25,-8.75,-37),circle(1.25,8.75,-37)],5,[0,0,100],C.accent),
 ]);
 define("USB相机",[
-  block("USB相机外壳占位",[70,25,38],[0,0,0],C.shell,5),
-  block("USB镜头占位",[24,3,24],[0,-14,0],C.glass,3),
+  block("USB相机外壳占位（实测高52厚36）",[70,36,52],[0,0,0],C.shell,5),
+  block("USB镜头占位",[24,3,24],[0,-19.5,0],C.glass,3),
 ],false);
 define("YDLIDAR X3 Pro",[
   tube("X3 Pro雷达本体（实测Ø80×27）",40,27,[0,0,13.5],C.dark,[0,0,1],0),
@@ -318,8 +318,8 @@ define("YDLIDAR X3 Pro",[
 const mastZ = coverTopZ + 0.5; // 桅杆底板落在顶盖上方留 0.5 贴合间隙
 instance("传感器桅杆","中心雷达/相机双柱桅杆",[0,-35,mastZ]);
 instance("YDLIDAR X3 Pro","YDLIDAR X3 Pro雷达（Ø80四等分固定位）",[0,-35,mastZ+105]);
-// 相机吊在雷达台板前缘下：顶面贴台板底(局部z62..100)、背面贴侧板前沿(y-19)；4颗M3自攻拧台板底孔。
-instance("USB相机","前向USB AI相机（包络占位）",[0,-66.5,mastZ+81]);
+// 相机吊在雷达台板前缘下：顶面贴台板底(局部z48..100)、背面贴侧板前沿(y-19)；顶面孔距17.5拧台板底孔。
+instance("USB相机","前向USB AI相机（实测高52厚36）",[0,-72,mastZ+74]);
 define("急停",[tube("急停底座",12,7,[0,0,0],C.metal),tube("红色急停帽",14,12,[0,0,8],"#b74438")],false);
 instance("急停","顶盖急停开关",[68,50,coverTopZ+4]);
 
@@ -365,7 +365,7 @@ for(const c of project.components.filter(c=>!c.assembly)) {
 }
 if (project.components.filter(c=>c.name.includes("HTD-85H")).length !== 8) throw new Error("HTD-85H count mismatch");
 if (project.components.filter(c=>c.name.includes("HTD-45H")).length !== 4) throw new Error("HTD-45H count mismatch");
-for (const required of ["3S 11.1V 3000mAh动力电池包（尺寸待实测）", "树莓派4B主控（85×56占位）", "YDLIDAR X3 Pro雷达（Ø80四等分固定位）", "幻尔总线舵机控制板（型号待确认）", "机身IMU（MPU6050，孔位待实测）", "前向USB AI相机（包络占位）"]) {
+for (const required of ["3S 11.1V 3000mAh动力电池包（尺寸待实测）", "树莓派4B主控（85×56占位）", "YDLIDAR X3 Pro雷达（Ø80四等分固定位）", "幻尔总线舵机控制板（型号待确认）", "机身IMU（MPU6050，孔位待实测）", "前向USB AI相机（实测高52厚36）"]) {
   if (!project.components.some(c=>c.name === required)) throw new Error(`Missing required hardware component: ${required}`);
 }
 const servoComponents = project.components.filter(c=>/偏航舵机|髋俯仰舵机|膝俯仰舵机/.test(c.name));
