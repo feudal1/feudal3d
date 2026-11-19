@@ -81,8 +81,9 @@ class TerrainGait:
         if getattr(self.env, 'arm_gait', False):
             return ARM_ORDER
         if getattr(self.env, 'quad_arms', False):
-            # Arms are fixed outriggers, not gait limbs: only the four legs step.
-            return (0, 3, 1, 2)
+            # 'A' swings both outrigger arms together once per leg cycle while
+            # all four legs hold stance, so support never drops below four.
+            return (0, 3, 1, 2, 'A') if getattr(self.env, 'arm_swing', False) else (0, 3, 1, 2)
         return self.order_for(self.env.leg_count)
 
     def __init__(self, env, params, legs):
@@ -104,6 +105,14 @@ class TerrainGait:
         self.active = None
         self.parked = False
         self.jacobian = np.zeros((3, env.model.nv))
+        self.arm_swing_now = False
+        if getattr(env, 'arm_swing', False) and getattr(env, 'quad_arms', False):
+            hands = env.data.geom_xpos[env.hand_ids].copy()
+            self.arm_home = hands.copy()
+            self.arm_home[:, :2] -= env.data.qpos[:2]
+            self.arm_feet = hands.copy()
+            self.arm_start = hands.copy()
+            self.arm_target = hands.copy()
 
     def height(self, x, y=0.):
         if x < 0 or abs(y) > 1.2:
@@ -142,97 +151,145 @@ class TerrainGait:
         slot = int(t/p[1])
         order = self.order()
         active = order[slot % len(order)]
-        self.active = active
+        arm_slot = active == 'A'
+        self.arm_swing_now = arm_slot
+        self.active = None if arm_slot else active
         if slot != self.slot:
             if self.slot >= 0:
                 old_active = order[self.slot % len(order)]
-                if self.env.contact_gait:
+                if old_active != 'A' and self.env.contact_gait:
                     self.feet[old_active] = self.env.data.geom_xpos[self.env.gait_feet_ids[old_active]].copy()
                     self.placed_levels[old_active] = self.env.top_supports().get(old_active, 0)
-                else:
+                elif old_active != 'A':
                     self.feet[old_active] = self.target.copy()
                     self.placed_levels[old_active] = max(0, round((self.target[2]-.032)/self.env.rise))
             self.slot = slot
-            if self.env.contact_gait:
-                self.feet[active] = self.env.data.geom_xpos[self.env.gait_feet_ids[active]].copy()
-            self.start = self.feet[active].copy()
-            home_x = self.home[active, 0]
-            if self.env.slope_home:
-                home_x = math.cos(self.pitch)*home_x - math.sin(self.pitch)*p[2]
-            target_x = self.reference_x+home_x+p[0]*p[1]*3+p[7]
-            # Placement margins scale with tread: they were hand-tuned on a
-            # 0.30 m tread (half-tread lookahead, 65 mm edge margin, one-tread step).
-            tread = self.env.tread
-            spacing = self.env.step_spacing
-            # Hook feet override the margin: hanging the toe over the slab
-            # edge is the whole point, so they may sit within 12 mm of it.
-            margin = getattr(self.env, 'edge_margin', None)
-            if margin is None:
-                margin = .065*tread/.30
-            # Lookahead for level assignment must not shrink below the rear
-            # leg's home offset (~0.13 m) or it keeps the hind feet on the ground.
-            lookahead = max(tread/2, .15)
-            target_x = min(target_x, self.start[0]+spacing*(1.5 if self.env.summit_gait else self.env.step_levels))
-            if target_x >= -lookahead:
-                level = min(self.env.steps-1, max(0, int((target_x+lookahead)/spacing)))
-                edge = level*spacing
-                if target_x < edge+margin:
-                    target_x = edge+margin
-            # Keep each swing within the configured number of stair levels.
-            old_level = max(0, round((self.start[2]-.032)/self.env.rise))
-            if self.env.contact_gait:
-                old_level = self.env.top_supports().get(active, max(0, math.floor((self.start[2]-.025)/self.env.rise)))
-            if self.height(target_x) > (old_level+self.env.step_levels)*self.env.rise+1e-6:
-                target_x = (old_level+self.env.step_levels)*spacing-margin
-            # Front feet wait for the middle pair; the middle pair waits for
-            # the rear pair. This prevents front legs climbing out of reach
-            # while the hind legs are still on the ground.
-            if self.env.leg_count == 4 or getattr(self.env, 'quad_arms', False):
-                followers = (2, 3) if active in (0, 1) else (0, 1)
+            if arm_slot:
+                self.arm_start = self.env.data.geom_xpos[self.env.hand_ids].copy()
+                margin = getattr(self.env, 'edge_margin', None)
+                if margin is None:
+                    margin = .065*self.env.tread/.30
+                spacing = self.env.step_spacing
+                lookahead = max(self.env.tread/2, .15)
+                for k in range(len(self.arm_start)):
+                    tx = self.reference_x+self.arm_home[k, 0]+p[0]*p[1]*3+p[7]
+                    tx = min(tx, self.arm_start[k, 0]+spacing*self.env.step_levels)
+                    if tx >= -lookahead:
+                        level = min(self.env.steps-1, max(0, int((tx+lookahead)/spacing)))
+                        if tx < level*spacing+margin:
+                            tx = level*spacing+margin
+                    old_level = max(0, round((self.arm_start[k, 2]-.032)/self.env.rise))
+                    if self.height(tx) > (old_level+self.env.step_levels)*self.env.rise+1e-6:
+                        tx = (old_level+self.env.step_levels)*spacing-margin
+                    hy = self.arm_home[k, 1]
+                    if getattr(self.env, 'foothold_plan', False) and self.height(tx, hy) > 0.:
+                        lvl = min(self.env.steps-1, max(0, int(tx/spacing)))
+                        edge = lvl*spacing
+                        board = self.env.tread+(self.env.landing if lvl == self.env.steps-1 else 0.)
+                        lo, hi = edge+margin, edge+board-margin
+                        if lo < hi:
+                            tx = min(max(tx, lo), hi)
+                    self.arm_target[k] = (tx, hy,
+                                          self.height(tx, hy)+getattr(self.env, 'foot_clearance', .032)
+                                          -getattr(self.env, 'foot_press', 0.))
             else:
-                followers = (1, 4) if active in (0, 3, 6, 7) else (2, 5) if active in (1, 4) else (0, 3)
-            allowed_level = (self.env.steps if not getattr(self.env, 'level_gate', True)
-                             else int(np.min(self.placed_levels[list(followers)])) + self.env.step_levels)
-            if self.height(target_x) > allowed_level*self.env.rise+1e-6:
-                target_x = allowed_level*spacing-margin
-            if self.env.summit_gait:
-                target_x = min(target_x, (self.env.steps-1)*spacing+self.env.tread+self.env.landing-margin)
-            hind_feet = (2, 3) if self.env.leg_count == 4 or getattr(self.env, 'quad_arms', False) else (2, 5)
-            if self.env.contact_gait and active in hind_feet:
-                # Hind feet follow only after front and middle pairs support the
-                # next configured level, avoiding an unsupported group leap.
-                contacts = self.env.top_supports()
-                front_middle = (0, 1) if self.env.leg_count == 4 or getattr(self.env, 'quad_arms', False) else (0, 1, 3, 4)
-                next_level = min(contacts.get(i, 0) for i in front_middle)
-                follow_trigger_x = (old_level + .45) * spacing
-                if next_level > old_level and self.env.data.qpos[self.env.base] >= follow_trigger_x:
-                    # Follow one tread at a time. The group gate above can
-                    # otherwise keep a rear leg on the first tread forever.
-                    follow_level = min(next_level, old_level + 1)
-                    target_x = max(target_x, follow_level*spacing + margin)
-                    target_x = min(target_x, self.start[0] + spacing)
-            if getattr(self.env, 'foothold_plan', False):
-                # Explicit foothold commit: a foot aiming at a tread is snapped
-                # fully inside the board's landing interval so it can never
-                # touch down in a gap, on an overhanging edge, or drag through
-                # the open-riser void below the slab.
-                self.env.foothold_checks = getattr(self.env, 'foothold_checks', 0) + 1
-                if self.height(target_x, self.home[active, 1]) > 0.:
-                    self.env.foothold_tread = getattr(self.env, 'foothold_tread', 0) + 1
-                    lvl = min(self.env.steps-1, max(0, int(target_x/spacing)))
-                    edge = lvl*spacing
-                    board = self.env.tread + (self.env.landing if lvl == self.env.steps-1 else 0.)
-                    lo, hi = edge+margin, edge+board-margin
-                    if lo < hi:
-                        snapped = min(max(target_x, lo), hi)
-                        if snapped != target_x:
-                            self.env.foothold_snaps = getattr(self.env, 'foothold_snaps', 0) + 1
-                            target_x = snapped
-            self.target = np.array([target_x, self.home[active, 1],
-                                    self.height(target_x, self.home[active, 1])
-                                    + getattr(self.env, 'foot_clearance', .032)
-                                    - getattr(self.env, 'foot_press', 0.)])
+                if self.env.contact_gait:
+                    self.feet[active] = self.env.data.geom_xpos[self.env.gait_feet_ids[active]].copy()
+                self.start = self.feet[active].copy()
+                home_x = self.home[active, 0]
+                if self.env.slope_home:
+                    home_x = math.cos(self.pitch)*home_x - math.sin(self.pitch)*p[2]
+                target_x = self.reference_x+home_x+p[0]*p[1]*3+p[7]
+                # Placement margins scale with tread: they were hand-tuned on a
+                # 0.30 m tread (half-tread lookahead, 65 mm edge margin, one-tread step).
+                tread = self.env.tread
+                spacing = self.env.step_spacing
+                # Hook feet override the margin: hanging the toe over the slab
+                # edge is the whole point, so they may sit within 12 mm of it.
+                margin = getattr(self.env, 'edge_margin', None)
+                if margin is None:
+                    margin = .065*tread/.30
+                # Lookahead for level assignment must not shrink below the rear
+                # leg's home offset (~0.13 m) or it keeps the hind feet on the ground.
+                lookahead = max(tread/2, .15)
+                target_x = min(target_x, self.start[0]+spacing*(1.5 if self.env.summit_gait else self.env.step_levels))
+                if target_x >= -lookahead:
+                    level = min(self.env.steps-1, max(0, int((target_x+lookahead)/spacing)))
+                    edge = level*spacing
+                    if target_x < edge+margin:
+                        target_x = edge+margin
+                # Keep each swing within the configured number of stair levels.
+                old_level = max(0, round((self.start[2]-.032)/self.env.rise))
+                if self.env.contact_gait:
+                    old_level = self.env.top_supports().get(active, max(0, math.floor((self.start[2]-.025)/self.env.rise)))
+                if self.height(target_x) > (old_level+self.env.step_levels)*self.env.rise+1e-6:
+                    target_x = (old_level+self.env.step_levels)*spacing-margin
+                # Front feet wait for the middle pair; the middle pair waits for
+                # the rear pair. This prevents front legs climbing out of reach
+                # while the hind legs are still on the ground.
+                if self.env.leg_count == 4 or getattr(self.env, 'quad_arms', False):
+                    followers = (2, 3) if active in (0, 1) else (0, 1)
+                else:
+                    followers = (1, 4) if active in (0, 3, 6, 7) else (2, 5) if active in (1, 4) else (0, 3)
+                allowed_level = (self.env.steps if not getattr(self.env, 'level_gate', True)
+                                 else int(np.min(self.placed_levels[list(followers)])) + self.env.step_levels)
+                if self.height(target_x) > allowed_level*self.env.rise+1e-6:
+                    target_x = allowed_level*spacing-margin
+                if self.env.summit_gait:
+                    target_x = min(target_x, (self.env.steps-1)*spacing+self.env.tread+self.env.landing-margin)
+                hind_feet = (2, 3) if self.env.leg_count == 4 or getattr(self.env, 'quad_arms', False) else (2, 5)
+                if self.env.contact_gait and active in hind_feet:
+                    # Hind feet follow only after front and middle pairs support the
+                    # next configured level, avoiding an unsupported group leap.
+                    contacts = self.env.top_supports()
+                    front_middle = (0, 1) if self.env.leg_count == 4 or getattr(self.env, 'quad_arms', False) else (0, 1, 3, 4)
+                    next_level = min(contacts.get(i, 0) for i in front_middle)
+                    follow_trigger_x = (old_level + .45) * spacing
+                    if next_level > old_level and self.env.data.qpos[self.env.base] >= follow_trigger_x:
+                        # Follow one tread at a time. The group gate above can
+                        # otherwise keep a rear leg on the first tread forever.
+                        follow_level = min(next_level, old_level + 1)
+                        target_x = max(target_x, follow_level*spacing + margin)
+                        target_x = min(target_x, self.start[0] + spacing)
+                if getattr(self.env, 'foothold_plan', False):
+                    # Explicit foothold commit: a foot aiming at a tread is snapped
+                    # fully inside the board's landing interval so it can never
+                    # touch down in a gap, on an overhanging edge, or drag through
+                    # the open-riser void below the slab.
+                    self.env.foothold_checks = getattr(self.env, 'foothold_checks', 0) + 1
+                    if self.height(target_x, self.home[active, 1]) > 0.:
+                        self.env.foothold_tread = getattr(self.env, 'foothold_tread', 0) + 1
+                        lvl = min(self.env.steps-1, max(0, int(target_x/spacing)))
+                        edge = lvl*spacing
+                        board = self.env.tread + (self.env.landing if lvl == self.env.steps-1 else 0.)
+                        lo, hi = edge+margin, edge+board-margin
+                        if lo < hi:
+                            snapped = min(max(target_x, lo), hi)
+                            if snapped != target_x:
+                                self.env.foothold_snaps = getattr(self.env, 'foothold_snaps', 0) + 1
+                                target_x = snapped
+                self.target = np.array([target_x, self.home[active, 1],
+                                        self.height(target_x, self.home[active, 1])
+                                        + getattr(self.env, 'foot_clearance', .032)
+                                        - getattr(self.env, 'foot_press', 0.)])
         u = (t/p[1]) % 1.
+        if arm_slot:
+            xy_progress = smooth((u-.28)/.44)
+            peak = max(float(np.max(self.arm_start[:, 2])),
+                       float(np.max(self.arm_target[:, 2])))+p[3]
+            for k in range(len(self.arm_feet)):
+                tip = self.arm_start[k].copy()
+                tip[:2] = self.arm_start[k, :2]+xy_progress*(self.arm_target[k, :2]-self.arm_start[k, :2])
+                if u < .3:
+                    tip[2] = self.arm_start[k, 2]+smooth(u/.3)*(peak-self.arm_start[k, 2])
+                elif u > .72:
+                    tip[2] = peak+smooth((u-.72)/.28)*(self.arm_target[k, 2]-peak)
+                else:
+                    tip[2] = peak
+                self.arm_feet[k] = tip
+            if u > .97:
+                self.arm_feet = self.arm_target.copy()
+            return self.pose_control(self.feet, dt)
         foot = self.start.copy()
         xy_progress = smooth((u-.28)/.44)
         foot[:2] = self.start[:2]+xy_progress*(self.target[:2]-self.start[:2])
@@ -329,6 +386,14 @@ class TerrainGait:
             control[jpl*i:jpl*i+jpl] += torque/self.env.servo_kp
         limits = np.tile([.9, hip_limit, knee_limit] + ([.6] if jpl == 4 else []), len(self.legs))
         control = np.clip(control, -limits, limits)
+        if getattr(self.env, 'arm_swing', False) and getattr(self.env, 'quad_arms', False):
+            arm_legs = [self.env.legs[i] for i in self.env.arm_indices]
+            arm_relative = (self.arm_feet-np.array([self.reference_x, self.reference_y, self.reference_z])) @ rotation
+            arm_ctrl = inverse_kinematics(arm_relative, arm_legs, hip_limit, knee_limit,
+                                          self.env.upper_length, self.env.lower_length,
+                                          self.env.horizontal_scale, joints_per_leg=3)
+            arm_lim = np.tile([.9, hip_limit, knee_limit], len(arm_legs))
+            control = np.concatenate([control, np.clip(arm_ctrl, -arm_lim, arm_lim)])
         return control
 
 
@@ -392,8 +457,9 @@ class StagedTerrainGait(TerrainGait):
         if t >= 1.2:
             order = self.order()
             active = order[int((t-1.2)/base[1]) % len(order)]
-            desired_y = -math.copysign(blend*extra[8], self.initial_home[active, 1])
-            self.reference_y += (1.-math.exp(-max(.003, t-self.last_t)/.2))*(desired_y-self.reference_y)
+            if active != 'A':
+                desired_y = -math.copysign(blend*extra[8], self.initial_home[active, 1])
+                self.reference_y += (1.-math.exp(-max(.003, t-self.last_t)/.2))*(desired_y-self.reference_y)
         self.env.travel = (min(self.maximum_travel[0], .9+blend*(extra[10]-.9)), min(self.maximum_travel[1], .8+blend*(extra[11]-.8)))
         for joint_id, actuator, index in self.travel_joints:
             limit = self.env.travel[index]

@@ -241,7 +241,8 @@ class StairEnv:
         video_width: int = 640, video_height: int = 720, video_views: int = 2,
         penetration_penalty: float = 0., link_penetration_penalty: float | None = None,
         stuck_penalty: float = 0., pace_penalty: float = 0., launch_penalty: float = 0., contort_penalty: float = 0., air_penalty: float = 0., foot_shape: str = 'sphere', start_x: float = START_X, roll_penalty: float = 0., pitch_penalty: float = 0.,
-        quad_arms: bool = False, foothold_plan: bool = False):
+        quad_arms: bool = False, foothold_plan: bool = False,
+        arm_swing: bool = False):
         self.foot_shape = foot_shape if foot_shape in ('sphere', 'flat', 'point') else 'sphere'
         self.ankle_feet = bool(ankle_feet)
         self.start_x = float(start_x)
@@ -256,6 +257,7 @@ class StairEnv:
         self.quad_arms = bool(quad_arms) and leg_count == 6 and not self.ankle_feet
         self.foothold_plan = bool(foothold_plan)
         self.arm_indices = ((6, 7) if leg_count == 8 else (4, 5)) if (leg_count == 8 or self.quad_arms) else ()
+        self.arm_swing = bool(arm_swing) and self.quad_arms
         self.upper_leg_z, self.upper_leg_x = float(upper_leg_z), float(upper_leg_x)
         self.arm_upper_length, self.arm_lower_length = float(arm_upper_length), float(arm_lower_length)
         self.hand_pose = (-.55, .45)
@@ -671,7 +673,7 @@ class StairEnv:
                 if k % 5 == 0:
                     commands = gait.control(t)
                     self.data.ctrl[:len(commands)] = commands
-                    if (self.leg_count == 8 or self.quad_arms) and not self.arm_gait:
+                    if (self.leg_count == 8 or self.quad_arms) and not self.arm_gait and not (self.arm_swing and len(commands) >= 3*self.arm_indices[-1]+3):
                         for i in self.arm_indices:
                             self.data.ctrl[3*i:3*i+3] = [0., *self.hand_pose]
                     if self.counterweight_actuator is not None:
@@ -743,6 +745,8 @@ class StairEnv:
                     swing_leg = (self.leg_of_geom.get(int(self.gait_feet_ids[swing]))
                                  if swing is not None else None)
                     stance = [i for i in range(self.leg_count) if i != swing_leg]
+                    if getattr(gait, 'arm_swing_now', False):
+                        stance = [i for i in stance if i not in self.arm_indices]
                     air = sum(1 for i in stance if i not in contacted)
                     air_seconds += air / max(1, len(stance)) * 10 * self.model.opt.timestep
                 max_feet_on_steps = max(max_feet_on_steps, len(foot_levels))
