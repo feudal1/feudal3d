@@ -1147,6 +1147,15 @@ export default function Feudal3dPage() {
   const assemblyOpenRef = useRef(assemblyOpen);
   assemblyOpenRef.current = assemblyOpen;
 
+  // 把当前视图写回 ?view=，刷新后按地址栏恢复原页面（装配/模型）
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const next = assemblyOpen ? "assembly" : "part";
+    if (url.searchParams.get("view") === next) return;
+    url.searchParams.set("view", next);
+    window.history.replaceState(null, "", url.toString());
+  }, [assemblyOpen]);
+
   const revealProject = useCallback(async (filePath: string) => {
     try {
       const text = await readFeudal3dProjectText(filePath);
