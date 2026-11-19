@@ -118,6 +118,9 @@ const chassisBottomZ = 170; // 底板顶面 176
 define("底盘",[
   plate("200×150四足底板",[chamfer(200,150,20),...strutXY.map(([x,y])=>circle(1.7,x,y)),...bracketHoles,...wireHoles],6,[0,0,-3],C.frame),
   plate("围板定位止口",[chamfer(189.4,139.4,12),chamfer(185.4,135.4,10)],4.5,[0,0,2.5],C.frame),
+  // 电控板铜柱座：柱顶z8=板下5mm间隙，Ø2.5引孔自攻。树莓派58×48@(±29,40±24)；舵机板34×48@(±17,-25±24)。
+  ...[...[-29,29].flatMap(x=>[16,64].map(y=>[x,y] as [number,number])),...[-17,17].flatMap(x=>[-49,-1].map(y=>[x,y] as [number,number]))]
+    .map(([x,y])=>tube("电控板柱座（Ø2.5自攻引孔）",4,5.5,[x,y,5.25],C.metal,[0,0,1],1.25)),
 ]);
 define("舱壁",[plate("200×150围板（前端出线窗）",[chamfer(200,150,20),chamfer(190,140,12),rect(30,3.6,0,-72.7)],39,[0,0,0],C.shell)]);
 const mastHoleXY = [[-42,-60],[42,-60],[-42,-10],[42,-10]] as [number,number][];
@@ -277,11 +280,11 @@ for (const leg of legs) {
 
 // ---------------- 舱内电子 ----------------
 define("幻尔控制板",[
-  block("幻尔总线控制板PCB占位",[110,70,3],[0,0,1.5],C.pcb,3),
-  block("舵机动力螺丝端子占位",[24,12,8],[-35,28,7],C.accent,2),
-  block("12路总线接口占位",[40,10,8],[10,30,7],C.accent,2),
+  block("幻尔总线控制板PCB占位（实测43×59）",[43,59,1.6],[0,0,0.8],C.pcb,2),
+  block("舵机动力螺丝端子占位",[16,10,6],[-10,25,4],C.accent,2),
+  block("总线接口排占位",[20,8,6],[8,26,4],C.accent,2),
 ],false);
-instance("幻尔控制板","幻尔总线舵机控制板（型号待确认）",[0,-25,chassisBottomZ+7]);
+instance("幻尔控制板","幻尔总线舵机控制板（43×59，柱座安装）",[0,-25,chassisBottomZ+11]);
 define("树莓派4B",[
   block("树莓派4B PCB占位",[85,56,1.6],[0,0,1],C.pcb,2),
   block("树莓派散热器占位",[35,35,7],[0,0,6],C.metal,2),
@@ -373,7 +376,7 @@ for(const c of project.components.filter(c=>!c.assembly)) {
 }
 if (project.components.filter(c=>c.name.includes("HTD-85H")).length !== 8) throw new Error("HTD-85H count mismatch");
 if (project.components.filter(c=>c.name.includes("HTD-45H")).length !== 4) throw new Error("HTD-45H count mismatch");
-for (const required of ["3S 11.1V 3000mAh动力电池包（尺寸待实测）", "树莓派4B主控（85×56占位）", "YDLIDAR X3 Pro雷达（Ø80四等分固定位）", "幻尔总线舵机控制板（型号待确认）", "机身IMU（MPU6050，孔位待实测）", "前向USB AI相机（实测高52厚36）"]) {
+for (const required of ["3S 11.1V 3000mAh动力电池包（尺寸待实测）", "树莓派4B主控（85×56占位）", "YDLIDAR X3 Pro雷达（Ø80四等分固定位）", "幻尔总线舵机控制板（43×59，柱座安装）", "机身IMU（MPU6050，孔位待实测）", "前向USB AI相机（实测高52厚36）"]) {
   if (!project.components.some(c=>c.name === required)) throw new Error(`Missing required hardware component: ${required}`);
 }
 const servoComponents = project.components.filter(c=>/偏航舵机|髋俯仰舵机|膝俯仰舵机/.test(c.name));
