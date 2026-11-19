@@ -29,7 +29,8 @@ const project: AssemblySnapshot = {
   ],
 };
 const templates = new Map<string, { bodies: NativeBody[]; printed: boolean }>();
-function circle(r: number, cx = 0, cy = 0, n = 32): Loop {
+// n默认96段：32段在小孔(Ø3级)上碎成多边形，测量拾取/读数都难看
+function circle(r: number, cx = 0, cy = 0, n = 96): Loop {
   return Array.from({ length: n }, (_, i) => [cx + r * Math.cos(i * 2 * Math.PI / n), cy + r * Math.sin(i * 2 * Math.PI / n)]);
 }
 function rect(w: number, h: number, cx = 0, cy = 0): Loop { return [[cx-w/2,cy-h/2],[cx+w/2,cy-h/2],[cx+w/2,cy+h/2],[cx-w/2,cy+h/2]]; }
