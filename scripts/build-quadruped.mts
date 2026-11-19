@@ -231,7 +231,7 @@ define("胫节连杆",[
   ...[-14.5,14.5].map(y=>plate("足端连接叉板",[chamfer(20,35,2,lowerLen-8,-5.5),circle(1.6,214,-6),circle(1.6,218,1)],4,[0,y+2,0],C.accent,[1,0,0],[0,0,1],[0,-1,0])),
 ]);
 define("脚掌",[
-  plate("可换TPU脚掌",[chamfer(54,42,12),circle(2.2,-12),circle(2.2,12)],12,[0,0,4],C.rubber),
+  plate("可换脚掌（PLA硬底，靠底部横齿防滑）",[chamfer(54,42,12),circle(2.2,-12),circle(2.2,12)],12,[0,0,4],C.rubber),
   // 踝座上伸凸舌插进胫节叉板缝(内口25mm/舌宽24)，两颗M3沿侧向锁。
   plate("脚踝座+凸舌",[[-14,12],[14,12],[14,24],[4,24],[4,33],[-13,33],[-13,24],[-14,24],circle(1.25,-7.8,30.4),circle(1.25,0.2,29.2)],24,[0,12,0],C.accent,[1,0,0],[0,0,1],[0,-1,0]),
   ...[-15,-5,5,15].map(y=>block("防滑横向齿",[42,3,3],[0,y,3],C.dark,.7)),
@@ -273,7 +273,7 @@ for (const leg of legs) {
   }
   orientedInstance(left?"左大腿双侧连杆":"大腿双侧连杆",`${leg.id}镂空大腿`,hip,knee,t,`${leg.id}腿总成`);
   orientedInstance(left?"左胫节连杆":"胫节连杆",`${leg.id}胫节`,knee,foot,t,`${leg.id}腿总成`);
-  instance("脚掌",`${leg.id}TPU脚掌`,[foot[0],foot[1],0],leg.yaw,`${leg.id}腿总成`);
+  instance("脚掌",`${leg.id}脚掌`,[foot[0],foot[1],0],leg.yaw,`${leg.id}腿总成`);
   const rise=knee[2]-hip[2], run=Math.hypot(knee[0]-hip[0],knee[1]-hip[1]);
   const wireKey=`${leg.id}线束`, wy = -62*sgn;
   define(wireKey,[cable("关节总线保护线束",[[40,wy,-42],[45,wy,-10],[65,wy,8],[100,wy,18+rise*.2],[60+run*.65,wy,rise*.65+23],[60+run-10,wy,rise+18],[60+run+8,wy,rise],[60+run+8,wy,rise-10]],2.2,C.dark),
