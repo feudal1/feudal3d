@@ -1147,15 +1147,6 @@ export default function Feudal3dPage() {
   const assemblyOpenRef = useRef(assemblyOpen);
   assemblyOpenRef.current = assemblyOpen;
 
-  // 把当前视图写回 ?view=，刷新后按地址栏恢复原页面（装配/模型）
-  useEffect(() => {
-    const url = new URL(window.location.href);
-    const next = assemblyOpen ? "assembly" : "part";
-    if (url.searchParams.get("view") === next) return;
-    url.searchParams.set("view", next);
-    window.history.replaceState(null, "", url.toString());
-  }, [assemblyOpen]);
-
   const revealProject = useCallback(async (filePath: string) => {
     try {
       const text = await readFeudal3dProjectText(filePath);
@@ -1823,6 +1814,23 @@ export default function Feudal3dPage() {
     })();
     return () => { cancelled = true; };
   }, []);
+
+  // 当前视图+打开的零件写回地址栏：?view=assembly|part&project=项目&part=partKey，刷新按上面深链恢复。
+  // 声明在深链恢复 effect 之后：挂载时先让上面读到 project/part，恢复完成后 setNativePart 再触发本 effect 写回。
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const next = assemblyOpen ? "assembly" : "part";
+    if (url.searchParams.get("view") !== next) url.searchParams.set("view", next);
+    const opened = nativePart ?? pendingPart;
+    if (!assemblyOpen && opened?.partKey && opened.sourcePath) {
+      url.searchParams.set("project", opened.sourcePath);
+      url.searchParams.set("part", opened.partKey);
+    } else {
+      url.searchParams.delete("project");
+      url.searchParams.delete("part");
+    }
+    window.history.replaceState(null, "", url.toString());
+  }, [assemblyOpen, nativePart, pendingPart]);
 
   // 当前选中待编辑的特征（随特征树快照刷新，删除后自动消失）
   const selFeat =
