@@ -145,7 +145,7 @@ function roundMarked(pts: MarkedPt[]): Loop {
   const b = pts.map(q => q.p), n = pts.length;
   const arcs = new Map<number, Loop>(), skip = new Set<number>();
   for (let i = 0; i < n; i++) {
-    const r = pts[i].j ? 8 : pts[i].t ? 2 : 0;
+    const r = pts[i].j ? 12 : pts[i].t ? 5 : 0;
     if (!r) continue;
     const f = filletAt(b, i, r);
     if (!f) continue;
