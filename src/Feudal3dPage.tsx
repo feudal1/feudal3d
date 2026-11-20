@@ -3164,6 +3164,7 @@ export default function Feudal3dPage() {
                   <div ref={entityMenuRef} role="menu" aria-label={`实体菜单 ${node.name}`} style={{ ...topMoreMenuStyle, top, left }}>
                     <div style={menuSectionStyle}>{node.name} · 实体</div>
                     <button type="button" role="menuitem" style={topMoreItemPrimaryStyle} title="编辑这个实体：回它的草图改尺寸、深度和位置" disabled={nativeSnap?.busy} onClick={() => { close(); nativeActions.current?.select(node.id); }}>编辑模型</button>
+                    <button type="button" role="menuitem" style={topMoreItemStyle} title={`复制特征名：${node.name}`} onClick={() => { close(); void copyFeudal3dText(node.name).then((ok) => appendFeudal3dLog(ok ? "ok" : "error", ok ? `已复制特征名：${node.name}` : "复制特征名失败", node.name)); }}>复制名称</button>
                     <button type="button" role="menuitem" style={topMoreItemStyle} title="暂时隐藏这个实体。指针放在实体上按 Tab 同样有效，Shift+Tab 在原处显示" disabled={nativeSnap?.busy} onClick={() => { close(); eng()?.toggleNativeBodyHidden(node.body); }}>{st.hiddenBodyIndexes.includes(node.body) ? "显示" : "隐藏"}</button>
                     <button type="button" role="menuitem" style={topMoreItemStyle} title="删除这个实体（确认后删除，装配零件编辑里可撤销）" disabled={nativeSnap?.busy} onClick={() => { close(); nativeActions.current?.deleteBodies([node.body]); }}>删除实体</button>
                   </div>
@@ -3175,6 +3176,7 @@ export default function Feudal3dPage() {
                 <div ref={entityMenuRef} role="menu" aria-label={`实体菜单 ${feat.name}`} style={{ ...topMoreMenuStyle, top, left }}>
                   <div style={menuSectionStyle}>{feat.name} · {featureTypeLabel(feat)}</div>
                   <button type="button" role="menuitem" style={topMoreItemPrimaryStyle} title="编辑这个实体：改草图、深度、方向，或改名" onClick={() => { close(); eng()?.selectFeature(feat.id); }}>编辑模型</button>
+                  <button type="button" role="menuitem" style={topMoreItemStyle} title={`复制特征名：${feat.name}`} onClick={() => { close(); void copyFeudal3dText(feat.name).then((ok) => appendFeudal3dLog(ok ? "ok" : "error", ok ? `已复制特征名：${feat.name}` : "复制特征名失败", feat.name)); }}>复制名称</button>
                   <button type="button" role="menuitem" style={topMoreItemStyle} title="把这个实体画成半透明，方便看被挡住的结构；再点一次恢复" onClick={() => { close(); eng()?.toggleGhostFeature(feat.id); }}>透明 / 取消透明</button>
                   <button type="button" role="menuitem" style={topMoreItemStyle} title="暂时隐藏这个实体。指针放在实体上按 Tab 同样有效，Shift+Tab 在原处显示" onClick={() => { close(); eng()?.toggleFeatureHidden(feat.id); }}>{feat.hidden ? "显示" : "隐藏"}</button>
                   <button type="button" role="menuitem" style={topMoreItemStyle} title="删除这个实体，其上的圆角特征一并删除" onClick={() => {
