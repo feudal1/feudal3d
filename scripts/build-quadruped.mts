@@ -37,6 +37,13 @@ function rect(w: number, h: number, cx = 0, cy = 0): Loop { return [[cx-w/2,cy-h
 function chamfer(w: number, h: number, d = 6, cx = 0, cy = 0): Loop {
   return [[-w/2+d,-h/2],[w/2-d,-h/2],[w/2,-h/2+d],[w/2,h/2-d],[w/2-d,h/2],[-w/2+d,h/2],[-w/2,h/2-d],[-w/2,-h/2+d]].map(([x,y])=>[x+cx,y+cy]);
 }
+// 圆角矩形轮廓：四角 r 圆弧，消应力集中
+function rounded(w: number, h: number, r: number, cx = 0, cy = 0, n = 16): Loop {
+  const pts: number[][] = [];
+  for (const [x, y, a0] of [[w/2-r,h/2-r,0],[-w/2+r,h/2-r,Math.PI/2],[-w/2+r,-h/2+r,Math.PI],[w/2-r,-h/2+r,-Math.PI/2]] as const)
+    for (let i = 0; i <= n; i++) { const a = a0 + (i/n)*Math.PI/2; pts.push([cx + x + r*Math.cos(a), cy + y + r*Math.sin(a)]); }
+  return pts;
+}
 function plate(name: string, loops: Loop[], depth: number, origin: V, color: string, x: V = [1,0,0], y: V = [0,1,0], axis: V = [0,0,1]): NativeBody {
   return { type: "extrusion", name, loops, depth, origin, color, x, y, axis };
 }
@@ -133,7 +140,7 @@ define("底盘",[
 define("舱壁",[plate("200×150围板（前端出线窗）",[chamfer(200,150,20),chamfer(190,140,12),rect(30,3.6,0,-72.7)],39,[0,0,0],C.shell)]);
 const mastHoleXY = [[-42,-60],[42,-60],[-42,-10],[42,-10]] as [number,number][];
 define("顶盖",[
-  plate("可拆检修顶盖（含绑带长槽）",[chamfer(200,150,20),...[-60,-20,20,60].map(x=>chamfer(8,40,3,x,-45)),...strutXY.map(([x,y])=>circle(1.7,x,y)),...mastHoleXY.map(([x,y])=>circle(1.7,x,y)),rect(17,52,-35,39.5),rect(17,52,35,40.5),circle(6,86,-48),circle(6,86,32)],5,[0,0,0],C.shell),
+  plate("可拆检修顶盖（含绑带长槽）",[rounded(200,150,16),...[-60,-20,20,60].map(x=>chamfer(8,40,3,x,-45)),...strutXY.map(([x,y])=>circle(1.7,x,y)),...mastHoleXY.map(([x,y])=>circle(1.7,x,y)),rect(17,52,-35,39.5),rect(17,52,35,40.5),circle(6,86,-48),circle(6,86,32)],5,[0,0,0],C.shell),
   ...jawTabBodies,
   ...strutXY.map(([x,y])=>bolt([x,y,6])),
 ]);
