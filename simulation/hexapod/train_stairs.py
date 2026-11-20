@@ -264,7 +264,8 @@ class StairEnv:
         penetration_penalty: float = 0., link_penetration_penalty: float | None = None,
         stuck_penalty: float = 0., pace_penalty: float = 0., launch_penalty: float = 0., contort_penalty: float = 0., air_penalty: float = 0., foot_shape: str = 'sphere', start_x: float = START_X, roll_penalty: float = 0., pitch_penalty: float = 0.,
         quad_arms: bool = False, foothold_plan: bool = False,
-        arm_swing: bool = False, anti_tip: bool = False):
+        arm_swing: bool = False, anti_tip: bool = False,
+        touchdown_gate: bool = False):
         self.foot_shape = foot_shape if foot_shape in ('sphere', 'flat', 'point') else 'sphere'
         self.ankle_feet = bool(ankle_feet)
         self.start_x = float(start_x)
@@ -281,6 +282,7 @@ class StairEnv:
         self.arm_indices = ((6, 7) if leg_count == 8 else (4, 5)) if (leg_count == 8 or self.quad_arms) else ()
         self.arm_swing = bool(arm_swing) and self.quad_arms
         self.anti_tip = bool(anti_tip)
+        self.touchdown_gate = bool(touchdown_gate)
         self.upper_leg_z, self.upper_leg_x = float(upper_leg_z), float(upper_leg_x)
         self.arm_upper_length, self.arm_lower_length = float(arm_upper_length), float(arm_lower_length)
         self.hand_pose = (-.55, .45)
@@ -1146,6 +1148,20 @@ class StairEnv:
                 if rend is not None:
                     rend.close()
         return score, info
+
+    def foot_on_surface(self, leg):
+        """True while the leg's foot geom is in contact with any terrain geom.
+
+        Used by the gait's touchdown gate; unlike top_supports it accepts the
+        flat ground and does not require a loaded tread-top contact."""
+        if leg is None or leg >= len(self.gait_feet_ids):
+            return True
+        g = int(self.gait_feet_ids[leg])
+        for contact in self.data.contact:
+            a, b = int(contact.geom1), int(contact.geom2)
+            if (a == g and b in self.surface_ids) or (b == g and a in self.surface_ids):
+                return True
+        return False
 
     def top_supports(self):
         """Actual loaded foot contacts on horizontal step tops, excluding risers.

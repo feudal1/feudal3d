@@ -19,7 +19,8 @@ LOG = RUNS / "autopilot-quadarm.log"
 
 ARGS = [
     "--step-levels", "2", "--tail-step-levels", "5",
-    "--leg-count", "6", "--quad-arms", "--foothold-plan", "--arm-swing", "--anti-tip",
+    "--leg-count", "6", "--quad-arms", "--foothold-plan", "--arm-swing",
+    "--touchdown-gate",
     "--mass-scale", ".7", "--servo-kp", "60",
     "--leg-upper", ".30", "--leg-lower", ".55",
     "--contact-gait", "--no-level-gate",

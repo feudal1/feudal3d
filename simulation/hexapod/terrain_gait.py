@@ -106,6 +106,9 @@ class TerrainGait:
         self.parked = False
         self.jacobian = np.zeros((3, env.model.nv))
         self.arm_swing_now = False
+        self.gait_t = None
+        self.hold = 0.
+        self.holding = False
         if getattr(env, 'arm_swing', False) and getattr(env, 'quad_arms', False):
             hands = env.data.geom_xpos[env.hand_ids].copy()
             self.arm_home = hands.copy()
@@ -146,8 +149,29 @@ class TerrainGait:
         if t < 1.2:
             return self.pose_control(self.feet, dt)
         t -= 1.2
+        self.holding = False
+        if getattr(self.env, 'touchdown_gate', False):
+            # Touchdown gate: a swing slot cannot end while its foot is still
+            # airborne.  The completed swing dwells at its target (u stays
+            # near 1 so the leg keeps pressing) until real contact or the
+            # 0.75-slot cap, so the next limb never lifts an unsupported leg.
+            if self.gait_t is None:
+                self.gait_t = t
+            order_now = self.order()
+            prev_idx = int(self.gait_t/p[1])
+            prev_active = order_now[prev_idx % len(order_now)]
+            if (prev_active != 'A' and int((self.gait_t+dt)/p[1]) > prev_idx
+                    and self.hold < .75*p[1]
+                    and not self.env.foot_on_surface(prev_active)):
+                self.hold += dt
+                self.holding = True
+            else:
+                self.hold = 0.
+                self.gait_t += dt
+            t = self.gait_t
         # A short lead supplies stance motion without winding up against a riser.
-        self.reference_x = min(self.reference_x+p[0]*dt, float(self.env.data.qpos[0])+p[6])
+        if not self.holding:
+            self.reference_x = min(self.reference_x+p[0]*dt, float(self.env.data.qpos[0])+p[6])
         slot = int(t/p[1])
         order = self.order()
         active = order[slot % len(order)]
