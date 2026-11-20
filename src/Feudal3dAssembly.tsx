@@ -3484,6 +3484,8 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const motorDirections = useRef(new Map<string, number>());
   const motorStalled = useRef(new Set<string>());
   const motorTickRef = useRef<(dt: number) => void>(() => {});
+  /** 正在拾取转轴的电机 id：拾取态下面拾取打开，点圆柱面取其轴心线 */
+  const [motorAxisPick, setMotorAxisPick] = useState<string | null>(null);
   const [recentOpen, setRecentOpen] = useState(initialRecentOpen);
   const [purchasedOpen, setPurchasedOpen] = useState(initialPurchasedOpen);
   const purchasedDirty = useRef(false);
@@ -3983,6 +3985,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     if (!motorMode) return;
     stopMotorSim();
     setMotorMode(false);
+    setMotorAxisPick(null);
     setMessage("已退出电机模式");
   }
   /** 运动件有效行程：显式限位 > 碰撞实测 > 不限 */
@@ -4025,14 +4028,15 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     const ruled = (a: string, b: string) => rules.some(r => (r.componentA === a && r.componentB === b) || (r.componentA === b && r.componentB === a));
     const results = await Promise.all(truth.motors.map(async m => {
       const comp = actives.find(c => c.id === m.componentId);
-      const moving = comp && !comp.fixed ? meshesBy.get(m.componentId) ?? [] : [];
+      const movingIds = new Set([m.componentId, ...(m.componentIds ?? [])]);
+      const moving = actives.filter(c => movingIds.has(c.id) && !c.fixed).flatMap(c => meshesBy.get(c.id) ?? []);
       if (!moving.length) return [m.id, undefined] as const;
-      const statics = actives.filter(c => c.id !== m.componentId && !ruled(m.componentId, c.id))
+      const statics = actives.filter(c => !movingIds.has(c.id) && !ruled(m.componentId, c.id))
         .flatMap(c => (meshesBy.get(c.id) ?? []).map(mesh => ({ name: c.name, positions: mesh.positions, indices: mesh.indices, matrix: worldMatrix(c.transformSI).elements.slice() })));
       const base = worldMatrix(m.baseTransformSI);
-      const pivot = new THREE.Vector3().setFromMatrixPosition(base);
+      const pivot = m.pivotSI ? new THREE.Vector3(m.pivotSI[0], m.pivotSI[1], m.pivotSI[2]) : new THREE.Vector3().setFromMatrixPosition(base);
       try {
-        const result = await solidClient.current.travelRange({ moving, statics, baseMatrix: base.elements.slice(), axis: motorAxisVector(m.axis).toArray() as [number, number, number], pivot: [pivot.x, pivot.y, pivot.z], maxDeg: 180 });
+        const result = await solidClient.current.travelRange({ moving, statics, baseMatrix: base.elements.slice(), axis: motorAxisVector(m).toArray() as [number, number, number], pivot: [pivot.x, pivot.y, pivot.z], maxDeg: 180 });
         return [m.id, result] as const;
       } catch { return [m.id, undefined] as const; }
     }));
@@ -4113,9 +4117,10 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     if (mateListComponentId) { setMateListComponentId(""); setComponentMateQuery(""); setSelectedMateIds(new Set()); return true; }
     if (mateId) { setMateId(""); return true; }
     if (multiSelectMode) { setMultiSelectMode(false); return true; }
+    if (motorAxisPick) { setMotorAxisPick(null); setMessage("已取消转轴拾取"); return true; }
     if (motorMode) { exitMotorMode(); return true; }
     return false;
-  }), [purchasedOpen, recentOpen, arrayOpen, mateDraft, measurePlanes, mateListComponentId, mateId, multiSelectMode, motorMode]);
+  }), [purchasedOpen, recentOpen, arrayOpen, mateDraft, measurePlanes, mateListComponentId, mateId, multiSelectMode, motorMode, motorAxisPick]);
   useEffect(() => {
     const actions: Feudal3dGamepadMenuAction[] = [
       { id: "fit", label: "适应窗口", group: "视图", run: () => setFit(f => f + 1) },
@@ -4260,7 +4265,10 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
         const axes: MotorAxis[] = ["x", "y", "z"];
         const nextAxis = axes[(axes.indexOf(motor.axis) + 1) % axes.length]!;
         actions.push(
-          { id: `motor-axis-${motor.id}`, label: `电机轴 ${motor.axis.toUpperCase()}`, group: "电机", disabled: busy, run: () => { void retargetMotorAxis(motor, nextAxis); } },
+          { id: `motor-axis-${motor.id}`, label: `电机轴 ${motor.axisVecSI ? "自定义" : motor.axis.toUpperCase()}`, group: "电机", disabled: busy, run: () => { void retargetMotorAxis(motor, nextAxis); } },
+          { id: `motor-axispick-${motor.id}`, label: "转轴取圆柱面", group: "电机", disabled: busy, run: () => { setMotorAxisPick(motor.id); setMessage(`拾取转轴：点「${comp.name}」或相邻件上的圆柱面（销孔/圆盘），其轴心线作转轴、圆心作支点；Esc 取消`); } },
+          { id: `motor-att-${motor.id}`, label: multiSelectedIds.size ? `挂多选件到电机（${multiSelectedIds.size} 件）` : motor.componentIds?.length ? `挂件 ${motor.componentIds.length} 个（Ctrl+点多选后重挂）` : "挂多选件到电机", group: "电机", disabled: busy || !multiSelectedIds.size, run: () => { void attachMotorComponents(motor, [...multiSelectedIds]); } },
+          { id: `motor-det-${motor.id}`, label: "清空电机挂件", group: "电机", disabled: busy || !motor.componentIds?.length, run: () => { void attachMotorComponents(motor, []); } },
           { id: `motor-dec-${motor.id}`, label: `角度 −（${motor.angleDeg}°）`, group: "电机", disabled: busy, run: () => { void setMotorAngle(motor, motor.angleDeg - 5); } },
           { id: `motor-inc-${motor.id}`, label: "角度 ＋", group: "电机", disabled: busy, run: () => { void setMotorAngle(motor, motor.angleDeg + 5); } },
           { id: `motor-off-${motor.id}`, label: "解除电机", group: "电机", disabled: busy, run: () => { void unbindMotor(motor.id); } },
@@ -4726,7 +4734,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       else if (target !== selected) setMessage(`已选中「${comp?.name ?? target}」，可使用右上角 XYZ 按钮精确平移或旋转`);
       return;
     }
-    if (motorMode) {
+    if (motorMode && !additive) {
       if (!id) { setSelected(""); setMateId(""); return; }
       const comp = snapshot?.components.find(c => c.id === id);
       if (!comp) return;
@@ -5097,16 +5105,17 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [moveMode]);
-  // 电机模式：Esc 退出（仿真停止、姿态还原）
+  // 电机模式：Esc 先取消转轴拾取，再退出（仿真停止、姿态还原）
   useEffect(() => {
     if (!motorMode) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.repeat) return;
+      if (motorAxisPick) { setMotorAxisPick(null); setMessage("已取消转轴拾取"); return; }
       exitMotorMode();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [motorMode]);
+  }, [motorMode, motorAxisPick]);
   // K：进入/退出测量。配合草稿或弹窗开着时不进入，避免打断当前操作
   useEffect(() => {
     if (!root || busy) return;
@@ -5347,10 +5356,50 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     const comp = cur?.components.find(c => c.id === motor.componentId);
     if (!cur || !comp || axis === motor.axis) return;
     const nextMotor: AssemblyMotor = { ...motor, axis, angleDeg: 0, baseTransformSI: [...(comp.transformSI ?? IDENTITY_SI)] };
+    delete nextMotor.axisVecSI;
+    delete nextMotor.pivotSI;
     await commitAssembly(
       { ...cur, motors: (cur.motors ?? []).map(m => m.id === motor.id ? nextMotor : m) },
       `旋转变量「${motor.name}」改绕${axis.toUpperCase()}，当前姿态记为 0°`,
     );
+  }
+  /** 挂接件：散件装配里把多个零件绑到同一旋转上（整条腿跟大腿一起动） */
+  async function attachMotorComponents(motor: AssemblyMotor, componentIds: string[]) {
+    const cur = snapshotRef.current;
+    if (!cur) return;
+    const extra = componentIds.filter(id => id !== motor.componentId && cur.components.some(c => c.id === id && !c.assembly));
+    const nextMotor: AssemblyMotor = { ...motor, componentIds: extra.length ? extra : undefined };
+    await commitAssembly(
+      { ...cur, motors: (cur.motors ?? []).map(m => m.id === motor.id ? nextMotor : m) },
+      extra.length ? `电机「${motor.name}」挂 ${extra.length} 个随动件，转动时一起动` : `电机「${motor.name}」挂件已清空`,
+    );
+  }
+  /** 拾取圆柱面定转轴：轴心线方向作转轴、轴线上圆心作支点（斜置关节轴也能绑） */
+  async function retargetMotorAxisPick(motorId: string, pivotSI: [number, number, number], axisSI: [number, number, number]) {
+    const cur = snapshotRef.current;
+    const motor = cur?.motors?.find(m => m.id === motorId);
+    const comp = cur?.components.find(c => c.id === motor?.componentId);
+    if (!cur || !motor || !comp) return;
+    const axis = new THREE.Vector3(...axisSI);
+    if (axis.lengthSq() < 1e-8) { setMessage("这个圆柱面取不出轴心线"); return; }
+    axis.normalize();
+    const nextMotor: AssemblyMotor = { ...motor, axisVecSI: axis.toArray() as [number, number, number], pivotSI, angleDeg: 0, baseTransformSI: [...(comp.transformSI ?? IDENTITY_SI)] };
+    await commitAssembly(
+      { ...cur, motors: (cur.motors ?? []).map(m => m.id === motor.id ? nextMotor : m) },
+      `旋转变量「${motor.name}」转轴=所选圆柱轴（自定义），当前姿态记为 0°`,
+    );
+  }
+  /** 拾取态下的面点击：圆柱面直接给转轴+支点；点偏了提示重点，Esc 退出拾取 */
+  function pickMotorAxisFace(face: MateFacePick | null, _componentId: string, _line?: MeasureLine | null, faceIndex?: number, object?: THREE.Object3D) {
+    if (!motorAxisPick) return;
+    const mesh = object ? hitMeshOf(object) : null;
+    const cylinder = mesh && faceIndex != null ? cylinderMeasureFace(mesh, faceIndex) : null;
+    const pick = cylinder ?? (face?.kind === "cylinder" ? face : null);
+    if (!pick || pick.parametersSI.length < 6) { setMessage("请点到圆柱面上（销孔/圆盘/凸台）；Esc 取消拾取"); return; }
+    const pivotSI = [pick.parametersSI[0], pick.parametersSI[1], pick.parametersSI[2]] as [number, number, number];
+    const axisSI = [pick.parametersSI[3], pick.parametersSI[4], pick.parametersSI[5]] as [number, number, number];
+    setMotorAxisPick(null);
+    void retargetMotorAxisPick(motorAxisPick, pivotSI, axisSI);
   }
   async function setMotorAngle(motor: AssemblyMotor, angleDeg: number) {
     const cur = snapshotRef.current;
@@ -5694,8 +5743,8 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
           <directionalLight position={[5, 8, 5]} intensity={2} />
         </>
       )}
-      {root && <View root={root} fit={fit} align={viewAlign} selected={highlights} hidden={hidden} ghost={ghost} isolated={isolated} componentNames={snapshot?.components.map(c => ({ id: c.id, name: c.name })) ?? []} facePicks={measurePlanes ? measureItems.flatMap((item, slot) => item.kind === "face" ? [{ ...item.face, slot }] : []) : mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER" ? mateDraft.faces : shownMateFaces} pickFaces={measurePlanes || mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} pickLines={measurePlanes && measurePickLines} lineMarks={measureItems.flatMap((item, slot) => item.kind === "line" ? [{ ...item.line, slot }] : [])} moveMode={moveMode && !mateDraft && !busy && !measurePlanes} moveTargetId={moveTargetId} moveLockedIds={moveLockedIds} canMove={canMoveComponent} constrainDelta={constrainMoveDelta} onMoveCommit={commitMoveMatrix} onMoveBlocked={() => setMessage("重合配合已锁住贴合方向，不能沿法向把面分开；可以在面上滑动，或绕法向转动")} onSelect={pickComponent} onHiddenChange={setComponentHidden} onGhostChange={setComponentGhost} onPickFace={measurePlanes ? pickMeasurePlane : pickMateFace} focusKey={chosenMate && !mateDraft ? chosenMate.id : ""} focusPoints={shownMateFocus} onCameraOrientation={onCameraOrientation} featureFocus={featureFocus} featureSource={featureSource} />}
-      <AssemblyGamepad moveMode={moveMode && !mateDraft && !busy && !measurePlanes} pickFaces={measurePlanes || mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} pickLines={measurePlanes && measurePickLines} onFit={() => setFit(f => f + 1)} onTogglePersp={() => setPersp(p => !p)} onCancel={() => { if (measurePlanes) { setMeasurePlanes(false); setMeasureItems([]); setMessage("已退出测量"); } else if (moveMode) { setMoveMode(false); setMessage("已退出移动模式"); } else if (motorMode) { exitMotorMode(); } }} onHint={setMessage} onSelect={pickComponent} onPickFace={measurePlanes ? pickMeasurePlane : pickMateFace} />
+      {root && <View root={root} fit={fit} align={viewAlign} selected={highlights} hidden={hidden} ghost={ghost} isolated={isolated} componentNames={snapshot?.components.map(c => ({ id: c.id, name: c.name })) ?? []} facePicks={measurePlanes ? measureItems.flatMap((item, slot) => item.kind === "face" ? [{ ...item.face, slot }] : []) : mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER" ? mateDraft.faces : shownMateFaces} pickFaces={measurePlanes || !!motorAxisPick || mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} pickLines={measurePlanes && measurePickLines} lineMarks={measureItems.flatMap((item, slot) => item.kind === "line" ? [{ ...item.line, slot }] : [])} moveMode={moveMode && !mateDraft && !busy && !measurePlanes} moveTargetId={moveTargetId} moveLockedIds={moveLockedIds} canMove={canMoveComponent} constrainDelta={constrainMoveDelta} onMoveCommit={commitMoveMatrix} onMoveBlocked={() => setMessage("重合配合已锁住贴合方向，不能沿法向把面分开；可以在面上滑动，或绕法向转动")} onSelect={pickComponent} onHiddenChange={setComponentHidden} onGhostChange={setComponentGhost} onPickFace={measurePlanes ? pickMeasurePlane : motorAxisPick ? pickMotorAxisFace : pickMateFace} focusKey={chosenMate && !mateDraft ? chosenMate.id : ""} focusPoints={shownMateFocus} onCameraOrientation={onCameraOrientation} featureFocus={featureFocus} featureSource={featureSource} />}
+      <AssemblyGamepad moveMode={moveMode && !mateDraft && !busy && !measurePlanes} pickFaces={measurePlanes || !!motorAxisPick || mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} pickLines={measurePlanes && measurePickLines} onFit={() => setFit(f => f + 1)} onTogglePersp={() => setPersp(p => !p)} onCancel={() => { if (measurePlanes) { setMeasurePlanes(false); setMeasureItems([]); setMessage("已退出测量"); } else if (motorAxisPick) { setMotorAxisPick(null); setMessage("已取消转轴拾取"); } else if (moveMode) { setMoveMode(false); setMessage("已退出移动模式"); } else if (motorMode) { exitMotorMode(); } }} onHint={setMessage} onSelect={pickComponent} onPickFace={measurePlanes ? pickMeasurePlane : motorAxisPick ? pickMotorAxisFace : pickMateFace} />
       <MotorSimRunner tickRef={motorTickRef} />
     </Canvas>
     <Feudal3dViewOrientation suspended={recentOpen || arrayOpen || asmShot} onPick={applyAssemblyView} />
@@ -6108,11 +6157,13 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
               <div style={{ fontSize: 10.5, color: "#334155" }}>旋转变量「{motor.name}」</div>
               <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
                 <span style={{ fontSize: 10.5 }}>轴</span>
-                <select aria-label="电机旋转轴" value={motor.axis} disabled={busy} onChange={e => { void retargetMotorAxis(motor, e.target.value as MotorAxis); }} style={{ height: 28, font: "inherit", fontSize: 11 }}>
+                <select aria-label="电机旋转轴" value={motor.axisVecSI ? "custom" : motor.axis} disabled={busy} onChange={e => { if (e.target.value !== "custom") void retargetMotorAxis(motor, e.target.value as MotorAxis); }} style={{ height: 28, font: "inherit", fontSize: 11 }}>
+                  {motor.axisVecSI ? <option value="custom">自定义</option> : null}
                   <option value="x">X</option>
                   <option value="y">Y</option>
                   <option value="z">Z</option>
                 </select>
+                <button type="button" style={compactBtn} disabled={busy} title="点选一个圆柱面（销孔/圆盘/凸台），其轴心线作为转轴、圆心作为支点——斜置关节轴也能绑" onClick={() => { setMotorAxisPick(motor.id); setMessage(`拾取转轴：点「${component.name}」或相邻件上的圆柱面（销孔/圆盘），其轴心线作转轴、圆心作支点；Esc 取消`); }}>拾取轴</button>
                 <input type="number" step="1" aria-label="电机转角" defaultValue={motor.angleDeg} key={`${motor.id}:${motor.axis}:${motor.angleDeg}`} style={{ width: 72, height: 28, font: "inherit", fontSize: 11 }} onKeyDown={e => { if (e.key === "Enter") { void setMotorAngle(motor, Number((e.target as HTMLInputElement).value)); } }} />
                 <span style={{ fontSize: 10.5 }}>°</span>
                 <button type="button" style={compactPrimaryBtn} disabled={busy} onClick={e => { const input = (e.currentTarget.parentElement?.querySelector("input[type=number]") as HTMLInputElement | null); void setMotorAngle(motor, Number(input?.value)); }}>应用角度</button>
