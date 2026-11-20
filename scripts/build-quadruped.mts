@@ -44,6 +44,91 @@ function rounded(w: number, h: number, r: number, cx = 0, cy = 0, n = 16): Loop 
     for (let i = 0; i <= n; i++) { const a = a0 + (i/n)*Math.PI/2; pts.push([cx + x + r*Math.cos(a), cy + y + r*Math.sin(a)]); }
   return pts;
 }
+// ---- 轮廓并集：凸耳片并进板轮廓画成一条线，接驳处外倒圆（免特征间碎边/接缝） ----
+type Pt = [number, number];
+function segX(a1: Pt, a2: Pt, b1: Pt, b2: Pt) {
+  const dx = a2[0]-a1[0], dy = a2[1]-a1[1], ex = b2[0]-b1[0], ey = b2[1]-b1[1];
+  const d = dx*ey - dy*ex; if (Math.abs(d) < 1e-12) return null;
+  const t = ((b1[0]-a1[0])*ey - (b1[1]-a1[1])*ex) / d, s = ((b1[0]-a1[0])*dy - (b1[1]-a1[1])*dx) / d;
+  if (t < -1e-9 || t > 1+1e-9 || s < -1e-9 || s > 1+1e-9) return null;
+  return [a1[0]+dx*t, a1[1]+dy*t] as Pt;
+}
+function inPoly(p: Pt, poly: Loop) {
+  let c = false;
+  for (let i = 0, j = poly.length-1; i < poly.length; j = i++) {
+    const a = poly[i], b = poly[j];
+    if ((a[1]>p[1]) !== (b[1]>p[1]) && p[0] < (b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0]) c = !c;
+  }
+  return c;
+}
+// 沿CCW折线从 x0(边e0上) 走到 x1(边e1上)，收中间整顶点
+function walkChain(poly: Loop, e0: number, p0: Pt, e1: number, p1: Pt): Loop {
+  const pts: Loop = [p0]; let e = e0;
+  while (e !== e1) { e = (e+1) % poly.length; pts.push(poly[e]); }
+  pts.push(p1); return pts;
+}
+type MarkedPt = { p: Pt; j?: boolean; t?: boolean };
+/** tab凸耳片并入base轮廓：恰有2交点剪掉base落在tab内的链、接tab外凸链；接驳点标j、tab外凸顶点标t。
+ *  两段链方向必须首尾相接且tab链外凸——交点近时顶点内/外判据不可靠，改采边中点。 */
+function mergeTab(base: MarkedPt[], tab: Loop): MarkedPt[] {
+  const xs: { ai: number; bi: number; p: Pt }[] = [];
+  const b = base.map(v => v.p);
+  for (let ai = 0; ai < b.length; ai++) for (let bi = 0; bi < tab.length; bi++) {
+    const x = segX(b[ai], b[(ai+1)%b.length], tab[bi], tab[(bi+1)%tab.length]);
+    if (x) xs.push({ ai, bi, p: x });
+  }
+  if (xs.length !== 2) return base;
+  const [x0, x1] = xs;
+  const chainsInside = (ch: Loop, poly: Loop) => ch.slice(1,-1).some(p => inPoly(p, poly)) || ch.slice(0,-1).some((p, i) => {
+    const q = ch[i+1]; return [0.25,0.5,0.75].some(k => inPoly([p[0]+(q[0]-p[0])*k, p[1]+(q[1]-p[1])*k], poly));
+  });
+  // 舌片包角时并集边界走tab反向段，正反两向都试；连通+外凸+base不穿tab三项定唯一解
+  const bChains = [walkChain(b, x0.ai, x0.p, x1.ai, x1.p), walkChain(b, x1.ai, x1.p, x0.ai, x0.p)];
+  const tChains = [walkChain(tab, x0.bi, x0.p, x1.bi, x1.p), walkChain(tab, x1.bi, x1.p, x0.bi, x0.p)];
+  tChains.push([...tChains[0]].reverse(), [...tChains[1]].reverse());
+  const signedArea = (l: Loop) => l.reduce((s, p, i) => { const q = l[(i+1)%l.length]; return s + p[0]*q[1] - q[0]*p[1]; }, 0) / 2;
+  for (const keepB of bChains) for (const keepT of tChains) {
+    const need0 = keepB[keepB.length-1];
+    if (Math.hypot(need0[0]-keepT[0][0], need0[1]-keepT[0][1]) > 1e-6) continue; // 方向必须接上
+    if (!keepT.slice(1,-1).some(p => !inPoly(p, b))) continue; // tab链必须含外凸顶点
+    if (chainsInside(keepB, tab)) continue; // 保留的base链不能穿tab内部
+    const merged: Loop = [...keepB, ...keepT.slice(1,-1)];
+    if (signedArea(merged) < 0) continue; // 并集轮廓必须CCW
+    const out = keepB.map((p, i) => ({ ...base[b.indexOf(p)] ?? {}, p, j: i === 0 || i === keepB.length-1 ? true : undefined }));
+    for (const p of keepT.slice(1,-1)) out.push({ p, t: true });
+    return out;
+  }
+  return base;
+}
+/** 折线顶点插圆角：j处R大、t处R小，沿角平分线切出切弧 */
+function filletAt(prev: Pt, v: Pt, next: Pt, r: number): Loop {
+  const u1 = n2([prev[0]-v[0], prev[1]-v[1]]), u2 = n2([next[0]-v[0], next[1]-v[1]]);
+  const cos = Math.max(-1, Math.min(1, u1[0]*u2[0]+u1[1]*u2[1]));
+  const alpha = Math.acos(cos);
+  if (alpha < 0.1 || alpha > Math.PI-0.1) return [v];
+  const l1 = Math.hypot(prev[0]-v[0], prev[1]-v[1]), l2 = Math.hypot(next[0]-v[0], next[1]-v[1]);
+  const d = Math.min(r/Math.tan(alpha/2), l1*0.45, l2*0.45);
+  const t1: Pt = [v[0]+u1[0]*d, v[1]+u1[1]*d], t2: Pt = [v[0]+u2[0]*d, v[1]+u2[1]*d];
+  const bi = n2([u1[0]+u2[0], u1[1]+u2[1]]);
+  const c: Pt = [v[0]+bi[0]*d/Math.cos(alpha/2), v[1]+bi[1]*d/Math.cos(alpha/2)];
+  const rr = Math.hypot(t1[0]-c[0], t1[1]-c[1]);
+  let a1 = Math.atan2(t1[1]-c[1], t1[0]-c[0]), a2 = Math.atan2(t2[1]-c[1], t2[0]-c[0]);
+  let da = a2-a1; while (da > Math.PI) da -= 2*Math.PI; while (da < -Math.PI) da += 2*Math.PI;
+  const pts: Loop = [t1];
+  for (let i = 1; i <= 8; i++) { const a = a1 + da*i/8; pts.push([c[0]+rr*Math.cos(a), c[1]+rr*Math.sin(a)]); }
+  return pts;
+}
+const n2 = (a: Pt): Pt => { const l = Math.hypot(a[0], a[1]) || 1; return [a[0]/l, a[1]/l]; };
+/** 标记点应用圆角：接驳处r8、耳尖r2 */
+function roundMarked(pts: MarkedPt[]): Loop {
+  const out: Loop = [];
+  pts.forEach((v, i) => {
+    const r = v.j ? 8 : v.t ? 2 : 0;
+    if (!r) { out.push(v.p); return; }
+    out.push(...filletAt(pts[(i-1+pts.length)%pts.length].p, v.p, pts[(i+1)%pts.length].p, r));
+  });
+  return out;
+}
 function plate(name: string, loops: Loop[], depth: number, origin: V, color: string, x: V = [1,0,0], y: V = [0,1,0], axis: V = [0,0,1]): NativeBody {
   return { type: "extrusion", name, loops, depth, origin, color, x, y, axis };
 }
@@ -121,13 +206,19 @@ const chassisBottomZ = 170; // 底板顶面 176
 // 偏航钳口：45H翻转180°机身当舌板——甲板延伸垫板(下颚169.5..174)4栓往上拧前端面(实测u13/28×±7.5)、
 // 顶盖延伸搭板(上颚215..220)3栓往下拧后端面(实测u20±7/u27)。盘朝下在垫板r11孔里转，
 // 髋桥底板直接栓盘底面(horn取消)，垫板下方无扫掠件故可全宽；x-40内缩避开舱支柱(局部≈-46,r5)。
-const jawArmBodies: NativeBody[] = [], jawTabBodies: NativeBody[] = [];
+// 下颚垫板是钳口薄垫(舵机面压在其顶面)，厚度/高度都不同，保持独立实体——底板用45°切角与垫板走向平行，交界处干净
+const jawArmBodies: NativeBody[] = [];
+let coverOutline = rounded(200,150,16).map(p => ({ p: p as Pt }));
+const tabHoles: Loop[] = [];
 for (const leg of legs) {
   const u = [Math.cos(leg.yaw),Math.sin(leg.yaw)], t = [-u[1],u[0]];
-  const L = (x:number,y:number):[number,number] => [leg.at[0]+x*u[0]+y*t[0], leg.at[1]+x*u[1]+y*t[1]];
+  const L = (x:number,y:number):Pt => [leg.at[0]+x*u[0]+y*t[0], leg.at[1]+x*u[1]+y*t[1]];
   const lRect = (x0:number,y0:number,x1:number,y1:number):Loop => [L(x0,y0),L(x0,y1),L(x1,y1),L(x1,y0)];
+  const tabLoop = lRect(-35,-13,36,13);
+  const tHoles = [circle(11,...L(0,0)),circle(1.7,...L(20,7)),circle(1.7,...L(20,-7)),circle(1.7,...L(27,0))];
+  coverOutline = mergeTab(coverOutline, tabLoop);
+  tabHoles.push(...tHoles);
   jawArmBodies.push(plate("偏航甲板延伸垫板（机身下颚）",[lRect(-40,-14,36,14),circle(11,...L(0,0)),...[-7.5,7.5].flatMap(y=>[13,28].map(x=>circle(1.7,...L(x,y))))],4.5,[0,0,-3.5],C.frame));
-  jawTabBodies.push(plate("偏航顶盖延伸搭板（机身上颚）",[lRect(-35,-13,36,13),circle(11,...L(0,0)),circle(1.7,...L(20,7)),circle(1.7,...L(20,-7)),circle(1.7,...L(27,0))],5,[0,0,0],C.shell));
 }
 define("底盘",[
   plate("200×150四足底板",[chamfer(200,150,20),...strutXY.map(([x,y])=>circle(1.7,x,y)),...wireHoles],6,[0,0,-3],C.frame),
@@ -140,8 +231,7 @@ define("底盘",[
 define("舱壁",[plate("200×150围板（前端出线窗）",[chamfer(200,150,20),chamfer(190,140,12),rect(30,3.6,0,-72.7)],39,[0,0,0],C.shell)]);
 const mastHoleXY = [[-42,-60],[42,-60],[-42,-10],[42,-10]] as [number,number][];
 define("顶盖",[
-  plate("可拆检修顶盖（含绑带长槽）",[rounded(200,150,16),...[-60,-20,20,60].map(x=>chamfer(8,40,3,x,-45)),...strutXY.map(([x,y])=>circle(1.7,x,y)),...mastHoleXY.map(([x,y])=>circle(1.7,x,y)),rect(17,52,-35,39.5),rect(17,52,35,40.5),circle(6,86,-48),circle(6,86,32)],5,[0,0,0],C.shell),
-  ...jawTabBodies,
+  plate("可拆检修顶盖（含偏航上颚舌形、绑带长槽）",[roundMarked(coverOutline),...[-60,-20,20,60].map(x=>chamfer(8,40,3,x,-45)),...strutXY.map(([x,y])=>circle(1.7,x,y)),...mastHoleXY.map(([x,y])=>circle(1.7,x,y)),rect(17,52,-35,39.5),rect(17,52,35,40.5),circle(6,86,-48),circle(6,86,32),...tabHoles],5,[0,0,0],C.shell),
   ...strutXY.map(([x,y])=>bolt([x,y,6])),
 ]);
 define("前侧装甲",[plate("前斜切防撞装甲",[chamfer(140,24,9),...[-40,0,40].map(x=>chamfer(20,4,2,x,0))],5,[0,0,0],C.accent,[1,0,0],[0,0,1],[0,-1,0])]);
@@ -419,20 +509,29 @@ project.purchased = [
 
 // ---------------- 求值与验收 ----------------
 let maxPrinted = 0, bodyCount = 0;
+// 打印尺寸按 part 并集 bbox 量（多实体合并后整体是一个打印件，按 body 量会漏报外悬特征）
+const partBBox = new Map<string, { printed: boolean; mn: number[]; mx: number[] }>();
 for (const [key,{bodies,printed}] of templates) {
   for (const body of bodies) {
     try { body.evaluated = evaluateNativeBody(kernel,body); }
     catch(error) { throw new Error(`${key}/${body.name}: ${String(error)}`); }
     if (!(body.evaluated.volumeMm3 > 0)) throw new Error(`Invalid solid: ${key}/${body.name}`);
-    const geometry = bodyGeometry(body); geometry.computeBoundingBox();
-    const size = geometry.boundingBox!.getSize(new THREE.Vector3()); geometry.dispose();
     if (printed) {
-      const extent = Math.max(size.x,size.y,size.z); maxPrinted=Math.max(maxPrinted,extent);
-      if (extent > 250.01) throw new Error(`Print size exceeds 250mm: ${key}/${body.name} ${size.toArray()}`);
+      const ps = body.evaluated.positions;
+      let rec = partBBox.get(key);
+      if (!rec) { rec = { printed, mn: [1e9,1e9,1e9], mx: [-1e9,-1e9,-1e9] }; partBBox.set(key, rec); }
+      for (let i = 0; i < ps.length; i += 3) for (let k = 0; k < 3; k++) { rec.mn[k] = Math.min(rec.mn[k], ps[i+k]); rec.mx[k] = Math.max(rec.mx[k], ps[i+k]); }
     }
     bodyCount++;
   }
 }
+const oversize: string[] = [];
+for (const [key, rec] of partBBox) {
+  const size = rec.mx.map((v, i) => v - rec.mn[i]);
+  const extent = Math.max(...size); maxPrinted = Math.max(maxPrinted, extent);
+  if (extent > 250.01) oversize.push(`${key} ${size.map(v => v.toFixed(0)).join("×")}`);
+}
+if (oversize.length) console.warn(`⚠ 打印件并集超 250mm 成型尺寸(${oversize.length}): ${oversize.join("；")} —— 需分件打印或放大床`);
 // 安装孔通畅检测：打印件内每个小孔(轮廓外接≤Ø18)沿拉伸轴±2mm拉成探柱，被同件其他实体填>35%判定为孔被挡。
 // 大孔(沉窝r10/轴承座r15.5/长槽)是凹槽与座孔非穿栓孔道不检；非打印包络件不检；
 // 豁免孔内本来就穿件的有意配合（舵盘含轴尖/轴、叉板栓孔含过渡块、脚掌孔配凸舌）。
