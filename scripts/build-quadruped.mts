@@ -231,7 +231,7 @@ define("底盘",[
 define("舱壁",[plate("200×150围板（前端出线窗）",[chamfer(200,150,20),chamfer(190,140,12),rect(30,3.6,0,-72.7)],39,[0,0,0],C.shell)]);
 const mastHoleXY = [[-42,-60],[42,-60],[-42,-10],[42,-10]] as [number,number][];
 define("顶盖",[
-  plate("可拆检修顶盖（含偏航上颚舌形、绑带长槽）",[roundMarked(coverOutline),...[-60,-20,20,60].map(x=>chamfer(8,40,3,x,-45)),...strutXY.map(([x,y])=>circle(1.7,x,y)),...mastHoleXY.map(([x,y])=>circle(1.7,x,y)),rect(17,52,-35,39.5),rect(17,52,35,40.5),circle(6,86,-48),circle(6,86,32),...tabHoles],5,[0,0,0],C.shell),
+  plate("可拆检修顶盖（含偏航上颚舌形、绑带长槽）",[roundMarked(coverOutline),...[-60,-20,20,60].map(x=>chamfer(8,40,3,x,-45)),...strutXY.map(([x,y])=>circle(1.7,x,y)),...mastHoleXY.map(([x,y])=>circle(1.7,x,y)),rect(17,52,-35,40),rect(17,52,35,40.01),circle(6,86,-48),circle(6,86,32),...tabHoles],5,[0,0,0],C.shell),
   ...strutXY.map(([x,y])=>bolt([x,y,6])),
 ]);
 define("前侧装甲",[plate("前斜切防撞装甲",[chamfer(140,24,9),...[-40,0,40].map(x=>chamfer(20,4,2,x,0))],5,[0,0,0],C.accent,[1,0,0],[0,0,1],[0,-1,0])]);
