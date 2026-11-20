@@ -94,39 +94,71 @@ function mergeTab(base: MarkedPt[], tab: Loop): MarkedPt[] {
     if (chainsInside(keepB, tab)) continue; // 保留的base链不能穿tab内部
     const merged: Loop = [...keepB, ...keepT.slice(1,-1)];
     if (signedArea(merged) < 0) continue; // 并集轮廓必须CCW
-    const out = keepB.map((p, i) => ({ ...base[b.indexOf(p)] ?? {}, p, j: i === 0 || i === keepB.length-1 ? true : undefined }));
+    const out = keepB.map((p, i) => {
+      const m: MarkedPt = { ...(base[b.indexOf(p)] ?? {}), p };
+      if (i === 0 || i === keepB.length-1) m.j = true; // 非端点不写j，保留既有标记
+      return m;
+    });
     for (const p of keepT.slice(1,-1)) out.push({ p, t: true });
     return out;
   }
   return base;
 }
-/** 折线顶点插圆角：j处R大、t处R小，沿角平分线切出切弧 */
-function filletAt(prev: Pt, v: Pt, next: Pt, r: number): Loop {
-  const u1 = n2([prev[0]-v[0], prev[1]-v[1]]), u2 = n2([next[0]-v[0], next[1]-v[1]]);
-  const cos = Math.max(-1, Math.min(1, u1[0]*u2[0]+u1[1]*u2[1]));
-  const alpha = Math.acos(cos);
-  if (alpha < 0.1 || alpha > Math.PI-0.1) return [v];
-  const l1 = Math.hypot(prev[0]-v[0], prev[1]-v[1]), l2 = Math.hypot(next[0]-v[0], next[1]-v[1]);
-  const d = Math.min(r/Math.tan(alpha/2), l1*0.45, l2*0.45);
-  const t1: Pt = [v[0]+u1[0]*d, v[1]+u1[1]*d], t2: Pt = [v[0]+u2[0]*d, v[1]+u2[1]*d];
+/** 折线顶点插圆角：切点沿折线回走/前走 d 距离（跨过微段顶点，不受紧邻采样点限位） */
+const n2 = (a: Pt): Pt => { const l = Math.hypot(a[0], a[1]) || 1; return [a[0]/l, a[1]/l]; };
+/** 从折线 i 点沿 dir=-1/+1 走 dist 距离，返回落点与消耗顶点数 */
+function walkDist(b: Loop, i: number, dir: 1 | -1, dist: number): { p: Pt; consumed: number } {
+  let cur = b[i], idx = i, left = dist, consumed = 0;
+  for (let guard = 0; guard < b.length; guard++) {
+    const ni = (idx + dir + b.length) % b.length;
+    const seg = Math.hypot(b[ni][0]-cur[0], b[ni][1]-cur[1]);
+    consumed++;
+    if (seg >= left) { const k = left/seg; return { p: [cur[0]+(b[ni][0]-cur[0])*k, cur[1]+(b[ni][1]-cur[1])*k], consumed }; }
+    left -= seg; cur = b[ni]; idx = ni;
+  }
+  return { p: cur, consumed };
+}
+function filletAt(b: Loop, i: number, r: number): { arc: Loop; backN: number; nextI: number } | null {
+  const v = b[i], n = b.length;
+  let ib = (i - 1 + n) % n, inx = (i + 1) % n, guard = 0;
+  while (ib !== i && Math.hypot(b[ib][0]-v[0], b[ib][1]-v[1]) < 1e-6 && guard++ < n) ib = (ib - 1 + n) % n;
+  guard = 0;
+  while (inx !== i && Math.hypot(b[inx][0]-v[0], b[inx][1]-v[1]) < 1e-6 && guard++ < n) inx = (inx + 1) % n;
+  if (ib === i || inx === i) return null;
+  const u1 = n2([b[ib][0]-v[0], b[ib][1]-v[1]]), u2 = n2([b[inx][0]-v[0], b[inx][1]-v[1]]);
+  const alpha = Math.acos(Math.max(-1, Math.min(1, u1[0]*u2[0]+u1[1]*u2[1])));
+  if (alpha < 0.1 || alpha > Math.PI-0.1) return null;
+  const d = Math.min(r/Math.tan(alpha/2), 12);
+  const back = walkDist(b, i, -1, d), fwd = walkDist(b, i, 1, d);
+  const t1 = back.p, t2 = fwd.p;
   const bi = n2([u1[0]+u2[0], u1[1]+u2[1]]);
   const c: Pt = [v[0]+bi[0]*d/Math.cos(alpha/2), v[1]+bi[1]*d/Math.cos(alpha/2)];
   const rr = Math.hypot(t1[0]-c[0], t1[1]-c[1]);
-  let a1 = Math.atan2(t1[1]-c[1], t1[0]-c[0]), a2 = Math.atan2(t2[1]-c[1], t2[0]-c[0]);
+  const a1 = Math.atan2(t1[1]-c[1], t1[0]-c[0]), a2 = Math.atan2(t2[1]-c[1], t2[0]-c[0]);
   let da = a2-a1; while (da > Math.PI) da -= 2*Math.PI; while (da < -Math.PI) da += 2*Math.PI;
-  const pts: Loop = [t1];
-  for (let i = 1; i <= 8; i++) { const a = a1 + da*i/8; pts.push([c[0]+rr*Math.cos(a), c[1]+rr*Math.sin(a)]); }
-  return pts;
+  const arc: Loop = [t1];
+  for (let k = 1; k <= 8; k++) { const a = a1 + da*k/8; arc.push([c[0]+rr*Math.cos(a), c[1]+rr*Math.sin(a)]); }
+  return { arc, backN: back.consumed, nextI: i + fwd.consumed };
 }
-const n2 = (a: Pt): Pt => { const l = Math.hypot(a[0], a[1]) || 1; return [a[0]/l, a[1]/l]; };
-/** 标记点应用圆角：接驳处r8、耳尖r2 */
+/** 标记点应用圆角：接驳处R8、耳尖R2；切点回走时吞掉中间微段顶点（跨数组首尾用跳过集处理） */
 function roundMarked(pts: MarkedPt[]): Loop {
+  const b = pts.map(q => q.p), n = pts.length;
+  const arcs = new Map<number, Loop>(), skip = new Set<number>();
+  for (let i = 0; i < n; i++) {
+    const r = pts[i].j ? 8 : pts[i].t ? 2 : 0;
+    if (!r) continue;
+    const f = filletAt(b, i, r);
+    if (!f) continue;
+    arcs.set(i, f.arc);
+    for (let k = 1; k < f.backN; k++) skip.add((i - k + n) % n); // 回走吞掉的顶点
+    for (let k = 1; k < f.nextI - i; k++) skip.add((i + k) % n); // 前走吞掉的顶点
+  }
   const out: Loop = [];
-  pts.forEach((v, i) => {
-    const r = v.j ? 8 : v.t ? 2 : 0;
-    if (!r) { out.push(v.p); return; }
-    out.push(...filletAt(pts[(i-1+pts.length)%pts.length].p, v.p, pts[(i+1)%pts.length].p, r));
-  });
+  for (let i = 0; i < n; i++) {
+    const arc = arcs.get(i);
+    if (arc) out.push(...arc);
+    else if (!skip.has(i)) out.push(b[i]);
+  }
   return out;
 }
 function plate(name: string, loops: Loop[], depth: number, origin: V, color: string, x: V = [1,0,0], y: V = [0,1,0], axis: V = [0,0,1]): NativeBody {
@@ -214,11 +246,11 @@ for (const leg of legs) {
   const u = [Math.cos(leg.yaw),Math.sin(leg.yaw)], t = [-u[1],u[0]];
   const L = (x:number,y:number):Pt => [leg.at[0]+x*u[0]+y*t[0], leg.at[1]+x*u[1]+y*t[1]];
   const lRect = (x0:number,y0:number,x1:number,y1:number):Loop => [L(x0,y0),L(x0,y1),L(x1,y1),L(x1,y0)];
-  const tabLoop = lRect(-35,-13,36,13);
+  const tabLoop = lRect(-45,-13,36,13); // 内端深入板内，交点全落长边，接驳干净无尖楔
   const tHoles = [circle(11,...L(0,0)),circle(1.7,...L(20,7)),circle(1.7,...L(20,-7)),circle(1.7,...L(27,0))];
   coverOutline = mergeTab(coverOutline, tabLoop);
   tabHoles.push(...tHoles);
-  jawArmBodies.push(plate("偏航甲板延伸垫板（机身下颚）",[lRect(-40,-14,36,14),circle(11,...L(0,0)),...[-7.5,7.5].flatMap(y=>[13,28].map(x=>circle(1.7,...L(x,y))))],4.5,[0,0,-3.5],C.frame));
+  jawArmBodies.push(plate("偏航甲板延伸垫板（机身下颚）",[lRect(-45,-14,36,14),circle(11,...L(0,0)),...[-7.5,7.5].flatMap(y=>[13,28].map(x=>circle(1.7,...L(x,y))))],4.5,[0,0,-3.5],C.frame));
 }
 define("底盘",[
   plate("200×150四足底板",[chamfer(200,150,20),...strutXY.map(([x,y])=>circle(1.7,x,y)),...wireHoles],6,[0,0,-3],C.frame),
