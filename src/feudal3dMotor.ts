@@ -69,7 +69,7 @@ export function defaultMotorAxis(snapshot: HingeAssembly, componentId: string): 
 export function motorWorldMatrix(motor: Pick<AssemblyMotor, "axis" | "axisVecSI" | "pivotSI" | "baseTransformSI">, angleDeg: number): THREE.Matrix4 {
   const base = worldMatrix(motor.baseTransformSI);
   const origin = motor.pivotSI && motor.pivotSI.length >= 3
-    ? new THREE.Vector3(motor.pivotSI[0], motor.pivotSI[1], motor.pivotSI[2])
+    ? new THREE.Vector3(motor.pivotSI[0] * 1000, motor.pivotSI[1] * 1000, motor.pivotSI[2] * 1000) // pivotSI 存米、矩阵算毫米
     : new THREE.Vector3().setFromMatrixPosition(base);
   const rotation = new THREE.Matrix4().makeRotationAxis(motorAxisVector(motor), (angleDeg * Math.PI) / 180);
   const spin = new THREE.Matrix4()

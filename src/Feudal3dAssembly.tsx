@@ -4037,14 +4037,23 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     const results = await Promise.all(truth.motors.map(async m => {
       const comp = actives.find(c => c.id === m.componentId);
       const movingIds = new Set([m.componentId, ...(m.componentIds ?? [])]);
-      const moving = actives.filter(c => movingIds.has(c.id) && !c.fixed).flatMap(c => meshesBy.get(c.id) ?? []);
+      // 随动件各按自身 transformSI 放世界系（各件局部系不同，不能共用 baseMatrix）；
+      // baseMatrix 用单位阵，rotAt 只做绕支点纯增量旋转。
+      const moving = actives.filter(c => movingIds.has(c.id) && !c.fixed).flatMap(c => {
+        const wm = worldMatrix(c.transformSI);
+        return (meshesBy.get(c.id) ?? []).map(mesh => {
+          const v = new THREE.Vector3(), pos: number[] = [];
+          for (let i = 0; i < mesh.positions.length; i += 3) { v.set(mesh.positions[i], mesh.positions[i + 1], mesh.positions[i + 2]).applyMatrix4(wm); pos.push(v.x, v.y, v.z); }
+          return { positions: pos, indices: mesh.indices };
+        });
+      });
       if (!moving.length) return [m.id, undefined] as const;
       const statics = actives.filter(c => !movingIds.has(c.id) && !ruled(m.componentId, c.id))
         .flatMap(c => (meshesBy.get(c.id) ?? []).map(mesh => ({ name: c.name, positions: mesh.positions, indices: mesh.indices, matrix: worldMatrix(c.transformSI).elements.slice() })));
       const base = worldMatrix(m.baseTransformSI);
-      const pivot = m.pivotSI ? new THREE.Vector3(m.pivotSI[0], m.pivotSI[1], m.pivotSI[2]) : new THREE.Vector3().setFromMatrixPosition(base);
+      const pivot = m.pivotSI ? new THREE.Vector3(m.pivotSI[0] * 1000, m.pivotSI[1] * 1000, m.pivotSI[2] * 1000) : new THREE.Vector3().setFromMatrixPosition(base); // pivotSI 存米、扫掠算毫米
       try {
-        const result = await solidClient.current.travelRange({ moving, statics, baseMatrix: base.elements.slice(), axis: motorAxisVector(m).toArray() as [number, number, number], pivot: [pivot.x, pivot.y, pivot.z], maxDeg: 180 });
+        const result = await solidClient.current.travelRange({ moving, statics, baseMatrix: new THREE.Matrix4().identity().elements.slice(), axis: motorAxisVector(m).toArray() as [number, number, number], pivot: [pivot.x, pivot.y, pivot.z], maxDeg: 180 });
         return [m.id, result] as const;
       } catch { return [m.id, undefined] as const; }
     }));
