@@ -12,15 +12,15 @@ const R = D / 2, SEG = 24;
 // 沿 X 轴：左端锥 (0,0)→(CL,R)，柱身 CL..L-CL，右端锥 (L-CL,R)→(L,0)
 const prof: [number, number][] = [[0, 0.3], [CL, R], [L - CL, R], [L, 0.3]];
 const pos: number[] = [], idx: number[] = [];
-const ring = (i: number) => prof.map(([x, r], j) => {
+const ring = (x: number, r: number) => {
   const vi = pos.length / 3;
   for (let s = 0; s < SEG; s++) {
     const a = (s / SEG) * Math.PI * 2;
     pos.push(x, r * Math.cos(a), r * Math.sin(a));
   }
   return vi;
-});
-const rings = prof.map((_, i) => ring(i));
+};
+const rings = prof.map(([x, r]) => ring(x, r));
 for (let i = 0; i < rings.length - 1; i++) {
   for (let s = 0; s < SEG; s++) {
     const a = rings[i] + s, b = rings[i] + ((s + 1) % SEG);

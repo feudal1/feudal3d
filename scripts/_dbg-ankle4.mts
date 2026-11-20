@@ -1,0 +1,12 @@
+﻿import * as THREE from "three";
+import fs from "node:fs/promises";
+import { worldMatrix } from "../src/feudal3dNative.ts";
+const j = JSON.parse(await fs.readFile("E:/code/feudal3d/examples/quadruped/quadruped.f3d.json","utf8"));
+const tibia = j.components.find(c=>c.id==="左前胫节");
+const foot = j.components.find(c=>c.id==="左前TPU脚掌");
+const grp = j.components.find(c=>c.id===tibia.parentId);
+const gm = worldMatrix(grp.transformSI);
+const mt = gm.clone().multiply(worldMatrix(tibia.transformSI));
+const mf = gm.clone().multiply(worldMatrix(foot.transformSI));
+const toFoot = mf.clone().invert().multiply(mt);
+for (const p of [[218,0,1],[214,0,-6]]) console.log("tibia",JSON.stringify(p),"-> foot",new THREE.Vector3(...p).applyMatrix4(toFoot).toArray().map(x=>+x.toFixed(2)));
