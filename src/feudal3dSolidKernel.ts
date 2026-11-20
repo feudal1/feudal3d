@@ -142,6 +142,59 @@ export function checkInterferences(kernel:ManifoldToplevel, meshes:InterferenceM
   return {pairs,uncheckable};
 }
 
+export type HoleBlockageHit = { bodyIndex:number; bodyName:string; loopIndex:number; blockerIndex:number; blockerName:string; volumeMm3:number; fillPct:number };
+
+/** 安装孔通畅检测：每个拉伸体的小孔（外接≤Ø18、非「已填回」）沿轴 ±2mm 拉成探柱，
+ * 被同件任一实体（含自身后续特征）填 >35% 孔道容积即判为被挡。大孔是沉窝/座孔/槽不检。 */
+export function checkHoleBlockage(kernel:ManifoldToplevel,bodies:NativeBody[]):HoleBlockageHit[]{
+  const toManifold=(positions:number[],indices:number[])=>{
+    const mesh=new kernel.Mesh({numProp:3,vertProperties:new Float32Array(positions),triVerts:new Uint32Array(indices),tolerance:.00001});
+    mesh.merge();
+    const m=new kernel.Manifold(mesh);
+    if(m.status()!=="NoError"||m.volume()<=0){m.delete();return undefined;}
+    return m;
+  };
+  const solids:(Manifold|undefined)[]=bodies.map(b=>{
+    try{
+      const ev=b.evaluated??evaluateNativeBody(kernel,b);
+      return toManifold(ev.positions,ev.indices);
+    }catch{return undefined;}
+  });
+  const hits:HoleBlockageHit[]=[];
+  try{
+    bodies.forEach((body,bi)=>{
+      if(body.type!=="extrusion"||!body.loops||body.loops.length<2||!body.axis||body.depth==null)return;
+      const ax=new THREE.Vector3().fromArray(body.axis);
+      if(ax.lengthSq()<1e-12)return;
+      ax.normalize();
+      for(let li=1;li<body.loops.length;li++){
+        if(body.suppressedLoops?.includes(li))continue;
+        const lp=body.loops[li];
+        if(!lp||lp.length<3)continue;
+        const xs=lp.map(p=>p[0]),ys=lp.map(p=>p[1]);
+        if(Math.max(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys))>18)continue;
+        const probe:NativeBody={type:"extrusion",name:"孔道探柱",origin:[body.origin[0]-ax.x*2,body.origin[1]-ax.y*2,body.origin[2]-ax.z*2],x:[...body.x],y:[...body.y],axis:[...body.axis],depth:body.depth+4,loops:[lp.map(p=>[...p])]};
+        const g=bodyGeometry(probe,true);
+        let pm:Manifold|undefined;
+        try{pm=toManifold(Array.from(g.getAttribute("position").array),Array.from(g.index?g.index.array:Uint32Array.from({length:g.getAttribute("position").count},(_,i)=>i)));}finally{g.dispose();}
+        if(!pm)continue;
+        try{
+          const pv=pm.volume();
+          solids.forEach((s,si)=>{
+            if(!s)return;
+            const o=pm.intersect(s);
+            try{
+              const v=o.status()==="NoError"?o.volume():0;
+              if(v>Math.max(.05,.35*pv))hits.push({bodyIndex:bi,bodyName:body.name,loopIndex:li,blockerIndex:si,blockerName:bodies[si].name,volumeMm3:v,fillPct:100*v/pv});
+            }finally{o.delete();}
+          });
+        }finally{pm.delete();}
+      }
+    });
+  }finally{for(const s of solids)s?.delete();}
+  return hits;
+}
+
 export type TravelStaticMesh = { name:string; positions:number[]; indices:number[]; matrix:number[] };
 export type TravelRangeRequest = {
   /** 运动件各 body 的零件本地网格（角度 0 的世界姿态由 baseMatrix 给出） */

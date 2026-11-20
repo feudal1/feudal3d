@@ -87,7 +87,7 @@ export type NativePartActions = {
 };
 
 export default function Feudal3dNativePartEditor({part,engine,onClose,mode,tool,sprocketTeeth,moveMode,hasSelection,selectedGhost,ghostCount,solidSizes,actionsRef,onSnap,partSync=0}:{mode:Feudal3dMode;part:Feudal3dPartHandoff;engine:Feudal3dEngine;onClose:()=>void;tool:Feudal3dTool;sprocketTeeth:number;moveMode:boolean;hasSelection:boolean;selectedGhost:boolean;ghostCount:number;solidSizes:Feudal3dSolidSize[];actionsRef:MutableRefObject<NativePartActions|null>;onSnap:(snap:NativePartSnap|null)=>void;partSync?:number}){
-  const [bodies,setBodies]=useState(part.nativeBodies!),[bodiesReady,setBodiesReady]=useState(false),[_pick,setPick]=useState<Feudal3dBodyPick|null>(null),[busy,setBusy]=useState(true),[message,setMessage]=useState("正在准备零件模型…"),[selected,setSelected]=useState(""),[nameCopied,setNameCopied]=useState(false);
+  const [bodies,setBodies]=useState(part.nativeBodies!),[bodiesReady,setBodiesReady]=useState(false),[_pick,setPick]=useState<Feudal3dBodyPick|null>(null),[busy,setBusy]=useState(true),[message,setMessage]=useState("正在准备零件模型…"),[selected,setSelected]=useState(""),[nameCopied,setNameCopied]=useState(false),[holeWarn,setHoleWarn]=useState("");
   const history=useRef<{undo:NativeBody[][];redo:NativeBody[][]}>({undo:[],redo:[]}),client=useRef(new Feudal3dSolidClient()),lock=useRef(false),alive=useRef(true),prevCount=useRef(-1),dirty=useRef(false),pendingRemote=useRef(false);
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;client.current.dispose();engine.setNativeCommit(null);engine.hideNativeBodies();};},[engine]);
   // Ctrl+Z 撤销、Ctrl+Y / Ctrl+Shift+Z 重做（输入框内交给原生撤销；草图模式由引擎的草图撤销接管）
@@ -117,6 +117,16 @@ export default function Feudal3dNativePartEditor({part,engine,onClose,mode,tool,
     return()=>{go=false;};
   },[part.partKey]);
   useEffect(()=>{if(!bodiesReady)return;engine.showNativeBodies(bodies,setPick,prevCount.current<=0);prevCount.current=bodies.length;},[bodies,bodiesReady,engine]);
+  // 安装孔通畅检测：孔道被同件实体填堵 >35% 时在状态栏告警（画图时即时发现，不用等装配检查）
+  useEffect(()=>{
+    if(!bodiesReady)return;
+    let stale=false;
+    void client.current.checkHoles(bodies).then(hits=>{
+      if(stale||!alive.current)return;
+      setHoleWarn(hits.length?`⚠ 安装孔道被挡 ${hits.length} 处：`+hits.slice(0,5).map(h=>`${h.bodyName||`实体${h.bodyIndex+1}`} 孔#${h.loopIndex} 被「${h.blockerName||`实体${h.blockerIndex+1}`}」填 ${Math.round(h.fillPct)}%`).join("；")+(hits.length>5?` 等${hits.length}处`:""):"");
+    }).catch(()=>{if(!stale&&alive.current)setHoleWarn("");});
+    return()=>{stale=true;};
+  },[bodies,bodiesReady]);
   async function change(index:number,mutate:(b:NativeBody)=>void){
     if(lock.current)return;lock.current=true;setBusy(true);
     try{const next=bodies.map(copyNativeBody);mutate(next[index]);delete next[index].evaluated;if(next[index].operations?.length)next[index].evaluated=await client.current.evaluate(next[index]);const g=bodyGeometry(next[index]);g.dispose();if(!alive.current)return;history.current.undo.push(bodies);if(history.current.undo.length>10)history.current.undo.shift();history.current.redo=[];dirty.current=true;setBodies(next);setPick(null);setMessage("修改尚未保存到项目");}
@@ -353,7 +363,7 @@ export default function Feudal3dNativePartEditor({part,engine,onClose,mode,tool,
     cancelCalc: () => client.current.dispose(),
   };
   const snapKey = JSON.stringify({
-    message, busy, blocked, selected,
+    message: [message, holeWarn].filter(Boolean).join("\n"), busy, blocked, selected,
     canUndo: history.current.undo.length > 0,
     canRedo: history.current.redo.length > 0,
     nodes: nodes.map(n => {
