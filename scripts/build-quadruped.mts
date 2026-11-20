@@ -203,8 +203,9 @@ define("髋桥",[
   // 凸台双臂：+t 到 36.5（大腿内宽 37.5、85H 机身 ±24.5 之间通道）、-t 到 -32.5（大腿板外面-32）；
   // 双侧立柱垂到横梁挂回桥底：+t 柱 t25.5..36.5（大腿/85H 间通道），
   // -t 柱 t-25.5..-15（大腿内面-26 与 45H 插头-14.5 之间；垫板 t±14 外、插头缝 0.5）——都在大腿板间净空，不扫掠。
-  // 加强：托轨拉到全高z-3..44当连续侧肋（t46.5+/-32.5- 不碰大腿板带）；耳板8→10向外加厚（内面47/-32.5不动）。
-  ...[-35.5,49.5].map(y=>block("髋桥外侧托轨",[56,6,47],[43,y,20.5],C.accent,1)),
+  // 加强：托轨全高侧肋改「带栓孔墙板」——沿t拉伸的墙板在(60,34)开r7.5孔与耳板栓孔同位，
+  // 不挡髋栓穿道（原实心块把耳板内面孔口糊死）。
+  ...[46.5,-38.5].map(y=>plate("髋桥外侧托轨（让栓孔）",[chamfer(56,47,3,43,20.5),circle(7.5,60,34)],6,[0,y,0],C.accent,[1,0,0],[0,0,1],[0,1,0])),
   ...[57,-32.5].map(y=>plate("髋关节双侧耳板",[chamfer(24,47,6,58,20.5),circle(7.5,60,34)],10,[0,y,0],C.frame,[1,0,0],[0,0,1],[0,-1,0])),
   plate("髋桥凸台（栓后盘·上下锁）",[[[-14,-32.5],[15,-32.5],[15,36.5],[-14,36.5]],circle(5,0,0),...[0,1,2,3,4,5,6,7].map(i=>circle(1.7,7*Math.cos(i*Math.PI/4),7*Math.sin(i*Math.PI/4)))],5,[0,0,55],C.accent),
   block("髋桥上下锁立柱",[10,11,54],[10,31,29],C.accent,1),
@@ -401,6 +402,39 @@ for (const [key,{bodies,printed}] of templates) {
     bodyCount++;
   }
 }
+// 安装孔通畅检测：打印件内每个小孔(轮廓外接≤Ø18)沿拉伸轴±2mm拉成探柱，被同件其他实体填>35%判定为孔被挡。
+// 大孔(沉窝r10/轴承座r15.5/长槽)是凹槽与座孔非穿栓孔道不检；非打印包络件不检；
+// 豁免孔内本来就穿件的有意配合（舵盘含轴尖/轴、叉板栓孔含过渡块、脚掌孔配凸舌）。
+const holeBlocked: string[] = [];
+const holeBlockExempt = (blocker: string) => /轴尖|输出轴占位|后轴占位|叉板过渡|脚踝座\+凸舌/.test(blocker);
+const manifoldOf = (b: { evaluated?: { positions: number[]; indices: number[] } }) => {
+  const mesh = new kernel.Mesh({ numProp: 3, vertProperties: new Float32Array(b.evaluated!.positions), triVerts: new Uint32Array(b.evaluated!.indices), tolerance: .00001 });
+  mesh.merge(); return new kernel.Manifold(mesh);
+};
+for (const [key,{bodies,printed}] of templates) {
+  if (!printed) continue;
+  const solids = bodies.map(b => b.evaluated ? manifoldOf(b) : null);
+  bodies.forEach((body, bi) => {
+    if (body.type !== "extrusion" || !body.loops || body.loops.length < 2 || !body.axis || body.depth == null) return;
+    const ax = new THREE.Vector3(...body.axis).normalize();
+    for (let li = 1; li < body.loops.length; li++) {
+      if ((body as { suppressedLoops?: number[] }).suppressedLoops?.includes(li)) continue;
+      const lp = body.loops[li], xs = lp.map(p => p[0]), ys = lp.map(p => p[1]);
+      if (Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) > 18) continue;
+      const probe: NativeBody = { ...body, loops: [lp], depth: body.depth + 4, origin: [body.origin[0] - ax.x * 2, body.origin[1] - ax.y * 2, body.origin[2] - ax.z * 2] };
+      const pm = manifoldOf({ evaluated: evaluateNativeBody(kernel, probe) });
+      const pv = pm.volume();
+      solids.forEach((s, si) => {
+        if (si === bi || !s || holeBlockExempt(bodies[si].name)) return;
+        const hit = pm.intersect(s), v = hit.status() === "NoError" ? hit.volume() : 0; hit.delete();
+        if (v > Math.max(.05, .35 * pv)) holeBlocked.push(`${key}/${body.name} 孔#${li} × ${bodies[si].name}：堵 ${v.toFixed(1)}mm³(占孔道 ${(100 * v / pv).toFixed(0)}%)`);
+      });
+      pm.delete();
+    }
+  });
+  solids.forEach(s => s?.delete());
+}
+if (holeBlocked.length) throw new Error(`安装孔被遮挡 ${holeBlocked.length} 处：\n  ${holeBlocked.join("\n  ")}`);
 const bounds = new THREE.Box3();
 for(const c of project.components.filter(c=>!c.assembly)) {
   const bodies=project.parts[`${c.path}|${c.configuration}`].nativeBodies!;
