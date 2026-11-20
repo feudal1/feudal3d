@@ -323,6 +323,15 @@ for (const leg of legs) {
   define(wireKey,[cable("关节总线保护线束",[[40,wy,-42],[45,wy,-10],[65,wy,8],[100,wy,18+rise*.2],[60+run*.65,wy,rise*.65+23],[60+run-10,wy,rise+18],[60+run+8,wy,rise],[60+run+8,wy,rise-10]],2.2,C.dark),
     cable("总线识别线",[[67,wy,29],[100,wy,32+rise*.2],[60+run*.65,wy,rise*.65+23],[60+run-12,wy,rise+18]],.8,C.accent)],false);
   instance(wireKey,`${leg.id}关节总线线束`,p(0,hipZ),leg.yaw,`${leg.id}腿总成`);
+  // 动作：髋俯仰电机——支点=髋点(大腿件局部原点即hip)，轴=髋轴(大腿局部+y即t)。
+  // 输出轴两端锚死在桥上不动，随动=85H机身+大腿+小腿+脚掌+线束整条远端链（实测行程-29.6°~+125.2°撞横梁）。
+  const thigh = project.components.find(c=>c.id===`${leg.id}镂空大腿`)!;
+  project.motors!.push({
+    id:`motor-${leg.id}hip`, name:`${leg.id}髋俯仰`, componentId:`${leg.id}镂空大腿`,
+    componentIds:[`${leg.id}髋俯仰舵机（HTD-85H）`,`${leg.id}膝俯仰舵机（HTD-85H）`,`${leg.id}小腿`,`${leg.id}脚掌`,`${leg.id}关节总线线束`],
+    axis:"x", axisVecSI:[t[0],t[1],t[2]], pivotSI:[hip[0]/1000,hip[1]/1000,hip[2]/1000],
+    angleDeg:0, speedDegPerSec:45, baseTransformSI:[...(thigh.transformSI??[])],
+  });
 }
 
 // ---------------- 舱内电子 ----------------

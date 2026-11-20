@@ -3486,6 +3486,14 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const motorTickRef = useRef<(dt: number) => void>(() => {});
   /** 正在拾取转轴的电机 id：拾取态下面拾取打开，点圆柱面取其轴心线 */
   const [motorAxisPick, setMotorAxisPick] = useState<string | null>(null);
+  /** 动作栏/仿真里当前在动的电机集合；空集=全部 */
+  const [motorRunSet, setMotorRunSet] = useState<ReadonlySet<string>>(new Set());
+  const motorRunRef = useRef<Set<string>>(new Set());
+  function setMotorRuns(ids: Iterable<string>) {
+    const next = new Set(ids);
+    motorRunRef.current = next;
+    setMotorRunSet(next);
+  }
   const [recentOpen, setRecentOpen] = useState(initialRecentOpen);
   const [purchasedOpen, setPurchasedOpen] = useState(initialPurchasedOpen);
   const purchasedDirty = useRef(false);
@@ -4052,11 +4060,12 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     }
     setMessage(notes.length ? `碰撞行程实测：${notes.join("，")}` : "碰撞检测已开，但没有可测量的闭合实体，电机自由转");
   }
-  function startMotorSim() {
+  function startMotorSim(ids?: Iterable<string>) {
     if (motorPlayingRef.current) return;
     motorOffsets.current.clear();
     motorDirections.current.clear();
     motorStalled.current.clear();
+    setMotorRuns(ids ?? (snapshotRef.current?.motors ?? []).map(m => m.id));
     motorPlayingRef.current = true;
     setMotorPlaying(true);
     if (motorCollide) void measureMotorRanges();
@@ -4069,9 +4078,24 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     motorOffsets.current.clear();
     motorDirections.current.clear();
     motorStalled.current.clear();
+    setMotorRuns([]);
     const cur = snapshotRef.current;
     if (cur) syncExistingSceneTransforms(cur);
     setMessage("仿真已停止，零件回到原姿态");
+  }
+  /** 动作栏按钮：没在放就单播这个动作；在放时点同钮暂停，点别的切换播放对象 */
+  function toggleMotorRun(m: AssemblyMotor) {
+    if (!motorPlayingRef.current) { startMotorSim([m.id]); return; }
+    if (motorRunRef.current.has(m.id)) {
+      const next = new Set(motorRunRef.current);
+      next.delete(m.id);
+      motorOffsets.current.delete(m.id);
+      motorDirections.current.delete(m.id);
+      if (!next.size) { stopMotorSim(); return; }
+      setMotorRuns(next);
+      return;
+    }
+    setMotorRuns([m.id]);
   }
   /** 每帧推进各旋转变量：从真值快照算绝对目标角（含铰链四杆求解），只写场景节点不写快照 */
   function motorTick(dt: number) {
@@ -4081,6 +4105,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     const step = Math.min(dt, 0.1);
     let sim: AssemblySnapshot = truth;
     for (const m of truth.motors) {
+      if (motorRunRef.current.size && !motorRunRef.current.has(m.id)) continue;
       const speed = m.speedDegPerSec ?? 60;
       if (!speed) continue;
       const dir = motorDirections.current.get(m.id) ?? 1;
@@ -5747,6 +5772,16 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       <AssemblyGamepad moveMode={moveMode && !mateDraft && !busy && !measurePlanes} pickFaces={measurePlanes || !!motorAxisPick || mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} pickLines={measurePlanes && measurePickLines} onFit={() => setFit(f => f + 1)} onTogglePersp={() => setPersp(p => !p)} onCancel={() => { if (measurePlanes) { setMeasurePlanes(false); setMeasureItems([]); setMessage("已退出测量"); } else if (motorAxisPick) { setMotorAxisPick(null); setMessage("已取消转轴拾取"); } else if (moveMode) { setMoveMode(false); setMessage("已退出移动模式"); } else if (motorMode) { exitMotorMode(); } }} onHint={setMessage} onSelect={pickComponent} onPickFace={measurePlanes ? pickMeasurePlane : motorAxisPick ? pickMotorAxisFace : pickMateFace} />
       <MotorSimRunner tickRef={motorTickRef} />
     </Canvas>
+    {/* 动作栏：有旋转变量就常驻，点动作名即播——撞限位自动回摆成往复动作；再点停止或切别的动作 */}
+    {(snapshot?.motors?.length ?? 0) ? <div style={{ position: "absolute", left: "50%", bottom: 14, transform: "translateX(-50%)", display: "flex", alignItems: "center", gap: 6, padding: "6px 10px", borderRadius: 10, background: "rgba(255,255,255,.94)", border: "1px solid #d7dee8", boxShadow: "0 4px 14px rgba(15,23,42,.14)", zIndex: 40, maxWidth: "92%", overflowX: "auto" }}>
+      <span style={{ fontSize: 11, fontWeight: 700, color: "#334155", whiteSpace: "nowrap" }}>动作</span>
+      {(snapshot?.motors ?? []).map(m => {
+        const on = motorPlaying && motorRunSet.has(m.id);
+        return <button key={m.id} type="button" title={`播放「${m.name}」${m.axisVecSI ? "（自定义转轴）" : ""}；碰撞检测${motorCollide ? "开，到实测限位回摆" : "关"}`} style={{ ...compactBtn, whiteSpace: "nowrap", ...(on ? { background: "#dbeafe", borderColor: "#60a5fa", color: "#1d4ed8" } : {}) }} onClick={() => toggleMotorRun(m)}>{on ? "■ " : "▶ "}{m.name}</button>;
+      })}
+      {motorPlaying ? <button type="button" style={compactBtn} onClick={() => stopMotorSim()}>停止</button>
+        : (snapshot?.motors?.length ?? 0) > 1 ? <button type="button" style={compactBtn} onClick={() => startMotorSim()}>全部</button> : null}
+    </div> : null}
     <Feudal3dViewOrientation suspended={recentOpen || arrayOpen || asmShot} onPick={applyAssemblyView} />
     <Feudal3dGamepadCrosshair />
     <Feudal3dGamepadMenuOverlay />
