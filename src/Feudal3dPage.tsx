@@ -642,15 +642,15 @@ const bottomBarStyle: CSSProperties = {
   zIndex: 5,
 };
 
-/** 底栏栏名小标签：钉在栏左端，和内容用细竖线隔开 */
+/** 底栏栏名标签：钉在栏左端，深色底白字一眼看出栏的用途 */
 const bottomBarTitleStyle: CSSProperties = {
-  fontSize: 11,
+  fontSize: 12,
   fontWeight: 700,
-  color: "#64748b",
-  letterSpacing: 2,
-  paddingRight: 10,
-  marginRight: 2,
-  borderRight: "1px solid #d9dfe8",
+  color: "#fff",
+  letterSpacing: 1,
+  background: "#475569",
+  borderRadius: 6,
+  padding: "4px 10px",
   whiteSpace: "nowrap",
 };
 
