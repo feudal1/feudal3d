@@ -222,13 +222,13 @@ function mirrorBodies(bodies: NativeBody[]): NativeBody[] {
 }
 
 // ---------------- 机身 ----------------
-// 单件底盘 200×150；四条腿的舱底支架安装孔由腿锚点反算，另有支柱/过线孔。
-const strutXY = [-82, 82].flatMap(x=>[-58,58].map(y=>[x,y] as [number,number]));
+// 单件底盘 140×150（电控只占中部，X内收）；四条腿的舱底支架安装孔由腿锚点反算，另有支柱/过线孔。
+const strutXY = [[-52,-30],[52,-30],[-52,10],[52,10]] as [number,number][]; // 侧道±52：前柱y-30深压桅杆底板下(底板开Ø8让位穿孔可拧)、后柱y10贴电池前缘(y≥18.5)外
 // 锚点在底盘投影外（同六足约定）：偏航舵机/舵盘/髋桥全部外悬，
-// 舱底支架翼板伸进底盘下方栓接。舵盘 r20 距角点(100,75)需>20mm。
+// 舱底支架翼板伸进底盘下方栓接。腿x收到±90让舌尖并集≤250上256热床；舵盘 r20 距角点(70,75)需>20mm。
 const legs = [
-  {id:"左前",at:[-118,-87] as V,yaw:-3*Math.PI/4}, {id:"右前",at:[118,-87] as V,yaw:-Math.PI/4},
-  {id:"左后",at:[-118,87] as V,yaw:3*Math.PI/4}, {id:"右后",at:[118,87] as V,yaw:Math.PI/4},
+  {id:"左前",at:[-90,-87] as V,yaw:-3*Math.PI/4}, {id:"右前",at:[90,-87] as V,yaw:-Math.PI/4},
+  {id:"左后",at:[-90,87] as V,yaw:3*Math.PI/4}, {id:"右后",at:[90,87] as V,yaw:Math.PI/4},
 ];
 const wireHoles: Loop[] = [];
 for (const leg of legs) {
@@ -241,30 +241,30 @@ const chassisBottomZ = 170; // 底板顶面 176
 // 髋桥底板直接栓盘底面(horn取消)，垫板下方无扫掠件故可全宽；x-40内缩避开舱支柱(局部≈-46,r5)。
 // 下颚垫板是钳口薄垫(舵机面压在其顶面)，厚度/高度都不同，保持独立实体——底板用45°切角与垫板走向平行，交界处干净
 const jawArmBodies: NativeBody[] = [];
-let coverOutline = rounded(200,150,16).map(p => ({ p: p as Pt }));
+let coverOutline = rounded(140,150,16).map(p => ({ p: p as Pt }));
 const tabHoles: Loop[] = [];
 for (const leg of legs) {
   const u = [Math.cos(leg.yaw),Math.sin(leg.yaw)], t = [-u[1],u[0]];
   const L = (x:number,y:number):Pt => [leg.at[0]+x*u[0]+y*t[0], leg.at[1]+x*u[1]+y*t[1]];
   const lRect = (x0:number,y0:number,x1:number,y1:number):Loop => [L(x0,y0),L(x0,y1),L(x1,y1),L(x1,y0)];
   const lRounded = (w:number,h:number,r:number,cx:number,cy:number):Loop => rounded(w,h,r,cx,cy).map(([x,y])=>L(x,y));
-  const tabLoop = lRect(-45,-16,36,16); // 加宽舌片吞掉板角，接驳圆角才有放R30的空间（窄片时R≥26就挖到盘孔）
+  const tabLoop = lRect(-45,-16,34,16); // 加宽舌片吞掉板角，接驳圆角才有放R90的空间；舌尖34控整件≤250（腿x90+舌偏≈34.6→半宽≈124.6）
   const tHoles = [circle(11,...L(0,0)),circle(1.7,...L(20,7)),circle(1.7,...L(20,-7)),circle(1.7,...L(27,0))];
   coverOutline = mergeTab(coverOutline, tabLoop);
   tabHoles.push(...tHoles);
   // 下颚垫板：舌根外张喇叭肩与上颚（R90切线弧）同型——两侧肩不对称（底盘角在腿局部系偏一侧），
   // apex点后接楔段贴板边钻回板下，根边藏板内；根角戳出板边会露尖口。
   // 深肩永远在远离底盘角的一侧：角在局部系y的符号决定镜像（右前/左后深肩在+y，左前/右后在-y）
-  const cornerY = (Math.sign(leg.at[0])*100-leg.at[0])*t[0]+(Math.sign(leg.at[1])*75-leg.at[1])*t[1];
+  const cornerY = (Math.sign(leg.at[0])*70-leg.at[0])*t[0]+(Math.sign(leg.at[1])*75-leg.at[1])*t[1];
   const fy = cornerY > 0 ? -1 : 1;
   const P = (x:number,y:number):Pt => L(x,y*fy);
   // 肩链各点标r6倒圆——折线角在渲染里是硬棱，用户要过渡平滑
   const padMarked: MarkedPt[] = [
-    {p:[-51,-28],r:4},{p:[-51,-8],r:3},{p:[-43.5,-8],r:3},{p:[-43.5,-2],r:3},{p:[-51,-2],r:3},{p:[-51,20],r:4}, // 根边咬口让支柱栓孔（局部(-46,∓5)），角也倒圆
+    {p:[-51,-28],r:4},{p:[-51,20],r:4}, // 根边直边藏板内（支柱已挪局部≈-62，原咬口取消）
     {p:[-46,20.6],r:6},{p:[-38.6,23],r:6},{p:[-30.3,19.9],r:6},{p:[-21.7,17.7],r:6},{p:[-13,16.4],r:6},{p:[-4.2,16],r:6}, // 深肩：楔入→apex→舌边
-    {p:[28,16]},...Array.from({length:5},(_,k)=>{const a=(k+1)/6*Math.PI/2;return {p:[28+8*Math.sin(a),8+8*Math.cos(a)] as Pt};}),
-    {p:[36,8]},{p:[36,-8]},...Array.from({length:5},(_,k)=>{const a=(k+1)/6*Math.PI/2;return {p:[28+8*Math.cos(a),-8-8*Math.sin(a)] as Pt};}),
-    {p:[28,-16]},
+    {p:[26,16]},...Array.from({length:5},(_,k)=>{const a=(k+1)/6*Math.PI/2;return {p:[26+8*Math.sin(a),8+8*Math.cos(a)] as Pt};}),
+    {p:[34,8]},{p:[34,-8]},...Array.from({length:5},(_,k)=>{const a=(k+1)/6*Math.PI/2;return {p:[26+8*Math.cos(a),-8-8*Math.sin(a)] as Pt};}),
+    {p:[26,-16]},
     {p:[4.1,-16],r:6},{p:[-10,-17.5],r:6},{p:[-16,-18.7],r:6},{p:[-22,-20],r:6}, // 浅肩：舌边→apex
     {p:[-43.6,-26.7],r:6}, // 浅肩楔段贴板边收
   ];
@@ -272,20 +272,20 @@ for (const leg of legs) {
   jawArmBodies.push(plate("偏航甲板延伸垫板（机身下颚）",[padLoop,circle(11,...L(0,0)),...[-7.5,7.5].flatMap(y=>[13,28].map(x=>circle(1.7,...L(x,y))))],4.5,[0,0,-3.5],C.frame));
 }
 define("底盘",[
-  plate("200×150四足底板",[rounded(200,150,20),...strutXY.map(([x,y])=>circle(1.7,x,y)),...wireHoles],6,[0,0,-3],C.frame),
+  plate("140×150四足底板",[rounded(140,150,20),...strutXY.map(([x,y])=>circle(1.7,x,y)),...wireHoles],6,[0,0,-3],C.frame),
   ...jawArmBodies,
-  plate("围板定位止口",[rounded(189.4,139.4,12),rounded(185.4,135.4,10)],4.5,[0,0,2.5],C.frame),
+  plate("围板定位止口",[rounded(129.4,139.4,12),rounded(125.4,135.4,10)],4.5,[0,0,2.5],C.frame),
   // 电控板铜柱座：柱顶z8=板下5mm间隙，Ø2.5引孔自攻。树莓派58×48@(±29,40±24)；舵机板34×48@(±17,-25±24)。
   ...[...[-29,29].flatMap(x=>[16,64].map(y=>[x,y] as [number,number])),...[-17,17].flatMap(x=>[-49,-1].map(y=>[x,y] as [number,number]))]
     .map(([x,y])=>tube("电控板柱座（Ø2.5自攻引孔）",4,5.5,[x,y,5.25],C.metal,[0,0,1],1.25)),
 ]);
-define("舱壁",[plate("200×150围板（前端出线窗）",[rounded(200,150,20),rounded(190,140,12),rect(30,3.6,0,-72.7)],39,[0,0,0],C.shell)]);
-const mastHoleXY = [[-42,-60],[42,-60],[-42,-10],[42,-10]] as [number,number][];
+define("舱壁",[plate("140×150围板（前端出线窗）",[rounded(140,150,20),rounded(130,140,12),rect(30,3.6,0,-72.7)],39,[0,0,0],C.shell)]);
+const mastHoleXY = [[-42,-67],[42,-67],[-42,-17],[42,-17]] as [number,number][];
 define("顶盖",[
-  plate("可拆检修顶盖（含偏航上颚舌形、绑带长槽）",[roundMarked(coverOutline),...[-60,-20,20,60].map(x=>chamfer(8,40,3,x,-45)),...strutXY.map(([x,y])=>circle(1.7,x,y)),...mastHoleXY.map(([x,y])=>circle(1.7,x,y)),rect(17,52,-35,40),rect(17,52,35,40.01),circle(6,86,-48),circle(6,86,32),...tabHoles],5,[0,0,0],C.shell),
+  plate("可拆检修顶盖（含偏航上颚舌形、绑带长槽）",[roundMarked(coverOutline),...[-60,-20,20,60].map(x=>chamfer(8,40,3,x,-45)),...strutXY.map(([x,y])=>circle(1.7,x,y)),...mastHoleXY.map(([x,y])=>circle(1.7,x,y)),rect(17,52,-35,40),rect(17,52,35,40.01),circle(6,-40,2),circle(6,40,2),...tabHoles],5,[0,0,0],C.shell),
   ...strutXY.map(([x,y])=>bolt([x,y,6])),
 ]);
-define("前侧装甲",[plate("前斜切防撞装甲",[chamfer(140,24,9),...[-40,0,40].map(x=>chamfer(20,4,2,x,0))],5,[0,0,0],C.accent,[1,0,0],[0,0,1],[0,-1,0])]);
+define("前侧装甲",[plate("前斜切防撞装甲",[chamfer(110,24,9),...[-30,0,30].map(x=>chamfer(20,4,2,x,0))],5,[0,0,0],C.accent,[1,0,0],[0,0,1],[0,-1,0])]);
 define("支柱",[tube("M4中空支柱",5,39,[0,0,0],C.metal,[0,0,1],2.2)],false);
 group("机身总成",[0,0,0]);
 instance("底盘","底盘",[0,0,chassisBottomZ+3],0,"机身总成");
@@ -502,7 +502,7 @@ instance("3S电池包","3S 11.1V 3000mAh动力电池包（实测133×43×27）",
 // 带心对准电池中心 234：底横带 217..219 穿顶盖长槽，侧立带避让桅杆。
 for(const x of [-35,35])instance("电池绑带",`电池绑带${x}`,[x-8,40,coverTopZ+14]);
 define("传感器桅杆",[
-  plate("雷达/相机桅杆底板",[chamfer(110,75,8),...[-42,42].flatMap(x=>[-25,25].map(y=>circle(1.7,x,y)))],5,[0,0,0],C.accent),
+  plate("雷达/相机桅杆底板",[chamfer(118,66,8),...[-42,42].flatMap(x=>[-25,25].map(y=>circle(1.7,x,y))),circle(4,-52,12),circle(4,52,12)],5,[0,0,0],C.accent),
   ...[-35,35].map(x=>plate("带走线孔的桅杆侧板",[chamfer(38,102,8,0,51),chamfer(16,60,5,0,53)],6,[x,0,0],C.frame,[0,1,0],[0,0,1],[1,0,0])),
   block("桅杆中部横撑",[82,26,8],[0,0,55],C.accent,3),
   // 雷达台板：实测固定位Ø80四等分(±28.3对角分布)；+y向电机避让孔(电机在Ø80圆边相切，朝后侧板空档)；r8走线。
@@ -522,14 +522,14 @@ define("YDLIDAR X3 Pro",[
   block("雷达USB转接板占位（实测45×24）",[45,24,5],[0,12,-7.5],C.pcb,2),
 ],false);
 const mastZ = coverTopZ + 0.5; // 桅杆底板落在顶盖上方留 0.5 贴合间隙
-instance("传感器桅杆","中心雷达/相机双柱桅杆",[0,-35,mastZ]);
-instance("YDLIDAR X3 Pro","YDLIDAR X3 Pro雷达（Ø80四等分固定位）",[0,-35,mastZ+105]);
+instance("传感器桅杆","中心雷达/相机双柱桅杆",[0,-42,mastZ]);
+instance("YDLIDAR X3 Pro","YDLIDAR X3 Pro雷达（Ø80四等分固定位）",[0,-42,mastZ+105]);
 // 相机吊在雷达台板前缘下：顶面贴台板底(局部z48..100)、背面贴侧板前沿(y-19)；顶面孔距17.5拧台板底孔。
-instance("USB相机","前向USB AI相机（实测高52厚36）",[0,-72,mastZ+74]);
-// 急停按钮盒：双Ø12钮、孔距80沿y；盒在桅杆底板(x±55)右侧占位。
-define("急停",[block("急停按钮盒占位（双Ø12孔距80）",[18,90,45],[0,0,22.5],C.dark,3),block("红色急停钮",[16,16,10],[0,-40,45],"#b74438",3),block("急停钮",[16,16,10],[0,40,45],C.metal,3)],false);
-// 电池实测133长到x±66.5，盒让到x86；y挪-8避开舱支柱(82,±58)；过线孔跟钮(y-48/32)。
-instance("急停","顶盖急停开关盒",[86,-8,coverTopZ+0.5]);
+instance("USB相机","前向USB AI相机（实测高52厚36）",[0,-79,mastZ+74]);
+// 急停按钮盒：双Ø12钮、孔距80沿x；盒横放桅杆与电池间空档(y±9)。
+define("急停",[block("急停按钮盒占位（双Ø12孔距80）",[90,18,45],[0,0,22.5],C.dark,3),block("红色急停钮",[16,16,10],[-40,0,45],"#b74438",3),block("急停钮",[16,16,10],[40,0,45],C.metal,3)],false);
+// 桅杆底板(y-75..-5)与电池(y≥18.5)夹缝横放(y-7..11)，过线孔跟钮(x±40,y2)。
+instance("急停","顶盖急停开关盒",[0,2,coverTopZ+0.5]);
 
 // ---------------- 外购清单（参考选型，非停购） ----------------
 project.purchased = [
