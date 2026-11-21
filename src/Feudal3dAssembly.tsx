@@ -3944,18 +3944,32 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     setPrintEstimateBusy(true);
     setPrintEstimate({ id: comp.id, text: "切片估算中（约十几秒到一分钟）…" });
     try {
-      const res = await fetch(`${getChatProxyDefaultOrigin()}/api/feudal3d-print-time`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ stl: btoa(bin), name: comp.name }),
-      });
-      const data = await res.json().catch(() => null);
-      if (res.ok && data?.ok) {
-        setPrintEstimate({ id: comp.id, text: `约 ${data.time || "?"} · 用料 ${data.grams || "?"}g（0.2mm 标准档 PLA）` });
-      } else {
-        setPrintEstimate({ id: comp.id, text: `估算失败：${data?.error || `HTTP ${res.status}`}` });
+      const payload = JSON.stringify({ stl: btoa(bin), name: comp.name });
+      // 同源优先；失败（网络错 / 404 / 非业务错误的 5xx）换 :8794 直连——5173 页的 8787
+      // 可能是启动时加载的旧模块没这个路由，代理也可能有 body 上限，直连最稳
+      const origins = [getChatProxyDefaultOrigin()];
+      if (!isCapacitorNative() && typeof window !== "undefined") {
+        const direct = `${window.location.protocol}//${window.location.hostname}:8794`;
+        if (!origins.includes(direct)) origins.push(direct);
       }
-    } catch (e) {
-      setPrintEstimate({ id: comp.id, text: `估算失败：${e instanceof Error ? e.message : String(e)}` });
+      let lastError = "";
+      for (const origin of origins) {
+        try {
+          const res = await fetch(`${origin}/api/feudal3d-print-time`, {
+            method: "POST", headers: { "Content-Type": "application/json" }, body: payload,
+          });
+          const data = await res.json().catch(() => null) as { ok?: boolean; error?: string; message?: string; time?: string; grams?: number } | null;
+          if (res.ok && data?.ok) {
+            setPrintEstimate({ id: comp.id, text: `约 ${data.time || "?"} · 用料 ${data.grams || "?"}g（0.2mm 标准档 PLA）` });
+            return;
+          }
+          lastError = `估算失败：${data?.error || data?.message || `HTTP ${res.status}`}`;
+          if (data && "ok" in data && !data.ok) break; // 本接口的业务错误（切片失败等）不换源
+        } catch (e) {
+          lastError = `估算失败：${e instanceof Error ? e.message : String(e)}`;
+        }
+      }
+      setPrintEstimate({ id: comp.id, text: lastError || "估算失败" });
     } finally {
       setPrintEstimateBusy(false);
     }
