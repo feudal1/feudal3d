@@ -226,7 +226,7 @@ function mirrorBodies(bodies: NativeBody[]): NativeBody[] {
 const strutXY = [[-52,-30],[52,-30],[-52,10],[52,10]] as [number,number][]; // 侧道±52：前柱y-30深压桅杆底板下(底板开Ø8让位穿孔可拧)、后柱y10贴电池前缘(y≥18.5)外
 // 裙沿锁紧孔：壁带中线竖孔——围板开Ø2.5自攻引孔贯穿39mm，顶盖从上/底板从下各拧~10mm互不打架；
 // 位在边中点带（垫板全在对角腿位，这里不沾垫板螺栓区），板盖开Ø3.4过孔。
-const rimXY = [[-20,-72.5],[0,-72.5],[20,-72.5],[-20,72.5],[0,72.5],[20,72.5],[-67.5,-30],[-67.5,30],[67.5,-30],[67.5,30]] as [number,number][];
+const rimXY = [[-20,-71.5],[0,-71.5],[20,-71.5],[-20,71.5],[0,71.5],[20,71.5],[-66.5,-15],[-66.5,30],[66.5,-15],[66.5,30]] as [number,number][];
 // 锚点在底盘投影外（同六足约定）：偏航舵机/舵盘/髋桥全部外悬，
 // 舱底支架翼板伸进底盘下方栓接。腿x收到±90让舌尖并集≤250上256热床；舵盘 r20 距角点(70,75)需>20mm。
 const legs = [
@@ -277,7 +277,7 @@ for (const leg of legs) {
 define("底盘",[
   plate("140×150四足底板",[rounded(140,150,20),...strutXY.map(([x,y])=>circle(1.7,x,y)),...wireHoles,...rimXY.map(([x,y])=>circle(1.7,x,y))],6,[0,0,-3],C.frame),
   ...jawArmBodies,
-  plate("围板定位止口",[rounded(129.4,139.4,12),rounded(125.4,135.4,10)],4.5,[0,0,2.5],C.frame),
+  plate("围板定位止口",[rounded(127.4,137.4,12),rounded(123.4,133.4,10)],4.5,[0,0,2.5],C.frame),
   // 电控板铜柱座：柱顶z8=板下5mm间隙，Ø2.5引孔自攻。树莓派58×48@(±29,40±24)；舵机板34×48@(±17,-25±24)。
   ...[...[-29,29].flatMap(x=>[16,64].map(y=>[x,y] as [number,number])),...[-17,17].flatMap(x=>[-49,-1].map(y=>[x,y] as [number,number]))]
     .map(([x,y])=>tube("电控板柱座（Ø2.5自攻引孔）",4,5.5,[x,y,5.25],C.metal,[0,0,1],1.25)),
@@ -290,17 +290,33 @@ define("舱壁",[plate("140×150围板（四角出脚·上下锁孔）",[roundMa
   {p:[-50,75],r:2.5},{p:[-78,83],r:6},{p:[-70,50],r:2.5},
   {p:[-70,-50],r:2.5},{p:[-78,-83],r:6},{p:[-50,-75],r:2.5},
   {p:[50,-75],r:2.5},{p:[78,-83],r:6},{p:[70,-50],r:2.5},
-]),rounded(130,140,12),...rimXY.map(([x,y])=>circle(1.25,x,y))],39,[0,0,0],C.shell)]);
+]),rounded(128,138,12),...rimXY.map(([x,y])=>circle(1.25,x,y))],39,[0,0,0],C.shell)]);
 const mastHoleXY = [[-42,-67],[42,-67],[-42,-17],[42,-17]] as [number,number][];
+// 顶盖分两层为沉孔（桥底板栓层/沉窝层同款画法）：下层Ø3.4通孔、上层同轮廓但裙沿孔开Ø6沉窝——
+// M3杯头沉到盖面下0.1，桅杆底板/电池贴盖面坐都碰不到丝头，不用专门避让。
+const coverLoops = (rim:Loop[]):Loop[]=>[roundMarked(coverOutline),...[-60,-20,20,60].map(x=>chamfer(8,40,3,x,-45)),...strutXY.map(([x,y])=>circle(1.7,x,y)),...mastHoleXY.map(([x,y])=>circle(1.7,x,y)),rect(17,52,-35,40),rect(17,52,35,40.01),circle(6,-40,2),circle(6,40,2),...tabHoles,...rim];
 define("顶盖",[
-  plate("可拆检修顶盖（含偏航上颚舌形、绑带长槽）",[roundMarked(coverOutline),...[-60,-20,20,60].map(x=>chamfer(8,40,3,x,-45)),...strutXY.map(([x,y])=>circle(1.7,x,y)),...mastHoleXY.map(([x,y])=>circle(1.7,x,y)),rect(17,52,-35,40),rect(17,52,35,40.01),circle(6,-40,2),circle(6,40,2),...tabHoles,...rimXY.map(([x,y])=>circle(1.7,x,y))],5,[0,0,0],C.shell),
+  plate("可拆检修顶盖·下层（含偏航上颚舌形、绑带长槽）",coverLoops(rimXY.map(([x,y])=>circle(1.7,x,y))),2.5,[0,0,0],C.shell),
+  plate("可拆检修顶盖·沉孔层（裙沿丝头Ø6沉窝）",coverLoops(rimXY.map(([x,y])=>circle(3,x,y))),2.5,[0,0,2.5],C.shell),
   ...strutXY.map(([x,y])=>bolt([x,y,6])),
 ]);
 define("支柱",[tube("M4中空支柱",5,39,[0,0,0],C.metal,[0,0,1],2.2)],false);
+// 裙沿对锁螺钉（非打印示意件）：上10颗杯头沉进顶盖Ø6沉窝、丝杆过盖Ø3.4拧进裙沿引孔13mm；
+// 下10颗从板底上来拧进裙沿引孔7mm。丝杆建Ø2.2<引孔Ø2.5——自攻过盈不画牙，免干涉误报。
+const screwTopZ = chassisBottomZ+45, plateTopZ = chassisBottomZ+3;
+define("裙沿锁紧螺钉",[
+  ...rimXY.flatMap(([x,y])=>[
+    tube("M3杯头Ø5.5（盖面沉窝）",2.75,2.4,[x,y,screwTopZ+3.7],C.metal,[0,0,1],1.25,6),
+    tube("M3丝杆Ø2.2",1.1,13,[x,y,screwTopZ-6.5],C.metal)]),
+  ...rimXY.flatMap(([x,y])=>[
+    tube("M3杯头Ø5.5（板底）",2.75,2.4,[x,y,plateTopZ-4.2],C.metal,[0,0,1],1.25,6),
+    tube("M3丝杆Ø2.2",1.1,13,[x,y,plateTopZ+3.5],C.metal)]),
+],false);
 group("机身总成",[0,0,0]);
 instance("底盘","底盘",[0,0,chassisBottomZ+3],0,"机身总成");
 instance("舱壁","围板",[0,0,chassisBottomZ+6],0,"机身总成");
 instance("顶盖","检修顶盖",[0,0,chassisBottomZ+45],0,"机身总成");
+instance("裙沿锁紧螺钉","裙沿对锁螺钉M3×20",[0,0,0],0,"机身总成");
 for (const [x,y] of strutXY) instance("支柱",`舱支柱${x}-${y}`,[x,y,chassisBottomZ+25.5],0,"机身总成");
 
 // ---------------- 舵机与关节（复用六足包络/支架/舵盘/髋桥） ----------------
