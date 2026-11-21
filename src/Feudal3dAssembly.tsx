@@ -5781,26 +5781,29 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       <AssemblyGamepad moveMode={moveMode && !mateDraft && !busy && !measurePlanes} pickFaces={measurePlanes || !!motorAxisPick || mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} pickLines={measurePlanes && measurePickLines} onFit={() => setFit(f => f + 1)} onTogglePersp={() => setPersp(p => !p)} onCancel={() => { if (measurePlanes) { setMeasurePlanes(false); setMeasureItems([]); setMessage("已退出测量"); } else if (motorAxisPick) { setMotorAxisPick(null); setMessage("已取消转轴拾取"); } else if (moveMode) { setMoveMode(false); setMessage("已退出移动模式"); } else if (motorMode) { exitMotorMode(); } }} onHint={setMessage} onSelect={pickComponent} onPickFace={measurePlanes ? pickMeasurePlane : motorAxisPick ? pickMotorAxisFace : pickMateFace} />
       <MotorSimRunner tickRef={motorTickRef} />
     </Canvas>
-    {/* 动作栏：点零件才出它的动作——选中件是电机主件/随动件、或与电机件同属一个子装配（点髋桥也算该髋）即匹配 */}
-    {(snapshot?.motors?.length ?? 0) ? <div style={{ position: "absolute", left: "50%", bottom: 14, transform: "translateX(-50%)", display: "flex", alignItems: "center", gap: 6, padding: "6px 10px", borderRadius: 10, background: "rgba(255,255,255,.94)", border: "1px solid #d7dee8", boxShadow: "0 4px 14px rgba(15,23,42,.14)", zIndex: 40, maxWidth: "92%", overflowX: "auto" }}>
-      <span style={{ fontSize: 11, fontWeight: 700, color: "#334155", whiteSpace: "nowrap" }}>动作</span>
-      {(() => {
-        const comps = snapshot?.components ?? [], parentOf = (id: string) => comps.find(c => c.id === id)?.parentId ?? "";
-        const ancestorsOf = (id: string): string[] => { const out: string[] = []; for (let cur = parentOf(id); cur; cur = parentOf(cur)) out.push(cur); return out; };
-        const sel = multiSelectedIds.size ? [...multiSelectedIds] : selected ? [selected] : [];
-        const visible = sel.length ? (snapshot?.motors ?? []).filter(m => {
-          const parts = [m.componentId, ...(m.componentIds ?? [])], shared = new Set(parts.flatMap(ancestorsOf));
-          return sel.some(id => parts.includes(id) || shared.has(id) || ancestorsOf(id).some(a => shared.has(a)));
-        }) : [];
-        if (!visible.length) return <span style={{ fontSize: 11, color: "#94a3b8", whiteSpace: "nowrap" }}>{sel.length ? "该零件没有动作" : "点击零件查看可动动作"}</span>;
-        return visible.map(m => {
-          const on = motorPlaying && motorRunSet.has(m.id);
-          return <button key={m.id} type="button" title={`播放「${m.name}」${m.axisVecSI ? "（自定义转轴）" : ""}；碰撞检测${motorCollide ? "开，到实测限位回摆" : "关"}`} style={{ ...compactBtn, whiteSpace: "nowrap", ...(on ? { background: "#dbeafe", borderColor: "#60a5fa", color: "#1d4ed8" } : {}) }} onClick={() => toggleMotorRun(m)}>{on ? "■ " : "▶ "}{m.name}</button>;
-        });
-      })()}
-      {motorPlaying ? <button type="button" style={compactBtn} onClick={() => stopMotorSim()}>停止</button>
-        : (snapshot?.motors?.length ?? 0) > 1 ? <button type="button" style={compactBtn} onClick={() => startMotorSim()}>全部</button> : null}
-    </div> : null}
+    {/* 动作栏：点零件才出它的动作（主件/随动件或同属一个子装配即匹配）；没选中整条不显示，播放中例外保留停止 */}
+    {(() => {
+      const motors = snapshot?.motors ?? [];
+      if (!motors.length) return null;
+      const comps = snapshot?.components ?? [], parentOf = (id: string) => comps.find(c => c.id === id)?.parentId ?? "";
+      const ancestorsOf = (id: string): string[] => { const out: string[] = []; for (let cur = parentOf(id); cur; cur = parentOf(cur)) out.push(cur); return out; };
+      const sel = multiSelectedIds.size ? [...multiSelectedIds] : selected ? [selected] : [];
+      const visible = sel.length ? motors.filter(m => {
+        const parts = [m.componentId, ...(m.componentIds ?? [])], shared = new Set(parts.flatMap(ancestorsOf));
+        return sel.some(id => parts.includes(id) || shared.has(id) || ancestorsOf(id).some(a => shared.has(a)));
+      }) : [];
+      if (!visible.length && !motorPlaying) return null;
+      return <div style={{ position: "absolute", left: "50%", bottom: 14, transform: "translateX(-50%)", display: "flex", alignItems: "center", gap: 6, padding: "6px 10px", borderRadius: 10, background: "rgba(255,255,255,.94)", border: "1px solid #d7dee8", boxShadow: "0 4px 14px rgba(15,23,42,.14)", zIndex: 40, maxWidth: "92%", overflowX: "auto" }}>
+        <span style={{ fontSize: 11, fontWeight: 700, color: "#334155", whiteSpace: "nowrap" }}>动作</span>
+        {!visible.length ? <span style={{ fontSize: 11, color: "#94a3b8", whiteSpace: "nowrap" }}>该零件没有动作</span>
+          : visible.map(m => {
+            const on = motorPlaying && motorRunSet.has(m.id);
+            return <button key={m.id} type="button" title={`播放「${m.name}」${m.axisVecSI ? "（自定义转轴）" : ""}；碰撞检测${motorCollide ? "开，到实测限位回摆" : "关"}`} style={{ ...compactBtn, whiteSpace: "nowrap", ...(on ? { background: "#dbeafe", borderColor: "#60a5fa", color: "#1d4ed8" } : {}) }} onClick={() => toggleMotorRun(m)}>{on ? "■ " : "▶ "}{m.name}</button>;
+          })}
+        {motorPlaying ? <button type="button" style={compactBtn} onClick={() => stopMotorSim()}>停止</button>
+          : motors.length > 1 ? <button type="button" style={compactBtn} onClick={() => startMotorSim()}>全部</button> : null}
+      </div>;
+    })()}
     <Feudal3dViewOrientation suspended={recentOpen || arrayOpen || asmShot} onPick={applyAssemblyView} />
     <Feudal3dGamepadCrosshair />
     <Feudal3dGamepadMenuOverlay />
