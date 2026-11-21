@@ -36,7 +36,7 @@ import { sharedClipboardOverflowItems, sharedDevinChatOverflowItem, sharedMeasur
 import {cardStyle,hintChipStyle,miniBtnStyle,miniDangerBtnStyle,miniPrimaryBtnStyle,msgStyle,treeItemNameStyle,treeItemSelectedStyle,treeItemStyle,treeItemTypeStyle,treeListStyle,treePanelStyle,treeTabBtnStyle,treeTabRowStyle} from "./feudal3dPanelStyles";
 import { claimFeudal3dGamepad, FEUDAL3D_GAMEPAD_HINT, Feudal3dGamepadCrosshair, Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, feudal3dAimClient, feudal3dAimNdc, feudal3dGamepadTyping, handleFeudal3dGamepadMenu, readFeudal3dGamepad, registerFeudal3dGamepadBack, registerFeudal3dGamepadMenu, stepFeudal3dPointer, type Feudal3dGamepadMenuAction } from "./feudal3dGamepad";
 import { assemblyAxisProbe, hingeAxisMoves, rigidDeltaMoves, solvePlanarHinges, type AssemblyAxisChannel } from "./feudal3dHinge";
-import { applyMotorAngle, defaultMotorAxis, motorAxisVector, type AssemblyMotor, type MotorAxis } from "./feudal3dMotor";
+import { applyMotorAngle, defaultMotorAxis, motorAxisVector, motorChainDepth, type AssemblyMotor, type MotorAxis } from "./feudal3dMotor";
 import { aabbSizeMm, buildStl, download3mf, downloadStl, fileStem3mf, formatAabbMm, meshFromGeometry, type Mesh3mf } from "./feudal3d3mf";
 import { parseStepFile } from "./stepLoader";
 import type { StepNodeData, StepParseResult } from "./stepParseTypes";
@@ -4088,18 +4088,29 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     }
     setMessage(notes.length ? `碰撞行程实测：${notes.join("，")}` : "碰撞检测已开，但没有可测量的闭合实体，电机自由转");
   }
-  /** 动作栏/零件栏共用：选中件匹配的电机（直选主件/随动件，或与电机件同属一个子装配）；无选中返回空 */
+  /** 动作栏/零件栏共用：选中件对应的电机——主件直选或主件落在选中子装配里；
+   *  选中的是没主机的叶子件时，取包含它的最小运动组（最近驱动源，如脚掌→膝）。 */
   function motorsForSelected(): AssemblyMotor[] {
     const motors = snapshotRef.current?.motors ?? [];
     const comps = snapshotRef.current?.components ?? [];
+    const sel = new Set(multiSelectedIds.size ? [...multiSelectedIds] : selected ? [selected] : []);
+    if (!sel.size) return [];
     const parentOf = (id: string) => comps.find(c => c.id === id)?.parentId ?? "";
-    const ancestorsOf = (id: string): string[] => { const out: string[] = []; for (let cur = parentOf(id); cur; cur = parentOf(cur)) out.push(cur); return out; };
-    const sel = multiSelectedIds.size ? [...multiSelectedIds] : selected ? [selected] : [];
-    if (!sel.length) return [];
-    return motors.filter(m => {
-      const parts = [m.componentId, ...(m.componentIds ?? [])], shared = new Set(parts.flatMap(ancestorsOf));
-      return sel.some(id => parts.includes(id) || shared.has(id) || ancestorsOf(id).some(a => shared.has(a)));
-    });
+    const hit = new Set<string>();
+    for (const m of motors)
+      for (let cur: string | undefined = m.componentId; cur; cur = parentOf(cur) || undefined)
+        if (sel.has(cur)) { hit.add(m.id); break; }
+    for (const id of sel) {
+      if (motors.some(m => m.componentId === id)) continue;
+      let best: AssemblyMotor | null = null, bestSize = Infinity;
+      for (const m of motors) {
+        if (hit.has(m.id)) continue;
+        const set = new Set([m.componentId, ...(m.componentIds ?? [])]);
+        if (set.has(id) && set.size < bestSize) { best = m; bestSize = set.size; }
+      }
+      if (best) hit.add(best.id);
+    }
+    return motors.filter(m => hit.has(m.id));
   }
   function startMotorSim(ids?: Iterable<string>) {
     if (motorPlayingRef.current) return;
@@ -4145,7 +4156,9 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     if (!truth?.motors?.length) return;
     const step = Math.min(dt, 0.1);
     let sim: AssemblySnapshot = truth;
-    for (const m of truth.motors) {
+    // 按运动链深度排序：父级(偏航)先落位，子级(髋/膝)才能用父级当前角算自己的轴
+    const ordered = [...truth.motors].sort((a, b) => motorChainDepth(truth, a) - motorChainDepth(truth, b));
+    for (const m of ordered) {
       if (motorRunRef.current.size && !motorRunRef.current.has(m.id)) continue;
       const speed = m.speedDegPerSec ?? 60;
       if (!speed) continue;

@@ -65,25 +65,60 @@ export function defaultMotorAxis(snapshot: HingeAssembly, componentId: string): 
   return best;
 }
 
-/** 把绑定姿态绕支点（默认零件原点）的转轴转到 angleDeg。 */
-export function motorWorldMatrix(motor: Pick<AssemblyMotor, "axis" | "axisVecSI" | "pivotSI" | "baseTransformSI">, angleDeg: number): THREE.Matrix4 {
+/** 绕电机存储轴/支点转 angleDeg 的世界系增量矩阵（不含祖先链）。 */
+function motorSpin(motor: Pick<AssemblyMotor, "axis" | "axisVecSI" | "pivotSI" | "baseTransformSI">, angleDeg: number): THREE.Matrix4 {
   const base = worldMatrix(motor.baseTransformSI);
   const origin = motor.pivotSI && motor.pivotSI.length >= 3
     ? new THREE.Vector3(motor.pivotSI[0] * 1000, motor.pivotSI[1] * 1000, motor.pivotSI[2] * 1000) // pivotSI 存米、矩阵算毫米
     : new THREE.Vector3().setFromMatrixPosition(base);
   const rotation = new THREE.Matrix4().makeRotationAxis(motorAxisVector(motor), (angleDeg * Math.PI) / 180);
-  const spin = new THREE.Matrix4()
+  return new THREE.Matrix4()
     .makeTranslation(origin.x, origin.y, origin.z)
     .multiply(rotation)
     .multiply(new THREE.Matrix4().makeTranslation(-origin.x, -origin.y, -origin.z));
-  return spin.multiply(base);
+}
+
+/** 把绑定姿态绕支点（默认零件原点）的转轴转到 angleDeg。 */
+export function motorWorldMatrix(motor: Pick<AssemblyMotor, "axis" | "axisVecSI" | "pivotSI" | "baseTransformSI">, angleDeg: number): THREE.Matrix4 {
+  return motorSpin(motor, angleDeg).multiply(worldMatrix(motor.baseTransformSI));
+}
+
+/**
+ * 电机的父级：运动组（主件+随动件）包含本电机主件的电机里，组最小的那个。
+ * 腿链里膝的主件小腿同时落在髋和偏航的组里，组最小的是髋——正链接对了；
+ * 髋的主件大腿只在偏航组里——父=偏航；偏航的主件髋桥不在任何组里——根。
+ */
+export function motorParentOf<T extends HingeAssembly & { motors?: AssemblyMotor[] }>(snapshot: T, motor: AssemblyMotor): AssemblyMotor | null {
+  let best: AssemblyMotor | null = null, bestSize = Infinity;
+  for (const other of snapshot.motors ?? []) {
+    if (other.id === motor.id) continue;
+    const set = new Set([other.componentId, ...(other.componentIds ?? [])]);
+    if (set.has(motor.componentId) && set.size < bestSize) { best = other; bestSize = set.size; }
+  }
+  return best;
+}
+
+/** 运动链深度（祖先数），tick 里按它排序保证父级先落位。 */
+export function motorChainDepth<T extends HingeAssembly & { motors?: AssemblyMotor[] }>(snapshot: T, motor: AssemblyMotor): number {
+  let d = 0;
+  for (let p = motorParentOf(snapshot, motor); p && d < 16; p = motorParentOf(snapshot, p)) d++;
+  return d;
+}
+
+/** 祖先链累计世界变换：根→父各自绕存储轴的本地自旋之积（θ=各自当前角）。 */
+function ancestorDelta<T extends HingeAssembly & { motors?: AssemblyMotor[] }>(snapshot: T, motor: AssemblyMotor): THREE.Matrix4 {
+  const chain: AssemblyMotor[] = [];
+  for (let p = motorParentOf(snapshot, motor), guard = 0; p && guard++ < 16; p = motorParentOf(snapshot, p)) chain.unshift(p);
+  const d = new THREE.Matrix4();
+  for (const p of chain) d.multiply(motorSpin(p, p.angleDeg));
+  return d;
 }
 
 /**
  * 按旋转变量摆零件。零件在平面铰链里时，增量交给四杆求解，销钉留在孔里。
  * 到极限转不动时返回 null，调用方保持原角度。
  */
-export function applyMotorAngle<T extends HingeAssembly>(
+export function applyMotorAngle<T extends HingeAssembly & { motors?: AssemblyMotor[] }>(
   snapshot: T,
   motor: AssemblyMotor,
   angleDeg: number,
@@ -92,7 +127,9 @@ export function applyMotorAngle<T extends HingeAssembly>(
   const comp = snapshot.components.find((c) => c.id === motor.componentId);
   if (!comp || comp.fixed) return null;
   const clamped = clampMotorAngle(motor, angleDeg);
-  const desired = motorWorldMatrix(motor, clamped);
+  // 前向运动链：本机绕存储轴的自旋先施加在基准姿态上，再整体乘祖先链位移——
+  // 偏航转了以后髋轴/膝轴跟着转；祖先链=I 时退化为原来的 spin·base。
+  const desired = ancestorDelta(snapshot, motor).multiply(motorSpin(motor, clamped)).multiply(worldMatrix(motor.baseTransformSI));
   const current = worldMatrix(comp.transformSI);
   const delta = desired.clone().multiply(current.clone().invert());
   // 挂接件随同一个世界系刚体增量转；transformSI 存世界姿态，直接左乘 delta。
