@@ -128,8 +128,9 @@ function filletAt(b: Loop, i: number, r: number): { arc: Loop; backN: number; ne
   const u1 = n2([b[ib][0]-v[0], b[ib][1]-v[1]]), u2 = n2([b[inx][0]-v[0], b[inx][1]-v[1]]);
   const alpha = Math.acos(Math.max(-1, Math.min(1, u1[0]*u2[0]+u1[1]*u2[1])));
   if (alpha < 0.1 || alpha > Math.PI-0.1) return null;
-  const d = Math.min(r/Math.tan(alpha/2), 12);
+  const d = r/Math.tan(alpha/2); // 切点距离不设帽——半径该多大就回走多远，边不够长时walkDist自然截到端点
   const back = walkDist(b, i, -1, d), fwd = walkDist(b, i, 1, d);
+  if (process.env.DBG_FILLET) console.error(`fillet@${i} r=${r} alpha=${(alpha*180/Math.PI).toFixed(1)} d=${d.toFixed(1)} backN=${back.consumed} nextI=${i+fwd.consumed} v=${v.map(x=>x.toFixed(1))}`);
   const t1 = back.p, t2 = fwd.p;
   const bi = n2([u1[0]+u2[0], u1[1]+u2[1]]);
   const c: Pt = [v[0]+bi[0]*d/Math.cos(alpha/2), v[1]+bi[1]*d/Math.cos(alpha/2)];
@@ -145,7 +146,7 @@ function roundMarked(pts: MarkedPt[]): Loop {
   const b = pts.map(q => q.p), n = pts.length;
   const arcs = new Map<number, Loop>(), skip = new Set<number>();
   for (let i = 0; i < n; i++) {
-    const r = pts[i].j ? 20 : pts[i].t ? 5 : 0;
+    const r = pts[i].j ? 30 : pts[i].t ? 8 : 0;
     if (!r) continue;
     const f = filletAt(b, i, r);
     if (!f) continue;
@@ -246,11 +247,11 @@ for (const leg of legs) {
   const u = [Math.cos(leg.yaw),Math.sin(leg.yaw)], t = [-u[1],u[0]];
   const L = (x:number,y:number):Pt => [leg.at[0]+x*u[0]+y*t[0], leg.at[1]+x*u[1]+y*t[1]];
   const lRect = (x0:number,y0:number,x1:number,y1:number):Loop => [L(x0,y0),L(x0,y1),L(x1,y1),L(x1,y0)];
-  const tabLoop = lRect(-45,-13,36,13); // 内端深入板内，交点全落长边，接驳干净无尖楔
+  const tabLoop = lRect(-45,-16,36,16); // 加宽舌片吞掉板角，接驳圆角才有放R30的空间（窄片时R≥26就挖到盘孔）
   const tHoles = [circle(11,...L(0,0)),circle(1.7,...L(20,7)),circle(1.7,...L(20,-7)),circle(1.7,...L(27,0))];
   coverOutline = mergeTab(coverOutline, tabLoop);
   tabHoles.push(...tHoles);
-  jawArmBodies.push(plate("偏航甲板延伸垫板（机身下颚）",[lRect(-45,-14,36,14),circle(11,...L(0,0)),...[-7.5,7.5].flatMap(y=>[13,28].map(x=>circle(1.7,...L(x,y))))],4.5,[0,0,-3.5],C.frame));
+  jawArmBodies.push(plate("偏航甲板延伸垫板（机身下颚）",[lRect(-45,-16,36,16),circle(11,...L(0,0)),...[-7.5,7.5].flatMap(y=>[13,28].map(x=>circle(1.7,...L(x,y))))],4.5,[0,0,-3.5],C.frame));
 }
 define("底盘",[
   plate("200×150四足底板",[chamfer(200,150,20),...strutXY.map(([x,y])=>circle(1.7,x,y)),...wireHoles],6,[0,0,-3],C.frame),
