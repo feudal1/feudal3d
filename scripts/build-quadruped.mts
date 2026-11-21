@@ -470,6 +470,24 @@ for (const leg of legs) {
     axis:"x", axisVecSI:[t[0],t[1],t[2]], pivotSI:[hip[0]/1000,hip[1]/1000,hip[2]/1000],
     angleDeg:0, speedDegPerSec:45, minDeg:-76, maxDeg:14, baseTransformSI:[...(thigh.transformSI??[])],
   });
+  // 偏航电机：45H机身钳口固定、朝下舵盘带髋桥——整条腿(桥+两85H+大腿+小腿+脚掌+线束)绕偏航轴(z过锚点)转。
+  // 行程未实测，先给±45演示值，撞件再收。
+  const bridge = project.components.find(c=>c.id===`${leg.id}髋桥`)!;
+  project.motors!.push({
+    id:`motor-${leg.id}yaw`, name:`${leg.id}偏航`, componentId:`${leg.id}髋桥`,
+    componentIds:[`${leg.id}髋俯仰舵机（HTD-85H）`,`${leg.id}膝俯仰舵机（HTD-85H）`,`${leg.id}镂空大腿`,`${leg.id}小腿`,`${leg.id}脚掌`,`${leg.id}关节总线线束`],
+    axis:"x", axisVecSI:[0,0,1], pivotSI:[leg.at[0]/1000,leg.at[1]/1000,yawServoZ/1000],
+    angleDeg:0, speedDegPerSec:45, minDeg:-45, maxDeg:45, baseTransformSI:[...(bridge.transformSI??[])],
+  });
+  // 膝俯仰电机：膝85H机身随大腿定，输出盘驱小腿+脚掌绕膝轴(t过膝点)折；线束不随动。
+  // 行程未实测，先给-90..30演示值，撞件再收。
+  const calf = project.components.find(c=>c.id===`${leg.id}小腿`)!;
+  project.motors!.push({
+    id:`motor-${leg.id}knee`, name:`${leg.id}膝俯仰`, componentId:`${leg.id}小腿`,
+    componentIds:[`${leg.id}脚掌`],
+    axis:"x", axisVecSI:[t[0],t[1],t[2]], pivotSI:[knee[0]/1000,knee[1]/1000,knee[2]/1000],
+    angleDeg:0, speedDegPerSec:45, minDeg:-90, maxDeg:30, baseTransformSI:[...(calf.transformSI??[])],
+  });
 }
 
 // ---------------- 舱内电子 ----------------
