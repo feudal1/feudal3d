@@ -247,21 +247,22 @@ for (const leg of legs) {
   const u = [Math.cos(leg.yaw),Math.sin(leg.yaw)], t = [-u[1],u[0]];
   const L = (x:number,y:number):Pt => [leg.at[0]+x*u[0]+y*t[0], leg.at[1]+x*u[1]+y*t[1]];
   const lRect = (x0:number,y0:number,x1:number,y1:number):Loop => [L(x0,y0),L(x0,y1),L(x1,y1),L(x1,y0)];
+  const lRounded = (w:number,h:number,r:number,cx:number,cy:number):Loop => rounded(w,h,r,cx,cy).map(([x,y])=>L(x,y));
   const tabLoop = lRect(-45,-16,36,16); // 加宽舌片吞掉板角，接驳圆角才有放R30的空间（窄片时R≥26就挖到盘孔）
   const tHoles = [circle(11,...L(0,0)),circle(1.7,...L(20,7)),circle(1.7,...L(20,-7)),circle(1.7,...L(27,0))];
   coverOutline = mergeTab(coverOutline, tabLoop);
   tabHoles.push(...tHoles);
-  jawArmBodies.push(plate("偏航甲板延伸垫板（机身下颚）",[lRect(-45,-16,36,16),circle(11,...L(0,0)),...[-7.5,7.5].flatMap(y=>[13,28].map(x=>circle(1.7,...L(x,y))))],4.5,[0,0,-3.5],C.frame));
+  jawArmBodies.push(plate("偏航甲板延伸垫板（机身下颚）",[lRounded(81,32,8,-4.5,0),circle(11,...L(0,0)),...[-7.5,7.5].flatMap(y=>[13,28].map(x=>circle(1.7,...L(x,y))))],4.5,[0,0,-3.5],C.frame));
 }
 define("底盘",[
-  plate("200×150四足底板",[chamfer(200,150,20),...strutXY.map(([x,y])=>circle(1.7,x,y)),...wireHoles],6,[0,0,-3],C.frame),
+  plate("200×150四足底板",[rounded(200,150,20),...strutXY.map(([x,y])=>circle(1.7,x,y)),...wireHoles],6,[0,0,-3],C.frame),
   ...jawArmBodies,
-  plate("围板定位止口",[chamfer(189.4,139.4,12),chamfer(185.4,135.4,10)],4.5,[0,0,2.5],C.frame),
+  plate("围板定位止口",[rounded(189.4,139.4,12),rounded(185.4,135.4,10)],4.5,[0,0,2.5],C.frame),
   // 电控板铜柱座：柱顶z8=板下5mm间隙，Ø2.5引孔自攻。树莓派58×48@(±29,40±24)；舵机板34×48@(±17,-25±24)。
   ...[...[-29,29].flatMap(x=>[16,64].map(y=>[x,y] as [number,number])),...[-17,17].flatMap(x=>[-49,-1].map(y=>[x,y] as [number,number]))]
     .map(([x,y])=>tube("电控板柱座（Ø2.5自攻引孔）",4,5.5,[x,y,5.25],C.metal,[0,0,1],1.25)),
 ]);
-define("舱壁",[plate("200×150围板（前端出线窗）",[chamfer(200,150,20),chamfer(190,140,12),rect(30,3.6,0,-72.7)],39,[0,0,0],C.shell)]);
+define("舱壁",[plate("200×150围板（前端出线窗）",[rounded(200,150,20),rounded(190,140,12),rect(30,3.6,0,-72.7)],39,[0,0,0],C.shell)]);
 const mastHoleXY = [[-42,-60],[42,-60],[-42,-10],[42,-10]] as [number,number][];
 define("顶盖",[
   plate("可拆检修顶盖（含偏航上颚舌形、绑带长槽）",[roundMarked(coverOutline),...[-60,-20,20,60].map(x=>chamfer(8,40,3,x,-45)),...strutXY.map(([x,y])=>circle(1.7,x,y)),...mastHoleXY.map(([x,y])=>circle(1.7,x,y)),rect(17,52,-35,40),rect(17,52,35,40.01),circle(6,86,-48),circle(6,86,32),...tabHoles],5,[0,0,0],C.shell),

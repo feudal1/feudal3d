@@ -2114,29 +2114,6 @@ type MoveGesture = {
 
 const GHOST_OPACITY = 0.28;
 
-function assemblySolidSizes(root: THREE.Object3D): Map<string, { label: string; size: [number, number, number] }[]> {
-  const map = new Map<string, { label: string; size: [number, number, number] }[]>();
-  root.traverse((obj) => {
-    const mesh = obj as THREE.Mesh;
-    if (!mesh.isMesh || mesh.userData.isCut) return;
-    let node: THREE.Object3D | null = mesh.parent;
-    while (node) {
-      if (!node.visible) return;
-      node = node.parent;
-    }
-    const id = String(mesh.userData.componentId || "");
-    if (!id) return;
-    const size = aabbSizeMm(mesh.geometry);
-    if (!size) return;
-    const list = map.get(id) ?? [];
-    const body = Number(mesh.userData.bodyIndex ?? list.length);
-    list.push({ label: `实体${body + 1}`, size });
-    map.set(id, list);
-  });
-  for (const list of map.values()) list.sort((a, b) => Number(a.label.replace(/\D/g, "")) - Number(b.label.replace(/\D/g, "")));
-  return map;
-}
-
 function assembly3mfMeshes(root: THREE.Object3D, names: Map<string, string>): Mesh3mf[] {
   root.updateWorldMatrix(true, true);
   const out: Mesh3mf[] = [];
@@ -3327,26 +3304,6 @@ function formatFileSize(bytes: number): string {
 }
 
 
-type AsmFoldId = string;
-function AsmFoldBar<T extends AsmFoldId>({ open, onToggle, groups, leading }: {
-  open: T | null;
-  onToggle: (id: T) => void;
-  groups: { id: T; label: string; active?: boolean; body: React.ReactNode }[];
-  leading?: React.ReactNode;
-}) {
-  const current = groups.find(g => g.id === open) ?? null;
-  return <div>
-    <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-      {leading}
-      {groups.map(g => {
-        const isOpen = open === g.id;
-        return <button key={g.id} type="button" aria-expanded={isOpen} style={isOpen || g.active ? miniPrimaryBtnStyle : miniBtnStyle} onClick={() => onToggle(g.id)}>{g.label} {isOpen ? "▴" : "▾"}</button>;
-      })}
-    </div>
-    {current ? <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginTop: 6 }}>{current.body}</div> : null}
-  </div>;
-}
-
 const MOVE_CHANNELS: MoveChannel[] = ["tx", "ty", "tz", "rx", "ry", "rz"];
 
 /** 固定件六个轴都锁住。四杆只放开与销轴重合的那个转动，平移即使能被投影成转角也灰掉。按配合限制时，重合锁死的轴同样灰掉。 */
@@ -3436,7 +3393,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     if (treeOpen) setTreeOpen(false);
   }
   const [asmShot, setAsmShot] = useState(false);
-  const [partFold, setPartFold] = useState<"part" | "coord" | null>(null);
+
   /** 已收起的装配体 id；子级不渲染，顶层收起后整棵树只剩该装配体一行 */
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   /** 已在装配树里展开特征树的零件 id（零件行「展」按钮） */
@@ -3460,7 +3417,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   }, []);
   const [manualOffset, setManualOffset] = useState("0");
   const [absoluteInputs, setAbsoluteInputs] = useState({ x: "0", y: "0", z: "0", rx: "0", ry: "0", rz: "0" });
-  const [nameCopied, setNameCopied] = useState(false);
+
   const [projectFilePath, setProjectFilePath] = useState(() => getFeudal3dProjectFilePath());
   const [projectFileSize, setProjectFileSize] = useState(0);
   const [history, setHistory] = useState<AssemblySnapshot[]>([]);
@@ -5669,7 +5626,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     const comp = snapshot.components.find(c => c.id === featureFocus.componentId);
     return comp ? fittedCache.current.get(docKeyOf(comp)) ?? null : null;
   })();
-  const solidSizes = useMemo(() => (root ? assemblySolidSizes(root) : new Map<string, { label: string; size: [number, number, number] }[]>()), [root, rebuildVersion]);
+
   function tree(parent: string, depth = 0): React.ReactNode { return (children.get(parent) || [])
     .filter(c => !componentSearchIds || componentSearchIds.has(c.id))
     .map(c => {
@@ -5707,7 +5664,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       <input type="checkbox" aria-label={`显示 ${c.name}`} title={hidden.has(c.id) ? "显示这个零件" : "隐藏这个零件。指针放在零件上按 Tab，Shift+Tab 在原处显示"} disabled={c.suppressed} checked={!hidden.has(c.id)&&!c.suppressed} onClick={e => e.stopPropagation()} onChange={() => setHidden(old => { const n = new Set(old); n.has(c.id) ? n.delete(c.id) : n.add(c.id); return n; })} />
       <span style={{ minWidth: 0, flex: 1, display: "flex", flexDirection: "column" }}>
         <span style={treeItemNameStyle}>{c.assembly ? "▣" : "◇"} {c.name}</span>
-        {!c.assembly && solidSizes.get(c.id)?.length ? <span style={{ fontSize: 10.5, color: "#475569", whiteSpace: "normal", lineHeight: 1.35 }} title="各实体自身的包围框，毫米，X × Y × Z">{(solidSizes.get(c.id) ?? []).map(item => `${(solidSizes.get(c.id)?.length ?? 0) > 1 ? `${item.label} ` : ""}${formatAabbMm(item.size)}`).join(" · ")}</span> : null}
+
       </span>
       <span style={treeItemTypeStyle}>{[c.fixed ? "固定" : c.suppressed ? "压缩" : "", componentIsGhost(c.id) ? "透明" : ""].filter(Boolean).join(" ")}</span>
     </div>
@@ -6161,46 +6118,6 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
         {selectedPosition ? <div style={{ fontSize: 10.5, color: "#475569", marginTop: 3 }} title="该组件在装配坐标系中的当前位置">
           当前坐标 mm：X {coordinate(selectedPosition.x)} · Y {coordinate(selectedPosition.y)} · Z {coordinate(selectedPosition.z)}
         </div> : null}
-        {!component.assembly && solidSizes.get(component.id)?.length ? <div style={{ fontSize: 11, color: "#334155", marginTop: 3 }} title="各实体自身的包围框，毫米，X × Y × Z">
-          {(solidSizes.get(component.id) ?? []).map(item => <div key={item.label}>{(solidSizes.get(component.id)?.length ?? 0) > 1 ? `${item.label} ` : "包围框 "}{formatAabbMm(item.size)}</div>)}
-        </div> : null}
-        <div style={{ marginTop: 6 }}>
-          <AsmFoldBar
-            open={partFold}
-            onToggle={id => setPartFold(g => g === id ? null : id)}
-            groups={[
-              { id: "part" as const, label: "零件", active: !!isolated, body: <>
-                <button type="button" style={compactBtn} title={parentComp ? `选中其父级子装配「${parentComp.name}」` : "已是最顶层，回到整个项目视图"} onClick={selectParent}>{parentComp ? "选上一级" : "回顶层"}</button>
-                <button type="button" style={compactBtn} title={`复制零件名：${feudal3dPartNameOf(component.name, component.path)}`} onClick={() => { void (async () => { const ok = await copyFeudal3dText(feudal3dPartNameOf(component.name, component.path)); setNameCopied(ok); if (ok) window.setTimeout(() => setNameCopied(false), 1500); })(); }}>{nameCopied ? "已复制 ✓" : "复制零件名"}</button>
-                <button type="button" style={compactBtn} onClick={() => { setMateListComponentId(component.id); setComponentMateQuery(""); setSelectedMateIds(new Set()); }}>查看配合</button>
-                <button type="button" style={compactBtn} disabled={busy || !hasParts} onClick={() => { if (mateDraft) cancelCreateMate(); else beginCreateMate(); }}>{mateDraft ? "取消新建配合" : "新建配合"}</button>
-                <button type="button" style={compactBtn} onClick={() => { setIsolated(isolated ? null : component.id); setFit(v => v + 1); }}>{isolated ? "返回整机" : "单独查看"}</button>
-                <button type="button" style={ghost.has(component.id) ? compactPrimaryBtn : compactBtn} title="把这个零件画成半透明，方便看内部；子装配会连同下级一起透明，再点一次恢复" onClick={() => toggleGhostIds([component.id])}>{ghost.has(component.id) ? "取消透明" : "透明"}</button>
-                {fitted?.sheet ? <button type="button" style={compactPrimaryBtn} onClick={() => onOpenPart?.({ name: component.name, features: [], sheet: fitted.sheet, partKey: docKeyOf(component), sourcePath: snapshot!.sourcePath, capturedAt: snapshot!.capturedAt })}>钣金编辑</button> : null}
-                {fitted?.nativeBodies ? <button type="button" style={fitted?.sheet ? compactBtn : compactPrimaryBtn} onClick={() => onOpenPart?.({ name: component.name, features: [], nativeBodies: fitted.nativeBodies!.map(copyNativeBody), partKey: docKeyOf(component), sourcePath: snapshot!.sourcePath, capturedAt: snapshot!.capturedAt })}>去建模编辑</button> : null}
-                {fitted && !fitted.nativeBodies && !fitted.sheet ? <button type="button" style={compactBtn} onClick={() => onOpenPart?.({ name: component.name, features: fitted.features })}>去建模编辑</button> : null}
-                {fitted ? <a
-                  href={/\.f3d\.json$/i.test(projectFilePath) ? feudal3dPartWindowUrl(projectFilePath, docKeyOf(component)) : undefined}
-                  style={{ ...compactBtn, textDecoration: "none", textAlign: "center", cursor: /\.f3d\.json$/i.test(projectFilePath) ? "pointer" : "not-allowed", opacity: /\.f3d\.json$/i.test(projectFilePath) ? 1 : 0.45 }}
-                  title={/\.f3d\.json$/i.test(projectFilePath) ? "建模页里编辑这个零件：同一个项目文件，改动写回这份文件；在本页打开，浏览器返回回到装配" : "先把项目保存成 .f3d.json，才能去建模页编辑零件"}
-                >新窗口编辑</a> : null}
-                <button type="button" style={compactDangerBtn} disabled={busy} title={multiSelectedIds.size > 1 ? `从项目中批量删除已选的 ${multiSelectedIds.size} 个模型；子装配的子件和相关配合也会一并移除（也可按 Delete 键）` : "从项目中删除该组件；子装配连子件、相关配合一并移除（也可按 Delete 键）"} onClick={() => { void deleteSelected(); }}>{multiSelectedIds.size > 1 ? `删除所选模型（${multiSelectedIds.size}）` : component.assembly ? "删除子装配" : "删除零件"}</button>
-                <button type="button" style={compactBtn} onClick={() => { setSelected(""); setMultiSelectedIds(new Set()); setIsolated(null); }}>取消选择</button>
-              </> },
-              { id: "coord" as const, label: "坐标", body: <div style={{ width: "100%", padding: "4px 5px", borderRadius: 5, background: "#f1f5f9", fontSize: 10.5, boxSizing: "border-box" }}>
-                <div style={{ marginBottom: 3 }}>绝对位置 mm</div>
-                <div style={{ display: "flex", alignItems: "center", gap: 3 }}>
-                  {(["x", "y", "z"] as const).map(axis => <label key={axis} style={{ display: "flex", alignItems: "center", gap: 2, flex: 1 }}>{axis.toUpperCase()}<input type="number" step="0.1" value={absoluteInputs[axis]} onChange={e => setAbsoluteInputs(v => ({ ...v, [axis]: e.target.value }))} style={{ minWidth: 0, width: "100%", height: 28, boxSizing: "border-box", font: "inherit", fontSize: 11, padding: "2px 3px" }} /></label>)}
-                </div>
-                <div style={{ margin: "4px 0 3px" }}>绝对姿态 °</div>
-                <div style={{ display: "flex", alignItems: "center", gap: 3 }}>
-                  {(["rx", "ry", "rz"] as const).map(axis => <label key={axis} style={{ display: "flex", alignItems: "center", gap: 2, flex: 1 }}>{axis.slice(1).toUpperCase()}<input type="number" step="0.1" value={absoluteInputs[axis]} onChange={e => setAbsoluteInputs(v => ({ ...v, [axis]: e.target.value }))} style={{ minWidth: 0, width: "100%", height: 28, boxSizing: "border-box", font: "inherit", fontSize: 11, padding: "2px 3px" }} /></label>)}
-                </div>
-                <button type="button" style={{ ...compactBtn, marginTop: 4, width: "100%" }} disabled={busy || !root} onClick={() => { void applyAbsoluteCoordinates(component.id); }}>应用绝对坐标</button>
-              </div> },
-            ]}
-          />
-        </div>
         {(() => {
           const partMotors = (snapshot?.motors ?? []).filter(m => m.componentId === component.id);
           return <div style={{ marginTop: 7, paddingTop: 6, borderTop: "1px solid #e5eaf1" }}>
