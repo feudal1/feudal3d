@@ -252,15 +252,20 @@ for (const leg of legs) {
   const tHoles = [circle(11,...L(0,0)),circle(1.7,...L(20,7)),circle(1.7,...L(20,-7)),circle(1.7,...L(27,0))];
   coverOutline = mergeTab(coverOutline, tabLoop);
   tabHoles.push(...tHoles);
-  // 下颚垫板：舌根外张喇叭肩与上颚（R90切线弧）同型——flare点按上颚弧在腿局部系的实测轮廓
-  const padFlare = [[-4.2,16],[-13,16.4],[-21.7,17.7],[-30.3,19.9],[-38.6,23],[-45,27]] as Pt[];
+  // 下颚垫板：舌根外张喇叭肩与上颚（R90切线弧）同型——两侧肩不对称（底盘角在腿局部系偏一侧），
+  // apex点后接楔段贴板边钻回板下，根边藏板内；根角戳出板边会露尖口。
+  // 深肩永远在远离底盘角的一侧：角在局部系y的符号决定镜像（右前/左后深肩在+y，左前/右后在-y）
+  const cornerY = (Math.sign(leg.at[0])*100-leg.at[0])*t[0]+(Math.sign(leg.at[1])*75-leg.at[1])*t[1];
+  const fy = cornerY > 0 ? -1 : 1;
+  const P = (x:number,y:number):Pt => L(x,y*fy);
   const padLoop: Loop = [
-    L(-45,-27),L(-45,27),
-    ...padFlare.map(([x,y])=>L(x,y)),
-    L(28,16),...Array.from({length:5},(_,k)=>{const a=(k+1)/6*Math.PI/2;return L(28+8*Math.sin(a),8+8*Math.cos(a));}),
-    L(36,8),L(36,-8),...Array.from({length:5},(_,k)=>{const a=(k+1)/6*Math.PI/2;return L(28+8*Math.cos(a),-8-8*Math.sin(a));}),
-    L(28,-16),
-    ...padFlare.map(([x,y])=>L(x,-y)).reverse(),
+    P(-51,-28),P(-51,-8),P(-43.5,-8),P(-43.5,-2),P(-51,-2),P(-51,20), // 根边咬口让支柱栓孔（局部(-46,∓5)）
+    P(-46,20.6),P(-38.6,23),P(-30.3,19.9),P(-21.7,17.7),P(-13,16.4),P(-4.2,16), // 深肩：楔入→apex→舌边
+    P(28,16),...Array.from({length:5},(_,k)=>{const a=(k+1)/6*Math.PI/2;return P(28+8*Math.sin(a),8+8*Math.cos(a));}),
+    P(36,8),P(36,-8),...Array.from({length:5},(_,k)=>{const a=(k+1)/6*Math.PI/2;return P(28+8*Math.cos(a),-8-8*Math.sin(a));}),
+    P(28,-16),
+    P(4.1,-16),P(-10,-17.5),P(-16,-18.7),P(-22,-20), // 浅肩：舌边→apex
+    P(-43.6,-26.7), // 浅肩楔段贴板边收
   ];
   jawArmBodies.push(plate("偏航甲板延伸垫板（机身下颚）",[padLoop,circle(11,...L(0,0)),...[-7.5,7.5].flatMap(y=>[13,28].map(x=>circle(1.7,...L(x,y))))],4.5,[0,0,-3.5],C.frame));
 }
