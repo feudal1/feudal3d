@@ -37,7 +37,7 @@ import {cardStyle,hintChipStyle,miniBtnStyle,miniDangerBtnStyle,miniPrimaryBtnSt
 import { claimFeudal3dGamepad, FEUDAL3D_GAMEPAD_HINT, Feudal3dGamepadCrosshair, Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, feudal3dAimClient, feudal3dAimNdc, feudal3dGamepadTyping, handleFeudal3dGamepadMenu, readFeudal3dGamepad, registerFeudal3dGamepadBack, registerFeudal3dGamepadMenu, stepFeudal3dPointer, type Feudal3dGamepadMenuAction } from "./feudal3dGamepad";
 import { assemblyAxisProbe, hingeAxisMoves, rigidDeltaMoves, solvePlanarHinges, type AssemblyAxisChannel } from "./feudal3dHinge";
 import { applyMotorAngle, defaultMotorAxis, motorAxisVector, type AssemblyMotor, type MotorAxis } from "./feudal3dMotor";
-import { aabbSizeMm, download3mf, downloadStl, fileStem3mf, formatAabbMm, meshFromGeometry, type Mesh3mf } from "./feudal3d3mf";
+import { aabbSizeMm, buildStl, download3mf, downloadStl, fileStem3mf, formatAabbMm, meshFromGeometry, type Mesh3mf } from "./feudal3d3mf";
 import { parseStepFile } from "./stepLoader";
 import type { StepNodeData, StepParseResult } from "./stepParseTypes";
 
@@ -3445,6 +3445,9 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const [arrayName, setArrayName] = useState("零件阵列");
   /** 项目模型列表面板：从当前快照派生，新建/插入/阵列的模型自动进列表 */
   const [modelsOpen, setModelsOpen] = useState(false);
+  /** 零件栏「打印时间」：最近一次切片估算结果与进行中标记 */
+  const [printEstimate, setPrintEstimate] = useState<{ id: string; text: string } | null>(null);
+  const [printEstimateBusy, setPrintEstimateBusy] = useState(false);
   /** 右上角参考窗：装配页里缩略卡收进「更多」，菜单项按这个状态显示 */
   const referenceState = useSyncExternalStore(onFeudal3dReferenceState, feudal3dReferenceState);
   // 项目文件字节数：打开/保存后刷新，「更多」菜单的提示里显示
@@ -3905,6 +3908,58 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     setMessage(objects.length === 1 ? `已导出 ${saved}` : `已导出 ${saved}，里面 ${objects.length} 个 STL，每个实体一个文件`);
   }
   function toggleGhostSelected() { toggleGhostIds(ghostIds()); }
+  /** 选中件（含子装配全部后代）合成一个 STL 发服务端切片，读回打印时间/用料估算 */
+  async function estimatePrintTime(comp: Component) {
+    if (!root || !snapshot || printEstimateBusy) return;
+    const ids = new Set<string>([comp.id]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const c of snapshot.components) if (c.parentId && ids.has(c.parentId) && !ids.has(c.id)) { ids.add(c.id); grew = true; }
+    }
+    root.updateWorldMatrix(true, true);
+    const objects: Mesh3mf[] = [];
+    root.traverse(obj => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh || mesh.userData.isCut || !ids.has(String(mesh.userData.componentId || ""))) return;
+      let node: THREE.Object3D | null = mesh;
+      while (node) { if (!node.visible) return; node = node.parent; }
+      const item = meshFromGeometry(comp.name, mesh.geometry, mesh.matrixWorld, false);
+      if (item) objects.push(item);
+    });
+    if (!objects.length) { setMessage("这个零件没有可切的实体网格"); return; }
+    let totalV = 0, totalT = 0;
+    for (const m of objects) { totalV += m.vertices.length; totalT += m.triangles.length; }
+    const vertices = new Float32Array(totalV), triangles = new Uint32Array(totalT);
+    let vo = 0, to = 0;
+    for (const m of objects) {
+      const base = vo / 3;
+      vertices.set(m.vertices, vo); vo += m.vertices.length;
+      for (let i = 0; i < m.triangles.length; i++) triangles[to + i] = m.triangles[i] + base;
+      to += m.triangles.length;
+    }
+    const stl = buildStl({ name: comp.name, vertices, triangles });
+    let bin = "";
+    for (let i = 0; i < stl.length; i += 0x8000) bin += String.fromCharCode(...stl.subarray(i, i + 0x8000));
+    setPrintEstimateBusy(true);
+    setPrintEstimate({ id: comp.id, text: "切片估算中（约十几秒到一分钟）…" });
+    try {
+      const res = await fetch(`${getChatProxyDefaultOrigin()}/api/feudal3d-print-time`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ stl: btoa(bin), name: comp.name }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.ok) {
+        setPrintEstimate({ id: comp.id, text: `约 ${data.time || "?"} · 用料 ${data.grams || "?"}g（0.2mm 标准档 PLA）` });
+      } else {
+        setPrintEstimate({ id: comp.id, text: `估算失败：${data?.error || `HTTP ${res.status}`}` });
+      }
+    } catch (e) {
+      setPrintEstimate({ id: comp.id, text: `估算失败：${e instanceof Error ? e.message : String(e)}` });
+    } finally {
+      setPrintEstimateBusy(false);
+    }
+  }
   /** 进入/退出移动模式（左上角「观察|移动」、菜单与 Esc 共用） */
   function enterMoveMode() {
     if (moveMode) return;
@@ -6051,7 +6106,9 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
           }}>编辑模型</button> : null}
           <button type="button" style={compactBtn} title={`复制名称：${component.name}`} onClick={() => { void copyFeudal3dText(component.name).then(ok => setMessage(ok ? `已复制实体名称：${component.name}` : "复制实体名称失败")); }}>复制名称</button>
           <button type="button" style={compactDangerBtn} title="从项目中删除；子装配连子件、相关配合一并移除（确认后删除）" disabled={busy} onClick={() => { void deleteSelected(); }}>{component.assembly ? "删除子装配" : "删除零件"}</button>
+          <button type="button" style={compactBtn} title="把选中件导成 STL 交给 ElegooSlicer 切片，读回预计打印时间和用料" disabled={printEstimateBusy} onClick={() => { void estimatePrintTime(component); }}>{printEstimateBusy ? "切片中…" : "打印时间"}</button>
         </div>
+        {printEstimate?.id === component.id ? <div style={{ fontSize: 10.5, color: "#475569", marginTop: 3 }}>打印估算：{printEstimate.text}</div> : null}
         <div style={{ fontSize: 10.5, color: "#64748b", marginTop: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={component.path}>{component.path}</div>
         {selectedPosition ? <div style={{ fontSize: 10.5, color: "#475569", marginTop: 3 }} title="该组件在装配坐标系中的当前位置">
           当前坐标 mm：X {coordinate(selectedPosition.x)} · Y {coordinate(selectedPosition.y)} · Z {coordinate(selectedPosition.z)}

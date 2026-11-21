@@ -1,6 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { existsSync, promises as fs } from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
@@ -15,6 +16,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const execFileAsync = promisify(execFile);
 const ALLOW_ORIGIN = "*";
 const REPO_ROOT = path.resolve(__dirname, "../..");
+const FEUDAL_ROOT = path.resolve(__dirname, "..");
 
 function stripBom(raw) {
   return raw && raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
@@ -1569,6 +1571,54 @@ export async function handleFeudal3dApi(req, res) {
         json(res, 400, { success: false, message: "需要 dataUrl 或 command" });
       } catch (err) {
         json(res, 400, { success: false, message: err instanceof Error ? err.message : String(err) });
+      }
+      return true;
+    }
+    // 零件打印时间估算：收 STL(base64)，跑 ElegooSlicer CLI 切片，读 gcode 尾部统计
+    if (feudal3dPath === "/api/feudal3d-print-time" && req.method === "POST") {
+      try {
+        const body = await readJsonBody(req);
+        const stl = typeof body?.stl === "string" ? body.stl : "";
+        const partName = String(body?.name || "part").replace(/[\\/:*?"<>|\s]+/g, "-").slice(0, 40) || "part";
+        if (!stl) {
+          json(res, 400, { ok: false, error: "缺少 stl(base64)" });
+          return true;
+        }
+        const buf = Buffer.from(stl, "base64");
+        if (buf.length < 100) {
+          json(res, 400, { ok: false, error: "STL 数据太短" });
+          return true;
+        }
+        const workDir = path.join(os.tmpdir(), "feudal3d-slice", `${Date.now()}-${process.pid}`);
+        await fs.mkdir(workDir, { recursive: true });
+        const stlPath = path.join(workDir, `${partName}.stl`);
+        await fs.writeFile(stlPath, buf);
+        const script = path.join(FEUDAL_ROOT, "scripts", "elegoo-slice.mts");
+        const log = await new Promise((resolve) => {
+          // npx 是 .cmd，Windows 下必须走 shell 才能解析（直接 execFile 会 EINVAL）
+          const p = spawn(`npx tsx "${script}" "${stlPath}" "${workDir}"`, { cwd: FEUDAL_ROOT, shell: true, windowsHide: true });
+          let out = "";
+          p.stdout.on("data", (d) => { out += d; });
+          p.stderr.on("data", (d) => { out += d; });
+          const timer = setTimeout(() => { try { p.kill(); } catch { /* 忽略 */ } }, 300000);
+          p.on("close", (code) => { clearTimeout(timer); resolve(`${out}\n[exit ${code}]`); });
+          p.on("error", (e) => { clearTimeout(timer); resolve(`${out}\n[spawn ${String(e)}]`); });
+        });
+        const gcode = (await fs.readdir(workDir)).filter((f) => f.endsWith(".gcode"));
+        if (!gcode.length) {
+          json(res, 500, { ok: false, error: "切片没产出 gcode", log: log.slice(-2000) });
+          return true;
+        }
+        const raw = await fs.readFile(path.join(workDir, gcode[0]), "utf8");
+        const tail = raw.slice(-30000);
+        const time = tail.match(/estimated printing time \(normal mode\)\s*=\s*([^\n;]+)/i)?.[1]?.trim() || "";
+        const grams = Number(tail.match(/total filament used \[g\]\s*=\s*([0-9.]+)/i)?.[1]
+          ?? tail.match(/filament used \[g\]\s*=\s*([0-9.]+)/i)?.[1]) || 0;
+        const filamentMm = Number(tail.match(/total filament used \[mm\]\s*=\s*([0-9.]+)/i)?.[1]
+          ?? tail.match(/filament used \[mm\]\s*=\s*([0-9.]+)/i)?.[1]) || 0;
+        json(res, 200, { ok: true, time, grams, filamentMm, gcode: gcode[0] });
+      } catch (err) {
+        json(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
       }
       return true;
     }
