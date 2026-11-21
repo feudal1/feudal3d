@@ -130,7 +130,6 @@ function filletAt(b: Loop, i: number, r: number): { arc: Loop; backN: number; ne
   if (alpha < 0.1 || alpha > Math.PI-0.1) return null;
   const d = r/Math.tan(alpha/2); // 切点距离不设帽——半径该多大就回走多远，边不够长时walkDist自然截到端点
   const back = walkDist(b, i, -1, d), fwd = walkDist(b, i, 1, d);
-  if (process.env.DBG_FILLET) console.error(`fillet@${i} r=${r} alpha=${(alpha*180/Math.PI).toFixed(1)} d=${d.toFixed(1)} backN=${back.consumed} nextI=${i+fwd.consumed} v=${v.map(x=>x.toFixed(1))}`);
   const t1 = back.p, t2 = fwd.p;
   const bi = n2([u1[0]+u2[0], u1[1]+u2[1]]);
   const c: Pt = [v[0]+bi[0]*d/Math.cos(alpha/2), v[1]+bi[1]*d/Math.cos(alpha/2)];
@@ -141,22 +140,13 @@ function filletAt(b: Loop, i: number, r: number): { arc: Loop; backN: number; ne
   for (let k = 1; k <= 8; k++) { const a = a1 + da*k/8; arc.push([c[0]+rr*Math.cos(a), c[1]+rr*Math.sin(a)]); }
   return { arc, backN: back.consumed, nextI: i + fwd.consumed };
 }
-/** 标记点应用圆角：接驳点先沿外法线外推再倒R30——弧鼓出轮廓成凸圆肩（纯倒角是往里挖的凹坑）；耳尖R8。
- *  外推量 p=外鼓14+r(1/sin(α/2)-1)：保证弧顶净鼓出接驳点外14mm；切点回走时吞掉中间微段顶点（跨数组首尾用跳过集处理） */
+/** 标记点应用圆角：舌根接驳点是凹口顶，切线弧在凹口侧成凸肩——d=r/tan(α/2)=0.414r，
+ *  r要给够弧才有跨距：R90→回走37mm、弧顶外鼓~26mm成饱满圆肩；耳尖R8。 */
 function roundMarked(pts: MarkedPt[]): Loop {
   const b = pts.map(q => q.p), n = pts.length;
-  for (let i = 0; i < n; i++) {
-    if (!pts[i].j) continue;
-    const v = b[i];
-    const u1 = n2([b[(i-1+n)%n][0]-v[0], b[(i-1+n)%n][1]-v[1]]), u2 = n2([b[(i+1)%n][0]-v[0], b[(i+1)%n][1]-v[1]]);
-    const alpha = Math.acos(Math.max(-1, Math.min(1, u1[0]*u2[0]+u1[1]*u2[1])));
-    const bi = n2([u1[0]+u2[0], u1[1]+u2[1]]);
-    const p = 6 + 30*(1/Math.sin(alpha/2) - 1);
-    b[i] = [v[0]-bi[0]*p, v[1]-bi[1]*p];
-  }
   const arcs = new Map<number, Loop>(), skip = new Set<number>();
   for (let i = 0; i < n; i++) {
-    const r = pts[i].j ? 30 : pts[i].t ? 8 : 0;
+    const r = pts[i].j ? 90 : pts[i].t ? 8 : 0;
     if (!r) continue;
     const f = filletAt(b, i, r);
     if (!f) continue;
