@@ -33,7 +33,7 @@ import { openRefSitePopup } from "./Feudal3dReferencePanel";
 import { registerScreenshotRegionPicker } from "./feudal3dScreenshotPicker";
 import { feudal3dPartWindowUrl, getInstanceId, openAnotherFeudal3dWindow } from "./instanceScope";
 import { sharedClipboardOverflowItems, sharedDevinChatOverflowItem, sharedMeasureOverflowItem, sharedPurchasedOverflowItem, sharedRecentOverflowItem, sharedRefSitesOverflowItem, sharedRevealFolderOverflowItem, sharedShotOverflowItem, sharedSketchTo3dOverflowItem, sharedViewOverflowItems, sharedWindowOverflowItems } from "./feudal3dSharedMenu";
-import {cardStyle,hintChipStyle,miniBtnStyle,miniDangerBtnStyle,miniPrimaryBtnStyle,msgStyle,treeItemNameStyle,treeItemSelectedStyle,treeItemStyle,treeItemTypeStyle,treeListStyle,treePanelStyle,treeTabBtnStyle,treeTabRowStyle,popupMenuStyle,popupMenuItemStyle,popupMenuPrimaryItemStyle,popupMenuSectionStyle} from "./feudal3dPanelStyles";
+import {cardStyle,hintChipStyle,miniBtnStyle,miniDangerBtnStyle,miniPrimaryBtnStyle,msgStyle,treeItemNameStyle,treeItemSelectedStyle,treeItemStyle,treeItemTypeStyle,treeListStyle,treePanelStyle,treeTabBtnStyle,treeTabRowStyle} from "./feudal3dPanelStyles";
 import { claimFeudal3dGamepad, FEUDAL3D_GAMEPAD_HINT, Feudal3dGamepadCrosshair, Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, feudal3dAimClient, feudal3dAimNdc, feudal3dGamepadTyping, handleFeudal3dGamepadMenu, readFeudal3dGamepad, registerFeudal3dGamepadBack, registerFeudal3dGamepadMenu, stepFeudal3dPointer, type Feudal3dGamepadMenuAction } from "./feudal3dGamepad";
 import { assemblyAxisProbe, hingeAxisMoves, rigidDeltaMoves, solvePlanarHinges, type AssemblyAxisChannel } from "./feudal3dHinge";
 import { applyMotorAngle, defaultMotorAxis, motorAxisVector, type AssemblyMotor, type MotorAxis } from "./feudal3dMotor";
@@ -3370,25 +3370,6 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const [viewAlign, setViewAlign] = useState<AssemblyViewAlign | null>(null);
   const [isolated,setIsolated]=useState<string|null>(null);
   const [treeOpen,setTreeOpen]=useState(false);
-  /** 模型树实体菜单：点零件行在选中之外弹出（编辑模型 / 透明 / 隐藏 / 删除）；移动/多选/配合模式不弹 */
-  const [entityMenu, setEntityMenu] = useState<{ id: string; x: number; y: number } | null>(null);
-  const entityMenuRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    if (!entityMenu) return;
-    let armed = false;
-    const arm = window.setTimeout(() => { armed = true; }, 120);
-    const onDoc = (event: PointerEvent) => {
-      if (armed && !(entityMenuRef.current && event.target instanceof Node && entityMenuRef.current.contains(event.target))) setEntityMenu(null);
-    };
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setEntityMenu(null); };
-    document.addEventListener("pointerdown", onDoc);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.clearTimeout(arm);
-      document.removeEventListener("pointerdown", onDoc);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [entityMenu]);
   if (closeAsmLevelOnLoad) {
     closeAsmLevelOnLoad = false;
     if (treeOpen) setTreeOpen(false);
@@ -3466,8 +3447,6 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const [modelsOpen, setModelsOpen] = useState(false);
   /** 右上角参考窗：装配页里缩略卡收进「更多」，菜单项按这个状态显示 */
   const referenceState = useSyncExternalStore(onFeudal3dReferenceState, feudal3dReferenceState);
-  // 模型树和项目模型列表都收起时，实体菜单一并收起
-  useEffect(() => { if (!treeOpen && !modelsOpen) setEntityMenu(null); }, [treeOpen, modelsOpen]);
   // 项目文件字节数：打开/保存后刷新，「更多」菜单的提示里显示
   useEffect(() => {
     if (!projectFilePath || /^browser-feudal3d[\\/]/i.test(projectFilePath)) { setProjectFileSize(0); return; }
@@ -4370,7 +4349,6 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     stopMotorSim();
     setMotorMode(false);
     setFeatureFocus(null);
-    setEntityMenu(null);
     setInterferenceReport(null);
     skipRebuildFor.current = null;
     try {
@@ -4693,7 +4671,6 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       if (hide) next.add(id); else next.delete(id);
       return next;
     });
-    setEntityMenu(menu => menu?.id === id ? null : menu);
     setMessage(hide ? `已隐藏「${comp.name}」。指针放回原处按 Shift+Tab 可重新显示` : `已显示「${comp.name}」`);
   }
   function setComponentGhost(id: string, on: boolean) {
@@ -4760,7 +4737,6 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       setSelected(next.has(id) ? id : [...next].at(-1) ?? "");
       setMateId("");
       setIsolated(null);
-      setEntityMenu(null);
       setMessage(next.size ? `已选中 ${next.size} 个模型（Ctrl+点击可加选/取消；「保存位姿快照」只存选中件）` : "已清空多选");
       return;
     }
@@ -5635,7 +5611,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     const folded = canFold && collapsed.has(c.id) && !componentSearchIds;
     const featureOpen = !c.assembly && featureTreeIds.has(c.id);
     return <div key={c.id}>
-    <div data-tree-id={c.id} style={{ ...(selected === c.id || multiSelectedIds.has(c.id) ? treeItemSelectedStyle : treeItemStyle), paddingLeft: depth * 12 + 4 }} title={c.assembly ? undefined : "单击选中并弹出实体菜单（编辑模型 / 透明 / 隐藏 / 删除）；Ctrl+点击加选/取消多选"} onClick={e => { const additive = e.ctrlKey || e.metaKey; pickComponent(c.id, additive); if (!additive && !c.assembly && !moveMode && !multiSelectMode && !mateDraft) setEntityMenu({ id: c.id, x: e.clientX, y: e.clientY }); }}>
+    <div data-tree-id={c.id} style={{ ...(selected === c.id || multiSelectedIds.has(c.id) ? treeItemSelectedStyle : treeItemStyle), paddingLeft: depth * 12 + 4 }} title={c.assembly ? undefined : "单击选中（编辑模型 / 透明 / 隐藏 / 删除在「零件栏」里）；Ctrl+点击加选/取消多选"} onClick={e => { const additive = e.ctrlKey || e.metaKey; pickComponent(c.id, additive); }}>
       {canFold ? (
         <button
           type="button"
@@ -5878,7 +5854,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
           />
       </div>
       {treeOpen ? (
-        <div style={treePanelStyle}>
+        <div style={{ ...treePanelStyle, width: 240 }}>
           <div style={treeTabRowStyle}>
             <button type="button" style={treeTabBtnStyle(true)}>模型树 {snapshot?.components.length || 0}</button>
             <span style={{ flex: 1 }} />
@@ -5916,7 +5892,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
         </div>
       ) : null}
       {modelsOpen ? (
-        <div style={{ ...treePanelStyle, maxHeight: "min(52vh, 480px)" }}>
+        <div style={{ ...treePanelStyle, width: 240, maxHeight: "min(52vh, 480px)" }}>
           <div style={treeTabRowStyle}>
             <button type="button" style={treeTabBtnStyle(true)}>项目模型 {projectModels.length}</button>
             <span style={{ flex: 1 }} />
@@ -5929,7 +5905,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
             {projectModels.length ? projectModels.map(c => {
               const parent = c.parentId ? snapshot?.components.find(x => x.id === c.parentId) : undefined;
               const tags = [parent ? `子装配「${parent.name}」内` : "顶层", c.fixed ? "固定" : "", c.suppressed ? "压缩" : "", hidden.has(c.id) ? "隐藏" : "", componentIsGhost(c.id) ? "透明" : ""].filter(Boolean).join(" · ");
-              return <button type="button" key={c.id} style={{ ...(selected === c.id || multiSelectedIds.has(c.id) ? treeItemSelectedStyle : treeItemStyle), boxSizing: "border-box" }} title={`选中「${c.name}」；并弹出实体菜单（编辑模型 / 透明 / 隐藏 / 删除）；Ctrl+点击加选/取消多选`} onClick={e => { const additive = e.ctrlKey || e.metaKey; pickComponent(c.id, additive); if (!additive && !moveMode && !multiSelectMode && !mateDraft) setEntityMenu({ id: c.id, x: e.clientX, y: e.clientY }); }}>
+              return <button type="button" key={c.id} style={{ ...(selected === c.id || multiSelectedIds.has(c.id) ? treeItemSelectedStyle : treeItemStyle), boxSizing: "border-box" }} title={`选中「${c.name}」（编辑模型 / 透明 / 隐藏 / 删除在「零件栏」里）；Ctrl+点击加选/取消多选`} onClick={e => { const additive = e.ctrlKey || e.metaKey; pickComponent(c.id, additive); }}>
                 <span style={{ minWidth: 0, flex: 1, display: "flex", flexDirection: "column", alignItems: "stretch" }}>
                   <span style={treeItemNameStyle}>◇ {c.name}</span>
                   <span style={{ fontSize: 10.5, color: "#909399", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{tags}</span>
@@ -5944,45 +5920,6 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
           </div>
         </div>
       ) : null}
-
-      {/* 实体菜单：模型树 / 项目模型列表里点零件行弹出（编辑模型 / 透明 / 隐藏 / 删除），点外面或 Escape 收起 */}
-      {entityMenu && (treeOpen || modelsOpen) ? (() => {
-        const comp = snapshot?.components.find(c => c.id === entityMenu.id);
-        if (!comp || comp.assembly) return null;
-        const part = fittedCache.current.get(docKeyOf(comp));
-        const width = 190, pad = 8;
-        let left = Math.min(entityMenu.x, window.innerWidth - width - pad);
-        if (left < pad) left = pad;
-        let top = Math.min(entityMenu.y, window.innerHeight - 260);
-        if (top < pad) top = pad;
-        const close = () => setEntityMenu(null);
-        return (
-          <div ref={entityMenuRef} role="menu" aria-label={`实体菜单 ${comp.name}`} style={{ ...popupMenuStyle, top, left }}>
-            <div style={popupMenuSectionStyle}>{comp.name} · 零件</div>
-            <button type="button" role="menuitem" style={popupMenuPrimaryItemStyle} title={part ? "去建模页编辑这个零件（草图 / 特征 / 钣金）" : "此零件还没有拟合出可编辑的建模数据"} onClick={() => {
-              close();
-              if (!snapshot) { setMessage("装配快照还没有加载完，等一下再点"); return; }
-              if (!part) { setMessage(`零件还没有拟合出可编辑的建模数据（键 ${docKeyOf(comp)}，已拟合 ${fittedCache.current.size} 个），等重建完成再点`); return; }
-              if (!onOpenPart) { setMessage("这个窗口没有接「编辑模型」入口"); return; }
-              try {
-                if (part.error) { setMessage(`零件拟合失败：${part.error}`); return; }
-                if (part.sheet) { onOpenPart({ name: comp.name, features: [], sheet: part.sheet, partKey: docKeyOf(comp), sourcePath: snapshot.sourcePath, capturedAt: snapshot.capturedAt }); return; }
-                if (part.nativeBodies) { onOpenPart({ name: comp.name, features: [], nativeBodies: part.nativeBodies.map(copyNativeBody), partKey: docKeyOf(comp), sourcePath: snapshot.sourcePath, capturedAt: snapshot.capturedAt }); return; }
-                onOpenPart({ name: comp.name, features: part.features });
-              } catch (e) {
-                setMessage(`打开零件编辑失败：${e instanceof Error ? e.message : String(e)}`);
-              }
-            }}>编辑模型</button>
-            <button type="button" role="menuitem" style={popupMenuItemStyle} title={`复制当前项名称：${comp.name}`} onClick={() => {
-              close();
-              void copyFeudal3dText(comp.name).then(ok => setMessage(ok ? `已复制实体名称：${comp.name}` : "复制实体名称失败"));
-            }}>复制实体名称</button>
-            <button type="button" role="menuitem" style={popupMenuItemStyle} title="把这个零件画成半透明，方便看内部；再点一次恢复" disabled={comp.suppressed} onClick={() => { close(); toggleGhostIds([comp.id]); }}>{componentIsGhost(comp.id) ? "取消透明" : "透明"}</button>
-            <button type="button" role="menuitem" style={popupMenuItemStyle} title={hidden.has(comp.id) ? "重新显示这个零件" : "暂时隐藏这个零件（不删除）。指针放在零件上按 Tab 同样有效，Shift+Tab 在原处显示"} disabled={comp.suppressed} onClick={() => { close(); setHidden(old => { const next = new Set(old); if (next.has(comp.id)) next.delete(comp.id); else next.add(comp.id); return next; }); }}>{hidden.has(comp.id) ? "显示" : "隐藏"}</button>
-            <button type="button" role="menuitem" style={popupMenuItemStyle} title="从项目中删除该零件；子装配连子件、相关配合一并移除（确认后删除）" disabled={busy} onClick={() => { close(); void deleteSelected(); }}>删除零件</button>
-          </div>
-        );
-      })() : null}
     </div>
     {mateDraft || chosenMate || component || mateListComponent || measurePlanes ? (
       <div style={{ position: "absolute", right: 12, top: 12, width: 268, maxWidth: "min(268px, calc(100% - 24px))", maxHeight: "calc(100% - 24px)", overflowY: "auto", zIndex: 40, display: "flex", flexDirection: "column", gap: 8, pointerEvents: "none" }}>
@@ -6099,9 +6036,25 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
           <div style={{ fontWeight: 700, fontSize: 12.5, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={`${component.name} · ${component.fixed ? "固定" : "浮动"}`}>{component.name} · {component.fixed ? "固定" : "浮动"}</div>
           <button type="button" style={component.fixed ? compactPrimaryBtn : compactBtn} title={component.fixed ? "改回浮动后，在所属装配里可以被配合带动" : "只在所属装配内钉住。上级子装配仍可整组被配合或拖动带走；它自己不会相对上级单独挪动"} disabled={busy} onClick={() => { void setComponentFixed(component.id, !component.fixed); }}>{component.fixed ? "设为浮动" : "设为固定"}</button>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 4, marginTop: 4 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 4, marginTop: 4, flexWrap: "wrap" }}>
           <button type="button" style={componentIsGhost(component.id) ? compactPrimaryBtn : compactBtn} title={componentIsGhost(component.id) ? "取消透明。指针放在零件上按 Shift+Tab 同样可还原" : "透明化该零件，方便看内部；再点一次恢复。指针放在零件上按住 Caps 再按 Tab 同样有效"} disabled={component.suppressed} onClick={() => toggleGhostIds([component.id])}>{componentIsGhost(component.id) ? "取消透明" : "透明"}</button>
+          <button type="button" style={compactBtn} title={hidden.has(component.id) ? "重新显示这个零件" : "暂时隐藏这个零件（不删除）。指针放在零件上按 Tab 同样有效，Shift+Tab 在原处显示"} disabled={component.suppressed} onClick={() => setHidden(old => { const next = new Set(old); if (next.has(component.id)) next.delete(component.id); else next.add(component.id); return next; })}>{hidden.has(component.id) ? "显示" : "隐藏"}</button>
           {!component.assembly ? <button type="button" style={featureTreeIds.has(component.id) ? compactPrimaryBtn : compactBtn} title="展开该零件的特征树，看模型里有哪些特征；特征行挂在模型树该零件行下" onClick={() => toggleFeatureTree(component.id)}>{featureTreeIds.has(component.id) ? "收起特征" : "展开特征"}</button> : null}
+          {!component.assembly ? <button type="button" style={compactBtn} title={fitted ? "去建模页编辑这个零件（草图 / 特征 / 钣金）" : "此零件还没有拟合出可编辑的建模数据"} onClick={() => {
+            if (!snapshot) { setMessage("装配快照还没有加载完，等一下再点"); return; }
+            if (!fitted) { setMessage(`零件还没有拟合出可编辑的建模数据（键 ${docKeyOf(component)}，已拟合 ${fittedCache.current.size} 个），等重建完成再点`); return; }
+            if (!onOpenPart) { setMessage("这个窗口没有接「编辑模型」入口"); return; }
+            try {
+              if (fitted.error) { setMessage(`零件拟合失败：${fitted.error}`); return; }
+              if (fitted.sheet) { onOpenPart({ name: component.name, features: [], sheet: fitted.sheet, partKey: docKeyOf(component), sourcePath: snapshot.sourcePath, capturedAt: snapshot.capturedAt }); return; }
+              if (fitted.nativeBodies) { onOpenPart({ name: component.name, features: [], nativeBodies: fitted.nativeBodies.map(copyNativeBody), partKey: docKeyOf(component), sourcePath: snapshot.sourcePath, capturedAt: snapshot.capturedAt }); return; }
+              onOpenPart({ name: component.name, features: fitted.features });
+            } catch (e) {
+              setMessage(`打开零件编辑失败：${e instanceof Error ? e.message : String(e)}`);
+            }
+          }}>编辑模型</button> : null}
+          <button type="button" style={compactBtn} title={`复制名称：${component.name}`} onClick={() => { void copyFeudal3dText(component.name).then(ok => setMessage(ok ? `已复制实体名称：${component.name}` : "复制实体名称失败")); }}>复制名称</button>
+          <button type="button" style={compactDangerBtn} title="从项目中删除；子装配连子件、相关配合一并移除（确认后删除）" disabled={busy} onClick={() => { void deleteSelected(); }}>{component.assembly ? "删除子装配" : "删除零件"}</button>
         </div>
         <div style={{ fontSize: 10.5, color: "#64748b", marginTop: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={component.path}>{component.path}</div>
         {selectedPosition ? <div style={{ fontSize: 10.5, color: "#475569", marginTop: 3 }} title="该组件在装配坐标系中的当前位置">
