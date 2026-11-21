@@ -67,7 +67,7 @@ function walkChain(poly: Loop, e0: number, p0: Pt, e1: number, p1: Pt): Loop {
   while (e !== e1) { e = (e+1) % poly.length; pts.push(poly[e]); }
   pts.push(p1); return pts;
 }
-type MarkedPt = { p: Pt; j?: boolean; t?: boolean };
+type MarkedPt = { p: Pt; j?: boolean; t?: boolean; r?: number };
 /** tab凸耳片并入base轮廓：恰有2交点剪掉base落在tab内的链、接tab外凸链；接驳点标j、tab外凸顶点标t。
  *  两段链方向必须首尾相接且tab链外凸——交点近时顶点内/外判据不可靠，改采边中点。 */
 function mergeTab(base: MarkedPt[], tab: Loop): MarkedPt[] {
@@ -146,7 +146,7 @@ function roundMarked(pts: MarkedPt[]): Loop {
   const b = pts.map(q => q.p), n = pts.length;
   const arcs = new Map<number, Loop>(), skip = new Set<number>();
   for (let i = 0; i < n; i++) {
-    const r = pts[i].j ? 90 : pts[i].t ? 8 : 0;
+    const r = pts[i].r ?? (pts[i].j ? 90 : pts[i].t ? 8 : 0);
     if (!r) continue;
     const f = filletAt(b, i, r);
     if (!f) continue;
@@ -258,15 +258,17 @@ for (const leg of legs) {
   const cornerY = (Math.sign(leg.at[0])*100-leg.at[0])*t[0]+(Math.sign(leg.at[1])*75-leg.at[1])*t[1];
   const fy = cornerY > 0 ? -1 : 1;
   const P = (x:number,y:number):Pt => L(x,y*fy);
-  const padLoop: Loop = [
-    P(-51,-28),P(-51,-8),P(-43.5,-8),P(-43.5,-2),P(-51,-2),P(-51,20), // 根边咬口让支柱栓孔（局部(-46,∓5)）
-    P(-46,20.6),P(-38.6,23),P(-30.3,19.9),P(-21.7,17.7),P(-13,16.4),P(-4.2,16), // 深肩：楔入→apex→舌边
-    P(28,16),...Array.from({length:5},(_,k)=>{const a=(k+1)/6*Math.PI/2;return P(28+8*Math.sin(a),8+8*Math.cos(a));}),
-    P(36,8),P(36,-8),...Array.from({length:5},(_,k)=>{const a=(k+1)/6*Math.PI/2;return P(28+8*Math.cos(a),-8-8*Math.sin(a));}),
-    P(28,-16),
-    P(4.1,-16),P(-10,-17.5),P(-16,-18.7),P(-22,-20), // 浅肩：舌边→apex
-    P(-43.6,-26.7), // 浅肩楔段贴板边收
+  // 肩链各点标r6倒圆——折线角在渲染里是硬棱，用户要过渡平滑
+  const padMarked: MarkedPt[] = [
+    {p:[-51,-28]},{p:[-51,-8]},{p:[-43.5,-8]},{p:[-43.5,-2]},{p:[-51,-2]},{p:[-51,20]}, // 根边咬口让支柱栓孔（局部(-46,∓5)）
+    {p:[-46,20.6],r:6},{p:[-38.6,23],r:6},{p:[-30.3,19.9],r:6},{p:[-21.7,17.7],r:6},{p:[-13,16.4],r:6},{p:[-4.2,16],r:6}, // 深肩：楔入→apex→舌边
+    {p:[28,16]},...Array.from({length:5},(_,k)=>{const a=(k+1)/6*Math.PI/2;return {p:[28+8*Math.sin(a),8+8*Math.cos(a)] as Pt};}),
+    {p:[36,8]},{p:[36,-8]},...Array.from({length:5},(_,k)=>{const a=(k+1)/6*Math.PI/2;return {p:[28+8*Math.cos(a),-8-8*Math.sin(a)] as Pt};}),
+    {p:[28,-16]},
+    {p:[4.1,-16],r:6},{p:[-10,-17.5],r:6},{p:[-16,-18.7],r:6},{p:[-22,-20],r:6}, // 浅肩：舌边→apex
+    {p:[-43.6,-26.7],r:6}, // 浅肩楔段贴板边收
   ];
+  const padLoop: Loop = roundMarked(padMarked).map(([x,y])=>P(x,y));
   jawArmBodies.push(plate("偏航甲板延伸垫板（机身下颚）",[padLoop,circle(11,...L(0,0)),...[-7.5,7.5].flatMap(y=>[13,28].map(x=>circle(1.7,...L(x,y))))],4.5,[0,0,-3.5],C.frame));
 }
 define("底盘",[
