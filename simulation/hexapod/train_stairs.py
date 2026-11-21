@@ -46,6 +46,12 @@ def leg_layout(leg_count, upper_leg_z=.08, upper_leg_x=.118,
     return lower + upper
 
 
+# Physical quadruped (quadruped.f3d.json): mounts +-87 fore-aft / +-90
+# lateral mm, 45 deg diagonal yaw, no arms.
+REAL_QUAD = ((.087, -.090, -math.pi / 4, -1, 0., None, None),
+             (.087, .090, math.pi / 4, 1, 0., None, None),
+             (-.087, -.090, -3 * math.pi / 4, -1, 0., None, None),
+             (-.087, .090, 3 * math.pi / 4, 1, 0., None, None))
 EIGHT_LEGS = leg_layout(8)
 UPPER = 0.175
 LOWER_HORIZONTAL, LOWER_VERTICAL = 0.147, -0.263
@@ -92,7 +98,8 @@ def _hull2d(points):
     return lower[:-1] + upper[:-1]
 
 
-def xml_model(tread: float, rise: float, steps: int, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), mass_scale: float = 1., open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False, upper_length: float = .175, lower_length: float = LOWER, summit_gait: bool = False, contact_gait: bool = False, rear_home_scale: float = .7, slope_home: bool = False, horizontal_scale: float = 1., foot_forward: float = 0., legs_config=None, tread_gap: float = 0., counterweight_mass: float = 0., pitch_servo: bool = False, hand_paddle: bool = False, ankle_feet: bool = False, foot_shape: str = 'sphere', anti_tip: bool = False) -> str:
+def xml_model(tread: float, rise: float, steps: int, landing: float = 0., efforts: tuple = (6, 15, 15), travel: tuple = (.9, .8), mass_scale: float = 1., open_risers: bool = False, foot_friction: float = 1.1, servo_kp: float = 30., hook_feet: bool = False, upper_length: float = .175, lower_length: float = LOWER, summit_gait: bool = False, contact_gait: bool = False, rear_home_scale: float = .7, slope_home: bool = False, horizontal_scale: float = 1., foot_forward: float = 0., legs_config=None, tread_gap: float = 0., counterweight_mass: float = 0., pitch_servo: bool = False, hand_paddle: bool = False, ankle_feet: bool = False, foot_shape: str = 'sphere', anti_tip: bool = False,
+          real_quad: bool = False, body_z: float = BODY_Z) -> str:
     if legs_config is None:
         legs_config = leg_layout(6)
     upper = upper_length*horizontal_scale
@@ -111,8 +118,12 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
         x, y = x*horizontal_scale, y
         leg_upper = arm_upper if arm_upper is not None else upper_length
         leg_lower = arm_lower if arm_lower is not None else lower_length
-        leg_lower_horizontal = LOWER_HORIZONTAL * leg_lower / LOWER * horizontal_scale
-        leg_lower_vertical = LOWER_VERTICAL * leg_lower / LOWER
+        if real_quad:
+            leg_lower_horizontal = .36 * leg_lower * horizontal_scale
+            leg_lower_vertical = -.93 * leg_lower
+        else:
+            leg_lower_horizontal = LOWER_HORIZONTAL * leg_lower / LOWER * horizontal_scale
+            leg_lower_vertical = LOWER_VERTICAL * leg_lower / LOWER
         contact_name = f'hand{i}' if arm_upper is not None else f'foot{i}'
         arm_strut = arm_vis_upper = arm_vis_lower = ''
         if arm_upper is not None:
@@ -152,6 +163,12 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
                            f'euler="0 {alpha:.5f} 0" size=".016 .016 .034" mass=".05" '
                            f'friction="{foot_friction:.3g} .02 .002" '
                            f'rgba="{rgba}"/>')
+            elif real_quad and arm_upper is None:
+                # Printed 54 x 42 mm sole plate with tread ribs.
+                contact = (f'<geom name="{contact_name}" type="box" pos="{fx:.5f} {fy:.5f} {fz-.006:.5f}" '
+                           f'size=".027 .021 .006" mass=".02" '
+                           f'friction="{foot_friction:.3g} .02 .002" '
+                           f'rgba="{rgba}"/>')
             elif foot_shape == 'flat' and arm_upper is None:
                 # Low wide pad: bottom face roughly matches the old sphere's
                 # contact plane; tilts with the shank like any rigid foot.
@@ -183,26 +200,31 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
         legs.append(f'''
         <body name="leg{i}_yaw" pos="{x} {y} {-.051+z_offset:.5f}" euler="0 0 {yaw_home:.5f}">
           <joint name="leg{i}_yaw_j" type="hinge" axis="0 0 1" range="-.9 .9" damping=".35"/>
-          <geom type="box" size=".024 .018 .023" mass=".07" rgba=".82 .36 .13 1"/>{arm_strut}
+          <geom type="box" size=".024 .018 .023" mass="{.04 if real_quad else .07}" rgba=".82 .36 .13 1"/>{arm_strut}
           <body name="leg{i}_upper" pos="{.060*horizontal_scale:.5f} 0 .056">
-            <joint name="leg{i}_hip_j" type="hinge" axis="0 1 0" range="{-travel[0]} {travel[0]}" damping=".55"/>
+            <joint name="leg{i}_hip_j" type="hinge" axis="0 1 0" range="{-1.326 if real_quad else -travel[0]} {.244 if real_quad else travel[0]}" damping=".55"/>
             <geom type="box" size=".024 .018 .023" mass=".07" rgba=".82 .36 .13 1"/>
-            <geom type="capsule" fromto="0 0 0 {leg_upper*horizontal_scale:.5f} 0 .04100" size=".022" mass=".18" rgba="{'.25 .31 .36 0' if arm_upper is not None else '.25 .31 .36 1'}"/>{arm_vis_upper}
+            <geom type="capsule" fromto="0 0 0 {leg_upper*horizontal_scale:.5f} 0 .04100" size=".022" mass="{.10 if real_quad else .18}" rgba="{'.25 .31 .36 0' if arm_upper is not None else '.25 .31 .36 1'}"/>{arm_vis_upper}
             <body name="leg{i}_lower" pos="{leg_upper*horizontal_scale:.5f} 0 .04100">
               <joint name="leg{i}_knee_j" type="hinge" axis="0 1 0" range="{-travel[1]} {travel[1]}" damping=".5"/>
-              <geom type="box" size=".024 .018 .023" mass=".07" rgba=".82 .36 .13 1"/>
-              <geom type="capsule" fromto="0 0 0 {leg_lower_horizontal:.5f} 0 {leg_lower_vertical:.5f}" size=".018" mass=".23" rgba="{'.32 .38 .42 0' if arm_upper is not None else '.32 .38 .42 1'}"/>{arm_vis_lower}
+              <geom type="box" size=".024 .018 .023" mass="{.04 if real_quad else .07}" rgba=".82 .36 .13 1"/>
+              <geom type="capsule" fromto="0 0 0 {leg_lower_horizontal:.5f} 0 {leg_lower_vertical:.5f}" size=".018" mass="{.13 if real_quad else .23}" rgba="{'.32 .38 .42 0' if arm_upper is not None else '.32 .38 .42 1'}"/>{arm_vis_lower}
               {distal}
             </body>
           </body>
         </body>''')
     actuators = []
-    joint_specs = [("yaw", efforts[0], .9), ("hip", efforts[1], travel[0]), ("knee", efforts[2], travel[1])]
+    if real_quad:
+        joint_specs = [("yaw", efforts[0], .9), ("hip", efforts[1], (-1.326, .244)), ("knee", efforts[2], travel[1])]
+    else:
+        joint_specs = [("yaw", efforts[0], .9), ("hip", efforts[1], travel[0]), ("knee", efforts[2], travel[1])]
     if ankle_feet:
         joint_specs.append(("ankle", min(12., .6*efforts[2]), .6))
     for i in range(len(legs_config)):
         for joint, effort, span in joint_specs:
-            actuators.append(f'<position name="leg{i}_{joint}_servo" joint="leg{i}_{joint}_j" kp="{servo_kp:.3g}" kv="2.5" ctrlrange="{-span} {span}" forcerange="{-effort} {effort}"/>')
+            span_txt = (f'{-span[1]} {span[0]}' if isinstance(span, tuple)
+                        else f'{-span} {span}')
+            actuators.append(f'<position name="leg{i}_{joint}_servo" joint="leg{i}_{joint}_j" kp="{servo_kp:.3g}" kv="2.5" ctrlrange="{span_txt}" forcerange="{-effort} {effort}"/>')
     arm_mounts = ''.join(
         f'<geom type="box" pos="{x*horizontal_scale:.5f} {side*.106:.5f} {-.051+z_offset:.5f}" '
         f'size=".045 .028 .022" mass="0" contype="0" conaffinity="0" rgba=".45 .45 .48 1"/>'
@@ -212,9 +234,14 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
     if counterweight_mass > 0:
         counterweight = f'<geom name="counterweight_rail" type="box" size=".14 .008 .008" pos="0 0 .055" mass=".08" rgba=".30 .34 .37 1"/><body name="counterweight_carriage" pos="0 0 .055"><joint name="counterweight_slide" type="slide" axis="1 0 0" range="-.22 .22" damping="8"/><geom name="counterweight" type="box" size=".04 .03 .006" mass="{counterweight_mass:.4g}" rgba=".82 .36 .13 1"/></body>'
         actuators.append('<position name="counterweight_servo" joint="counterweight_slide" kp="500" kv="20" ctrlrange="-.22 .22" forcerange="-35 35"/>')
-    chassis_geoms = (f'<geom name="chassis" type="box" size="{(.22 if len(legs_config) == 8 else .185)*horizontal_scale:.5f} .10 .035" mass="4.2" rgba=".78 .81 .83 1"/>'
+    if real_quad:
+        chassis_geoms = ('<geom name="chassis" type="box" size=".070 .075 .030" mass="1.6" rgba=".78 .81 .83 1"/>'
+                         '<geom type="box" size=".040 .045 .050" pos="-.015 0 .080" mass=".10" rgba=".19 .48 .62 1"/>'
+                         '<geom type="cylinder" size=".045 .025" pos="-.042 0 .150" mass=".05" rgba=".82 .36 .13 1"/>')
+    else:
+        chassis_geoms = (f'<geom name="chassis" type="box" size="{(.22 if len(legs_config) == 8 else .185)*horizontal_scale:.5f} .10 .035" mass="4.2" rgba=".78 .81 .83 1"/>'
                      '<geom type="box" size=".045 .018 .025" pos=".04 0 .095" mass=".02" rgba=".19 .48 .62 1"/>'
-                     '<geom type="box" size=".03 .03 .025" pos=".04 0 .13" mass=".01" rgba=".82 .36 .13 1"/>')
+                         '<geom type="box" size=".03 .03 .025" pos=".04 0 .13" mass=".01" rgba=".82 .36 .13 1"/>')
     if anti_tip:
         # Passive roll cage: side rails + front chin + rear tail.  Tips hang
         # ~7 cm above the foot plane upright so roll/pitch arrests near
@@ -246,7 +273,7 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
       <visual><global offwidth="1280" offheight="800"/><quality shadowsize="2048"/><map znear=".01" zfar="30"/></visual>
       <worldbody><light pos="0 -2 5" dir="0 .3 -1" diffuse=".8 .8 .8"/><camera name="overview" pos="-1.6 -2.6 1.5" xyaxes=".86 -.51 0 .21 .35 .91"/><camera name="side" pos="0.6 -3.4 0.9" xyaxes="1 0 0 0 0 1"/><camera name="front" pos="4.2 0 1.0" xyaxes="0 1 0 0 -.25 .97"/>
       {''.join(terrain)}
-      <body name="torso" pos="-.25 0 {BODY_Z}"><camera name="tracking" pos="-1.1 -2.0 1.1" xyaxes=".86 -.51 0 .21 .35 .91"/><freejoint name="torso_free"/>{chassis_geoms}{arm_mounts}{counterweight}{''.join(legs)}</body>
+      <body name="torso" pos="-.25 0 {body_z:.4f}"><camera name="tracking" pos="-1.1 -2.0 1.1" xyaxes=".86 -.51 0 .21 .35 .91"/><freejoint name="torso_free"/>{chassis_geoms}{arm_mounts}{counterweight}{''.join(legs)}</body>
       </worldbody><actuator>{''.join(actuators)}</actuator>
     </mujoco>'''
     if mass_scale != 1.:
@@ -265,7 +292,7 @@ class StairEnv:
         stuck_penalty: float = 0., pace_penalty: float = 0., launch_penalty: float = 0., contort_penalty: float = 0., air_penalty: float = 0., foot_shape: str = 'sphere', start_x: float = START_X, roll_penalty: float = 0., pitch_penalty: float = 0.,
         quad_arms: bool = False, foothold_plan: bool = False,
         arm_swing: bool = False, anti_tip: bool = False,
-        touchdown_gate: bool = False):
+        touchdown_gate: bool = False, real_quad: bool = False):
         self.foot_shape = foot_shape if foot_shape in ('sphere', 'flat', 'point') else 'sphere'
         self.ankle_feet = bool(ankle_feet)
         self.start_x = float(start_x)
@@ -286,14 +313,21 @@ class StairEnv:
         self.upper_leg_z, self.upper_leg_x = float(upper_leg_z), float(upper_leg_x)
         self.arm_upper_length, self.arm_lower_length = float(arm_upper_length), float(arm_lower_length)
         self.hand_pose = (-.55, .45)
-        self.leg_config = leg_layout(leg_count, upper_leg_z, upper_leg_x, arm_upper_length, arm_lower_length,
-                                     quad_arms=self.quad_arms)
+        self.real_quad = bool(real_quad)
+        if self.real_quad:
+            leg_count = self.leg_count = 4
+            self.joints_per_leg = 3
+        self.leg_config = (REAL_QUAD if self.real_quad else
+                           leg_layout(leg_count, upper_leg_z, upper_leg_x,
+                                      arm_upper_length, arm_lower_length,
+                                      quad_arms=self.quad_arms))
         if counterweight_mass < 0 or not -.22 <= counterweight_x <= .22:
             raise ValueError('counterweight mass must be nonnegative and x must be within +/-0.14 m')
         self.counterweight_mass = float(counterweight_mass)
         self.counterweight_target = float(counterweight_x)
-        self.model = mujoco.MjModel.from_xml_string(xml_model(tread, rise, steps, landing, efforts, travel, mass_scale, open_risers, foot_friction, servo_kp, hook_feet, upper_length, lower_length, summit_gait, horizontal_scale=horizontal_scale, foot_forward=foot_forward, legs_config=self.leg_config, tread_gap=tread_gap, counterweight_mass=counterweight_mass, pitch_servo=pitch_servo, hand_paddle=hand_paddle, ankle_feet=self.ankle_feet, foot_shape=self.foot_shape, anti_tip=self.anti_tip))
-        self.initial_body_z = BODY_Z - (lower_length-LOWER)*LOWER_VERTICAL/LOWER
+        self.model = mujoco.MjModel.from_xml_string(xml_model(tread, rise, steps, landing, efforts, travel, mass_scale, open_risers, foot_friction, servo_kp, hook_feet, upper_length, lower_length, summit_gait, horizontal_scale=horizontal_scale, foot_forward=foot_forward, legs_config=self.leg_config, tread_gap=tread_gap, counterweight_mass=counterweight_mass, pitch_servo=pitch_servo, hand_paddle=hand_paddle, ankle_feet=self.ankle_feet, foot_shape=self.foot_shape, anti_tip=self.anti_tip, real_quad=self.real_quad,
+                               body_z=(.21 if self.real_quad else BODY_Z)))
+        self.initial_body_z = (.21 if self.real_quad else BODY_Z) - (lower_length-LOWER)*LOWER_VERTICAL/LOWER
         self.upper_length, self.lower_length = upper_length, lower_length
         self.horizontal_scale = horizontal_scale
         self.step_levels = max(1, int(step_levels))

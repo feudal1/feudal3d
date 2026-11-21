@@ -133,8 +133,10 @@ def train(args):
         # A quadruped folds its legs if the body hangs at hexapod stance
         # height, so seed the search in the taller stable regime.
         mean, low, high, sigma = mean.copy(), low.copy(), high.copy(), sigma.copy()
-        mean[2] = max(mean[2], float(os.environ.get('HEXAPOD_QUAD_BH_MEAN', '.42')))
-        high[2] = max(high[2], float(os.environ.get('HEXAPOD_QUAD_BH_HIGH', '.60')))
+        mean[2] = (float(os.environ.get('HEXAPOD_QUAD_BH_MEAN', '.21')) if args.real_quad
+                   else max(mean[2], float(os.environ.get('HEXAPOD_QUAD_BH_MEAN', '.42'))))
+        high[2] = (float(os.environ.get('HEXAPOD_QUAD_BH_HIGH', '.30')) if args.real_quad
+                   else max(high[2], float(os.environ.get('HEXAPOD_QUAD_BH_HIGH', '.60'))))
         sigma[2] = max(sigma[2], .05)
         # Optional experiment overrides: wider lateral foot spread and a
         # lower body centre for tip-over resistance.
@@ -153,16 +155,17 @@ def train(args):
     rng = np.random.default_rng(args.seed)
     history = []
     env_kwargs = dict(tread=.18, rise=.25, steps=11, seconds=args.seconds,
-                      landing=.6, efforts=(6, 20, 20), travel=(1.1, 1.0),
+                      landing=.6, efforts=(4.4, 8.3, 8.3) if args.real_quad else (6, 20, 20), travel=(1.1, 1.0),
                       low_reach_cap=.80, pitch_limit=args.pitch_limit,
-                      open_risers=True, leg_count=6 if args.ankle_feet else args.leg_count,
+                      open_risers=True, leg_count=(4 if args.real_quad else (6 if args.ankle_feet else args.leg_count)),
                       ankle_feet=args.ankle_feet, tread_gap=.02,
                       counterweight_mass=args.counterweight_mass,
                       horizontal_scale=args.horizontal_scale,
                       level_gate=not args.no_level_gate,
                       contact_gait=args.contact_gait,
                       arm_gait=args.arm_gait and not args.ankle_feet and args.leg_count == 8,
-                      quad_arms=args.quad_arms and not args.ankle_feet and args.leg_count == 6,
+                      quad_arms=args.quad_arms and not args.ankle_feet and args.leg_count == 6 and not args.real_quad,
+                      real_quad=args.real_quad,
                       mass_scale=args.mass_scale, servo_kp=args.servo_kp,
                       step_levels=args.step_levels,
                       slope_home=args.slope_home,
@@ -364,6 +367,7 @@ def main():
     parser.add_argument('--arm-swing', action='store_true', help='quad_arms: swing both arms together once per leg cycle instead of holding a fixed pose')
     parser.add_argument('--anti-tip', action='store_true', help='passive side skid rails arrest roll at small angles')
     parser.add_argument('--touchdown-gate', action='store_true', help='swing slot cannot end until its foot establishes contact')
+    parser.add_argument('--real-quad', action='store_true', help='match the physical quadruped.f3d.json geometry (4 legs, 110/220 mm limbs, 140x150 chassis)')
     parser.add_argument('--seconds', type=float, default=12.)
     parser.add_argument('--generations', type=int, default=5)
     parser.add_argument('--population', type=int, default=12)
