@@ -86,6 +86,8 @@ export type Feudal3dState = {
   hasSelection: boolean;
   /** 当前选中的面数量（Ctrl 可加选） */
   selectedFaceCount: number;
+  /** 选中面的面号：面在所属实体面组中的序号（1 起）；多选时为全部选中面按选中顺序 */
+  selectedFaceNos: number[];
   /** 这些选中面/特征对应的可删除实体（或特征）数量 */
   selectedBodyCount: number;
   /** Ctrl 加选的特征 id（特征树） */
@@ -4133,6 +4135,13 @@ export class Feudal3dEngine {
   }
 
   /** 选中面归属的特征/实体名：原生零件取 nativeBodies[bodyIndex].name，特征件取宿主特征名 */
+  /** 面在所属实体内的显示编号：共面分组的 faceId 按数值排序取序号，1 起 */
+  private faceNoOf(face: { solid: Solid; faceId: number }): number {
+    const ids = [...face.solid.faceTris.keys()].sort((a, b) => a - b);
+    const i = ids.indexOf(face.faceId);
+    return i >= 0 ? i + 1 : 0;
+  }
+
   private selectedFeatureNameOf(): string | null {
     const faces = this.selectedFaces.length ? this.selectedFaces : this.selected ? [this.selected] : [];
     if (this.nativeGroup) {
@@ -13755,6 +13764,7 @@ export class Feudal3dEngine {
       hasSheetBase: this.sheetPart != null,
       hasSelection: this.selected !== null || this.selectedFaces.length > 0,
       selectedFaceCount: this.selectedFaces.length || (this.selected ? 1 : 0),
+      selectedFaceNos: (this.selectedFaces.length ? this.selectedFaces : this.selected ? [this.selected] : []).map((face) => this.faceNoOf(face)),
       selectedBodyCount: this.nativeGroup ? this.selectedNativeBodies().length : this.deleteTargetFeatureIds().length,
       selectedFeatureIds: [...this.selectedFeatureIds],
       selectedBodyIndexes: this.selectedNativeBodies(),
