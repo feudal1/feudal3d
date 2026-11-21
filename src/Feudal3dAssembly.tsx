@@ -3290,6 +3290,7 @@ function ContinuousAxisSlider({ axis, unit, maxRate, disabled, onStep, onCommit 
 
 const compactBtn = { ...miniBtnStyle, padding: "2px 7px", fontSize: 11, borderRadius: 6 };
 const compactPrimaryBtn = { ...miniPrimaryBtnStyle, padding: "2px 7px", fontSize: 11, borderRadius: 6 };
+const panelTagStyle: React.CSSProperties = { flexShrink: 0, padding: "1px 6px", borderRadius: 4, background: "#1e293b", color: "#fff", fontSize: 10, fontWeight: 700, lineHeight: "16px", letterSpacing: 1 };
 const compactDangerBtn = { ...miniDangerBtnStyle, padding: "2px 7px", fontSize: 11, borderRadius: 6 };
 
 const docKeyOf = (c: Component) => `${c.path}|${c.configuration}`;
@@ -5644,23 +5645,6 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
           onClick={e => { e.stopPropagation(); toggleFold(c.id); }}
         >{folded ? "▸" : "▾"}</button>
       ) : <span style={{ width: 16, flexShrink: 0 }} />}
-      {c.assembly ? <span style={{ width: 16, flexShrink: 0 }} /> : (
-        <button
-          type="button"
-          aria-label={featureOpen ? `收起 ${c.name} 特征树` : `展开 ${c.name} 特征树`}
-          title={featureOpen ? "收起特征树" : "展开该零件的特征树，看模型里有哪些特征"}
-          style={{ width: 16, flexShrink: 0, padding: 0, border: "none", background: "transparent", color: featureOpen ? "#2563eb" : "#94a3b8", fontSize: 11, lineHeight: 1, cursor: "pointer" }}
-          onClick={e => { e.stopPropagation(); toggleFeatureTree(c.id); }}
-        >展</button>
-      )}
-      <button
-        type="button"
-        aria-label={`透明 ${c.name}`}
-        title={componentIsGhost(c.id) ? "取消透明。指针放在零件上按 Shift+Tab 同样可还原" : "透明化该零件，方便看内部；再点一次恢复。指针放在零件上按住 Caps 再按 Tab 同样有效"}
-        disabled={c.suppressed}
-        style={{ width: 16, flexShrink: 0, padding: 0, border: "none", background: "transparent", color: componentIsGhost(c.id) ? "#2563eb" : c.suppressed ? "#cbd5e1" : "#94a3b8", fontSize: 11, lineHeight: 1, cursor: c.suppressed ? "default" : "pointer" }}
-        onClick={e => { e.stopPropagation(); toggleGhostIds([c.id]); }}
-      >透</button>
       <input type="checkbox" aria-label={`显示 ${c.name}`} title={hidden.has(c.id) ? "显示这个零件" : "隐藏这个零件。指针放在零件上按 Tab，Shift+Tab 在原处显示"} disabled={c.suppressed} checked={!hidden.has(c.id)&&!c.suppressed} onClick={e => e.stopPropagation()} onChange={() => setHidden(old => { const n = new Set(old); n.has(c.id) ? n.delete(c.id) : n.add(c.id); return n; })} />
       <span style={{ minWidth: 0, flex: 1, display: "flex", flexDirection: "column" }}>
         <span style={treeItemNameStyle}>{c.assembly ? "▣" : "◇"} {c.name}</span>
@@ -5668,7 +5652,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       </span>
       <span style={treeItemTypeStyle}>{[c.fixed ? "固定" : c.suppressed ? "压缩" : "", componentIsGhost(c.id) ? "透明" : ""].filter(Boolean).join(" ")}</span>
     </div>
-    {featureOpen ? <div style={{ marginLeft: depth * 12 + 4 + 85 - 22, padding: "2px 0", display: "flex", flexDirection: "column" }}>{partFeatureRows(fittedCache.current.get(docKeyOf(c)) ?? { features: [], cuts: [], report: null }, featureFocus?.componentId === c.id ? featureFocus : null, pick => pickFeature(c.id, pick), setMessage)}</div> : null}
+    {featureOpen ? <div style={{ marginLeft: depth * 12 + 38, padding: "2px 0", display: "flex", flexDirection: "column" }}>{partFeatureRows(fittedCache.current.get(docKeyOf(c)) ?? { features: [], cuts: [], report: null }, featureFocus?.componentId === c.id ? featureFocus : null, pick => pickFeature(c.id, pick), setMessage)}</div> : null}
     {folded ? null : tree(c.id, depth + 1)}
   </div>; }); }
   const fitted: FittedPart | null = component && !component.assembly ? fittedCache.current.get(docKeyOf(component)) ?? null : null;
@@ -6111,8 +6095,13 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
         {component && !mateDraft ? (
       <div style={{ ...cardStyle, padding: "6px 8px", fontSize: 12 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          <span style={panelTagStyle}>零件栏</span>
           <div style={{ fontWeight: 700, fontSize: 12.5, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={`${component.name} · ${component.fixed ? "固定" : "浮动"}`}>{component.name} · {component.fixed ? "固定" : "浮动"}</div>
           <button type="button" style={component.fixed ? compactPrimaryBtn : compactBtn} title={component.fixed ? "改回浮动后，在所属装配里可以被配合带动" : "只在所属装配内钉住。上级子装配仍可整组被配合或拖动带走；它自己不会相对上级单独挪动"} disabled={busy} onClick={() => { void setComponentFixed(component.id, !component.fixed); }}>{component.fixed ? "设为浮动" : "设为固定"}</button>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 4, marginTop: 4 }}>
+          <button type="button" style={componentIsGhost(component.id) ? compactPrimaryBtn : compactBtn} title={componentIsGhost(component.id) ? "取消透明。指针放在零件上按 Shift+Tab 同样可还原" : "透明化该零件，方便看内部；再点一次恢复。指针放在零件上按住 Caps 再按 Tab 同样有效"} disabled={component.suppressed} onClick={() => toggleGhostIds([component.id])}>{componentIsGhost(component.id) ? "取消透明" : "透明"}</button>
+          {!component.assembly ? <button type="button" style={featureTreeIds.has(component.id) ? compactPrimaryBtn : compactBtn} title="展开该零件的特征树，看模型里有哪些特征；特征行挂在模型树该零件行下" onClick={() => toggleFeatureTree(component.id)}>{featureTreeIds.has(component.id) ? "收起特征" : "展开特征"}</button> : null}
         </div>
         <div style={{ fontSize: 10.5, color: "#64748b", marginTop: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={component.path}>{component.path}</div>
         {selectedPosition ? <div style={{ fontSize: 10.5, color: "#475569", marginTop: 3 }} title="该组件在装配坐标系中的当前位置">
