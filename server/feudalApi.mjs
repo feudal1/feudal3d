@@ -1589,6 +1589,29 @@ export async function handleFeudal3dApi(req, res) {
           json(res, 400, { ok: false, error: "STL 数据太短" });
           return true;
         }
+        // 二进制 STL 包围盒预检：切片器对放不下的件直接拒绝（出码 4294967246，日志只有 "found error"）
+        {
+          const triCount = buf.readUInt32LE(80);
+          const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+          for (let i = 0; i < triCount; i++) {
+            let o = 84 + i * 50 + 12;
+            for (let j = 0; j < 9; j++, o += 4) {
+              const v = buf.readFloatLE(o), k = j % 3;
+              if (v < mn[k]) mn[k] = v;
+              if (v > mx[k]) mx[k] = v;
+            }
+          }
+          const dim = [mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]];
+          if (dim.some((d) => d > 256)) {
+            json(res, 200, {
+              ok: false,
+              error: `超出热床：件 ${dim.map((d) => d.toFixed(0)).join("×")}mm，Centauri Carbon 热床 256×256×256，一盘放不下`,
+              oversize: true,
+              dims: dim.map((d) => Math.round(d * 10) / 10),
+            });
+            return true;
+          }
+        }
         const workDir = path.join(os.tmpdir(), "feudal3d-slice", `${Date.now()}-${process.pid}`);
         await fs.mkdir(workDir, { recursive: true });
         const stlPath = path.join(workDir, `${partName}.stl`);

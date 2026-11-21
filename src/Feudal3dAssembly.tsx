@@ -3938,6 +3938,19 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       for (let i = 0; i < m.triangles.length; i++) triangles[to + i] = m.triangles[i] + base;
       to += m.triangles.length;
     }
+    // 超床预检：切片器对放不下的件直接拒绝（顶盖 303×241 > 256×256 实测）
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (let i = 0; i < vertices.length; i += 3) {
+      const x = vertices[i], y = vertices[i + 1], z = vertices[i + 2];
+      if (x < minX) minX = x; if (x > maxX) maxX = x;
+      if (y < minY) minY = y; if (y > maxY) maxY = y;
+      if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+    }
+    const bw = maxX - minX, bd = maxY - minY, bh = maxZ - minZ;
+    if (bw > 256 || bd > 256 || bh > 256) {
+      setPrintEstimate({ id: comp.id, text: `超出热床：件 ${bw.toFixed(0)}×${bd.toFixed(0)}×${bh.toFixed(0)}mm，Centauri Carbon 热床 256×256×256，一盘放不下，得拆件` });
+      return;
+    }
     const stl = buildStl({ name: comp.name, vertices, triangles });
     let bin = "";
     for (let i = 0; i < stl.length; i += 0x8000) bin += String.fromCharCode(...stl.subarray(i, i + 0x8000));
