@@ -285,14 +285,12 @@ define("顶盖",[
   plate("可拆检修顶盖（含偏航上颚舌形、绑带长槽）",[roundMarked(coverOutline),...[-60,-20,20,60].map(x=>chamfer(8,40,3,x,-45)),...strutXY.map(([x,y])=>circle(1.7,x,y)),...mastHoleXY.map(([x,y])=>circle(1.7,x,y)),rect(17,52,-35,40),rect(17,52,35,40.01),circle(6,-40,2),circle(6,40,2),...tabHoles],5,[0,0,0],C.shell),
   ...strutXY.map(([x,y])=>bolt([x,y,6])),
 ]);
-define("前侧装甲",[plate("前斜切防撞装甲",[chamfer(110,24,9),...[-30,0,30].map(x=>chamfer(20,4,2,x,0))],5,[0,0,0],C.accent,[1,0,0],[0,0,1],[0,-1,0])]);
 define("支柱",[tube("M4中空支柱",5,39,[0,0,0],C.metal,[0,0,1],2.2)],false);
 group("机身总成",[0,0,0]);
 instance("底盘","底盘",[0,0,chassisBottomZ+3],0,"机身总成");
 instance("舱壁","围板",[0,0,chassisBottomZ+6],0,"机身总成");
 instance("顶盖","检修顶盖",[0,0,chassisBottomZ+45],0,"机身总成");
 for (const [x,y] of strutXY) instance("支柱",`舱支柱${x}-${y}`,[x,y,chassisBottomZ+25.5],0,"机身总成");
-instance("前侧装甲","前端护杠",[0,-76.5,chassisBottomZ+25],0,"机身总成");
 
 // ---------------- 舵机与关节（复用六足包络/支架/舵盘/髋桥） ----------------
 define("HTD-85H总线舵机包络",[
