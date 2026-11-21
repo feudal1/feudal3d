@@ -252,7 +252,17 @@ for (const leg of legs) {
   const tHoles = [circle(11,...L(0,0)),circle(1.7,...L(20,7)),circle(1.7,...L(20,-7)),circle(1.7,...L(27,0))];
   coverOutline = mergeTab(coverOutline, tabLoop);
   tabHoles.push(...tHoles);
-  jawArmBodies.push(plate("偏航甲板延伸垫板（机身下颚）",[lRounded(81,32,8,-4.5,0),circle(11,...L(0,0)),...[-7.5,7.5].flatMap(y=>[13,28].map(x=>circle(1.7,...L(x,y))))],4.5,[0,0,-3.5],C.frame));
+  // 下颚垫板：舌根外张喇叭肩与上颚（R90切线弧）同型——flare点按上颚弧在腿局部系的实测轮廓
+  const padFlare = [[-4.2,16],[-13,16.4],[-21.7,17.7],[-30.3,19.9],[-38.6,23],[-45,27]] as Pt[];
+  const padLoop: Loop = [
+    L(-45,-27),L(-45,27),
+    ...padFlare.map(([x,y])=>L(x,y)),
+    L(28,16),...Array.from({length:5},(_,k)=>{const a=(k+1)/6*Math.PI/2;return L(28+8*Math.sin(a),8+8*Math.cos(a));}),
+    L(36,8),L(36,-8),...Array.from({length:5},(_,k)=>{const a=(k+1)/6*Math.PI/2;return L(28+8*Math.cos(a),-8-8*Math.sin(a));}),
+    L(28,-16),
+    ...padFlare.map(([x,y])=>L(x,-y)).reverse(),
+  ];
+  jawArmBodies.push(plate("偏航甲板延伸垫板（机身下颚）",[padLoop,circle(11,...L(0,0)),...[-7.5,7.5].flatMap(y=>[13,28].map(x=>circle(1.7,...L(x,y))))],4.5,[0,0,-3.5],C.frame));
 }
 define("底盘",[
   plate("200×150四足底板",[rounded(200,150,20),...strutXY.map(([x,y])=>circle(1.7,x,y)),...wireHoles],6,[0,0,-3],C.frame),
