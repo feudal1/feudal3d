@@ -244,6 +244,10 @@ const chassisBottomZ = 170; // 底板顶面 176
 // 髋桥底板直接栓盘底面(horn取消)，垫板下方无扫掠件故可全宽；x-40内缩避开舱支柱(局部≈-46,r5)。
 // 下颚垫板是钳口薄垫(舵机面压在其顶面)，厚度/高度都不同，保持独立实体——底板用45°切角与垫板走向平行，交界处干净
 const jawArmBodies: NativeBody[] = [];
+// 下颚栓头沉窝：M3×10法兰头Ø10吃2.5深Ø11窝——垫板底到桥板顶只有1mm偏航扫掠缝，头凸出就蹭桥。
+// x13两窝与r11盘孔相交、并成一朵花边孔；x28两窝独立收在舌尖内（距边~0.4，再深就破轮廓）。
+let jawBoreLoop: Loop = circle(11,0,0,64);
+for (const py of [7.5,-7.5]) jawBoreLoop = mergeTab(jawBoreLoop.map(p=>({p})), circle(5.5,13,py,48)).map(v=>v.p);
 let coverOutline = rounded(140,150,16).map(p => ({ p: p as Pt }));
 const tabHoles: Loop[] = [];
 for (const leg of legs) {
@@ -272,7 +276,9 @@ for (const leg of legs) {
     {p:[-43.6,-26.7],r:6}, // 浅肩楔段贴板边收
   ];
   const padLoop: Loop = roundMarked(padMarked).map(([x,y])=>P(x,y));
-  jawArmBodies.push(plate("偏航甲板延伸垫板（机身下颚）",[padLoop,circle(11,...L(0,0)),...[-7.5,7.5].flatMap(y=>[13,28].map(x=>circle(1.7,...L(x,y))))],4.5,[0,0,-3.5],C.frame));
+  jawArmBodies.push(
+    plate("偏航甲板延伸垫板·沉窝层（机身下颚）",[padLoop,jawBoreLoop.map(([x,y])=>L(x,y)),circle(5.5,...L(28,7.5),48),circle(5.5,...L(28,-7.5),48)],2.5,[0,0,-3.5],C.frame),
+    plate("偏航甲板延伸垫板·栓层",[padLoop,circle(11,...L(0,0)),...[-7.5,7.5].flatMap(y=>[13,28].map(x=>circle(1.7,...L(x,y))))],2,[0,0,-1],C.frame));
 }
 define("底盘",[
   plate("140×150四足底板",[rounded(140,150,20),...strutXY.map(([x,y])=>circle(1.7,x,y)),...wireHoles,...rimXY.map(([x,y])=>circle(1.7,x,y))],6,[0,0,-3],C.frame),
@@ -312,11 +318,30 @@ define("裙沿锁紧螺钉",[
     tube("M3杯头Ø5.5（板底）",2.75,2.4,[x,y,plateTopZ-4.2],C.metal,[0,0,1],1.25,6),
     tube("M3丝杆Ø2.2",1.1,13,[x,y,plateTopZ+3.5],C.metal)]),
 ],false);
+// 偏航45H机身栓（非打印示意件）：下颚4×M3×10从垫板底沉窝上拧前端面、上颚3×M3×10从舌板顶下拧后端面；
+// 头Ø10法兰——下颚头全吃进垫板沉窝（垫板下1mm是桥板扫掠缝），上颚头在舌板顶开放位。
+const jawScrews: NativeBody[] = [];
+for (const leg of legs) {
+  const u = [Math.cos(leg.yaw),Math.sin(leg.yaw)], t = [-u[1],u[0]];
+  const L = (x:number,y:number):V => [leg.at[0]+x*u[0]+y*t[0], leg.at[1]+x*u[1]+y*t[1], 0];
+  for (const [x,y] of [[13,7.5],[13,-7.5],[28,7.5],[28,-7.5]] as [number,number][]) {
+    const [px,py] = L(x,y);
+    jawScrews.push(tube("M3法兰头Ø10（下颚沉窝）",5,2.5,[px,py,170.75],C.metal,[0,0,1],0,6),
+                   tube("M3丝杆",1.5,1.8,[px,py,172.9],C.metal));
+  }
+  for (const [x,y] of [[20,7],[20,-7],[27,0]] as [number,number][]) {
+    const [px,py] = L(x,y);
+    jawScrews.push(tube("M3法兰头Ø10（上颚舌板顶）",5,2.5,[px,py,221.25],C.metal,[0,0,-1],0,6),
+                   tube("M3丝杆",1.5,4.6,[px,py,217.7],C.metal,[0,0,-1]));
+  }
+}
+define("机身舵机螺丝",jawScrews,false);
 group("机身总成",[0,0,0]);
 instance("底盘","底盘",[0,0,chassisBottomZ+3],0,"机身总成");
 instance("舱壁","围板",[0,0,chassisBottomZ+6],0,"机身总成");
 instance("顶盖","检修顶盖",[0,0,chassisBottomZ+45],0,"机身总成");
 instance("裙沿锁紧螺钉","裙沿对锁螺钉M3×20",[0,0,0],0,"机身总成");
+instance("机身舵机螺丝","45H机身栓M3×28",[0,0,0],0,"机身总成");
 for (const [x,y] of strutXY) instance("支柱",`舱支柱${x}-${y}`,[x,y,chassisBottomZ+25.5],0,"机身总成");
 
 // ---------------- 舵机与关节（复用六足包络/支架/舵盘/髋桥） ----------------
@@ -360,7 +385,7 @@ define("HTD-45H总线舵机包络",[
 const jointBolt = (jx:number):Loop[]=>[[12,0],[-12,0],[0,12],[0,-12]].map(([dx,dz])=>circle(1.7,jx+dx,dz));
 define("髋桥",[
   // 底板直接栓45H朝下的盘底面（horn取消）：8×Ø14分度圆(r7)Ø3.4过孔拧盘M3实测螺纹，
-  // r5中心孔过轴尖(r4)；底面r10沉窝收8颗头——r7圈相邻距5.36<头径，整窝收纳。
+  // r5中心孔过轴尖(r4)；底面r10沉窝整窝收8颗Ø4头（舵机配套M3×6）——单窝比8个Ø6窝省料少、内六角下扳手有空间。
   // 注：孔环不得互相相交/嵌套（奇偶规则会生成碎片实体）——r1.7@r7边到8.7>r8故中心孔限r5.3内；
   // 沉窝层r10已全包r1.7孔位，不再重复画孔（嵌套会变实心岛），栓轴穿过窝腔即可。
   plate("髋桥底板·栓层",[chamfer(40,32,4,5,0),circle(5,0,0),...[0,1,2,3,4,5,6,7].map(i=>circle(1.7,7*Math.cos(i*Math.PI/4),7*Math.sin(i*Math.PI/4)))],4,[0,0,-1],C.accent),
@@ -394,7 +419,8 @@ const upperHoles = [circle(17.5),circle(17.5,upperLen),[[26,-6],[91,-6],[91,7],[
 // 减重槽右端收91：r17.5孔边到92.5，槽端留1.5不切。
 const upperHolesRear = [circle(17.5),circle(17.5,upperLen),[[26,-6],[91,-6],[91,7],[26,7]]];
 // 85H前端面安装孔（猜测值待实测）：24×24阵单侧+x、近轴边孔离轴24——每关节4孔(u+{24,48},z±12)穿板拧端面。
-const upperFaceHoles = [0,upperLen].flatMap(j=>[24,48].flatMap(x=>[-12,12].map(z=>circle(1.7,j+x,z))));
+// M4栓Ø4.6过孔（包络孔标r2.2对应M4螺纹）。
+const upperFaceHoles = [0,upperLen].flatMap(j=>[24,48].flatMap(x=>[-12,12].map(z=>circle(2.3,j+x,z))));
 // 大腿板按舵机端面贴装：两板内面贴壳体两端面（壳体偏+12.5t→端面-11.75/36.75，内档48.5=壳体实测48.5）；
 // +t板4mm占36.75..40.75（端面栓孔穿板拧舵机面；舵盘背41.5离板外面0.75不再贴）、
 // -t板6mm占-17.75..-11.75（两端Ø30盘嵌进r17孔内：后盘-17.5..-13.5嵌4mm，前盘41.5起在板外）。
@@ -425,7 +451,7 @@ define("小腿连杆",[
   // 薄过渡块收到x≤210只做叉板根部拉条，栓区(x214/218)裸露——Ø10法兰头螺丝
   // 从-t板Ø19孔直接进入空档，头压在叉板外面，自攻进凸舌。
   // y向跨侧板内面-18.75到叉板-14（两端各嵌2mm）。
-  block("足端叉板过渡",[8,6.75,35],[lowerLen-14,-17.375,-5.5],C.accent,1),
+  block("足端叉板过渡",[8,6.75,35],[lowerLen-16,-17.375,-5.5],C.accent,1),
   // +y侧过渡块34mm深没法进起子，踝栓单侧(-y)两颗M3即可；舌孔是通孔。
   block("足端叉板过渡",[20,34,35],[lowerLen-8,31,-5.5],C.accent,1),
   // 叉板开Ø3.2过孔，配踝座凸舌Ø2.5自攻孔；螺栓沿侧向(y)从-y侧拧入。
@@ -442,6 +468,36 @@ define("左髋桥", mirrorBodies(templates.get("髋桥")!.bodies));
 define("左大腿双侧连杆", mirrorBodies(templates.get("大腿双侧连杆")!.bodies));
 define("左小腿连杆", mirrorBodies(templates.get("小腿连杆")!.bodies));
 define("左HTD-45H总线舵机包络", mirrorBodies(templates.get("HTD-45H总线舵机包络")!.bodies), false);
+// ---------------- 舵机螺丝（非打印示意件）：M3/M4×10法兰头Ø10 + 舵机配套M3×6头Ø4 ----------------
+// 丝杆只建到被栓面（螺纹段藏进端面/盘面不画）——包络孔标/盘占位是实体，丝杆伸入会误报干涉。
+const disc8 = [0,1,2,3,4,5,6,7].map(i=>[7*Math.cos(i*Math.PI/4),7*Math.sin(i*Math.PI/4)] as [number,number]);
+define("髋桥螺丝",[
+  // 底盘面8×M3×6：头Ø4收r10沉窝、丝杆穿栓层探盘底面（面z3.5但孔标管凸出到2.9，尖停其外）
+  ...disc8.flatMap(([x,y])=>[tube("M3×6配套头Ø4",2,1.5,[x,y,-1.75],C.metal),tube("M3丝杆",1.5,3.8,[x,y,0.9],C.metal)]),
+  // 凸台后盘8×M3×6：头Ø4在台顶、丝杆下探后盘面（孔标顶55.5+0.1止）
+  ...disc8.flatMap(([x,y])=>[tube("M3×6配套头Ø4",2,1.5,[x,y,60.75],C.metal),tube("M3丝杆",1.5,4.4,[x,y,57.8],C.metal)]),
+  // 耳墙盘栓4×M3×10/侧：头Ø10法兰在墙外面、丝杆穿墙探盘面（盘面±31，0.1缝止）
+  ...[[48,34],[72,34],[60,22],[60,46]].flatMap(([x,z]):NativeBody[]=>[
+    tube("M3法兰头Ø10",5,2.5,[x,43.5,z],C.metal,[0,-1,0],0,6),tube("M3丝杆",1.5,11.15,[x,36.675,z],C.metal,[0,-1,0]),
+    tube("M3法兰头Ø10",5,2.5,[x,-43.5,z],C.metal,[0,1,0],0,6),tube("M3丝杆",1.5,11.2,[x,-36.65,z],C.metal,[0,1,0])]),
+],false);
+define("大腿螺丝",[
+  // 85H端面栓4×M4×10/机：头Ø10法兰在+t板外面、丝杆穿板探端面（面36.75，0.15缝止）
+  ...[24,48,134,158].flatMap(u=>[-12,12].flatMap(z=>[
+    tube("M4法兰头Ø10",5,2.5,[u,42,z],C.metal,[0,-1,0],0,6),tube("M4丝杆",2,3.85,[u,38.825,z],C.metal,[0,-1,0])])),
+],false);
+define("小腿螺丝",[
+  // 膝盘栓4×M3×10/侧：+t栓输出盘(面44.5)、-t栓后轴承盘(面-17.5，丝杆穿大腿板r17孔探盘)
+  ...[[12,0],[-12,0],[0,12],[0,-12]].flatMap(([x,z]):NativeBody[]=>[
+    tube("M3法兰头Ø10",5,2.5,[x,52.25,z],C.metal,[0,-1,0],0,6),tube("M3丝杆",1.5,6.4,[x,47.8,z],C.metal,[0,-1,0]),
+    tube("M3法兰头Ø10",5,2.5,[x,-25,z],C.metal,[0,1,0],0,6),tube("M3丝杆",1.5,6.15,[x,-20.675,z],C.metal,[0,1,0])]),
+  // 踝栓2×M3×10：头Ø10法兰在-t叉板外面、丝杆过叉板探凸舌面(面-12)
+  ...[[214,-6],[218,1]].flatMap(([x,z]):NativeBody[]=>[
+    tube("M3法兰头Ø10",5,2.5,[x,-17.75,z],C.metal,[0,1,0],0,6),tube("M3丝杆",1.5,4.45,[x,-14.275,z],C.metal,[0,1,0])]),
+],false);
+define("左髋桥螺丝", mirrorBodies(templates.get("髋桥螺丝")!.bodies), false);
+define("左大腿螺丝", mirrorBodies(templates.get("大腿螺丝")!.bodies), false);
+define("左小腿螺丝", mirrorBodies(templates.get("小腿螺丝")!.bodies), false);
 
 // ---------------- 四条腿 ----------------
 // 垂直链：45H翻转180°机身插钳口——前端面174.45朝下栓甲板垫板、后端面214.55朝上栓顶盖搭板；
@@ -470,6 +526,7 @@ for (const leg of legs) {
   instance(left?"左HTD-45H总线舵机包络":"HTD-45H总线舵机包络",`${leg.id}偏航舵机（HTD-45H）`,at45,leg.yaw,`${leg.id}腿总成`);
   project.components.at(-1)!.transformSI = matrixToTransformSI(new THREE.Matrix4().makeBasis(new THREE.Vector3(...u),new THREE.Vector3(-t[0],-t[1],0),new THREE.Vector3(0,0,-1)).setPosition(...at45));
   instance(left?"左髋桥":"髋桥",`${leg.id}髋桥`,p(0,bridgeZ),leg.yaw,`${leg.id}腿总成`);
+  instance(left?"左髋桥螺丝":"髋桥螺丝",`${leg.id}桥螺丝`,p(0,bridgeZ),leg.yaw,`${leg.id}腿总成`);
   // 85H整机含盘轴向62：机身偏输出端、盘面对称中心在t+13.5→放置点=hipS+12.5t即机身中面t-1；
   // 后轴承盘嵌进-t板r17座孔、前舵盘在+t板外，两端±12栓圈由耳板/小腿板直栓盘面。
   // 左腿基向量绕u转180°（y=+z,z=-t）让输出面朝-t，仍是右手系变换。
@@ -479,7 +536,9 @@ for (const leg of legs) {
     project.components.at(-1)!.transformSI = matrixToTransformSI(basis);
   }
   orientedInstance(left?"左大腿双侧连杆":"大腿双侧连杆",`${leg.id}镂空大腿`,hipS,kneeS,t,`${leg.id}腿总成`);
+  orientedInstance(left?"左大腿螺丝":"大腿螺丝",`${leg.id}大腿面栓`,hipS,kneeS,t,`${leg.id}腿总成`);
   orientedInstance(left?"左小腿连杆":"小腿连杆",`${leg.id}小腿`,kneeS,footS,t,`${leg.id}腿总成`);
+  orientedInstance(left?"左小腿螺丝":"小腿螺丝",`${leg.id}小腿栓`,kneeS,footS,t,`${leg.id}腿总成`);
   instance("脚掌",`${leg.id}脚掌`,[footS[0],footS[1],0],leg.yaw,`${leg.id}腿总成`);
   const rise=knee[2]-hip[2], run=Math.hypot(knee[0]-hip[0],knee[1]-hip[1]);
   const wireKey=`${leg.id}线束`, wy = -62*sgn;
@@ -493,7 +552,7 @@ for (const leg of legs) {
   const thigh = project.components.find(c=>c.id===`${leg.id}镂空大腿`)!;
   project.motors!.push({
     id:`motor-${leg.id}hip`, name:`${leg.id}髋俯仰`, componentId:`${leg.id}镂空大腿`,
-    componentIds:[`${leg.id}髋俯仰舵机（HTD-85H）`,`${leg.id}膝俯仰舵机（HTD-85H）`,`${leg.id}小腿`,`${leg.id}脚掌`,`${leg.id}关节总线线束`],
+    componentIds:[`${leg.id}髋俯仰舵机（HTD-85H）`,`${leg.id}膝俯仰舵机（HTD-85H）`,`${leg.id}大腿面栓`,`${leg.id}小腿`,`${leg.id}小腿栓`,`${leg.id}脚掌`,`${leg.id}关节总线线束`],
     axis:"x", axisVecSI:[t[0],t[1],t[2]], pivotSI:[hip[0]/1000,hip[1]/1000,hip[2]/1000],
     angleDeg:0, speedDegPerSec:45, minDeg:-76, maxDeg:14, baseTransformSI:[...(thigh.transformSI??[])],
   });
@@ -502,7 +561,7 @@ for (const leg of legs) {
   const bridge = project.components.find(c=>c.id===`${leg.id}髋桥`)!;
   project.motors!.push({
     id:`motor-${leg.id}yaw`, name:`${leg.id}偏航`, componentId:`${leg.id}髋桥`,
-    componentIds:[`${leg.id}髋俯仰舵机（HTD-85H）`,`${leg.id}膝俯仰舵机（HTD-85H）`,`${leg.id}镂空大腿`,`${leg.id}小腿`,`${leg.id}脚掌`,`${leg.id}关节总线线束`],
+    componentIds:[`${leg.id}髋俯仰舵机（HTD-85H）`,`${leg.id}膝俯仰舵机（HTD-85H）`,`${leg.id}桥螺丝`,`${leg.id}镂空大腿`,`${leg.id}大腿面栓`,`${leg.id}小腿`,`${leg.id}小腿栓`,`${leg.id}脚掌`,`${leg.id}关节总线线束`],
     axis:"x", axisVecSI:[0,0,1], pivotSI:[leg.at[0]/1000,leg.at[1]/1000,yawServoZ/1000],
     angleDeg:0, speedDegPerSec:45, minDeg:-45, maxDeg:45, baseTransformSI:[...(bridge.transformSI??[])],
   });
@@ -622,7 +681,7 @@ if (oversize.length) console.warn(`⚠ 打印件并集超 250mm 成型尺寸(${o
 // 大孔(沉窝r10/轴承座r15.5/长槽)是凹槽与座孔非穿栓孔道不检；非打印包络件不检；
 // 豁免孔内本来就穿件的有意配合（舵盘含轴尖/轴、叉板栓孔含过渡块、脚掌孔配凸舌）。
 const holeBlocked: string[] = [];
-const holeBlockExempt = (blocker: string) => /轴尖|输出轴占位|后轴占位|叉板过渡|脚踝座\+凸舌/.test(blocker);
+const holeBlockExempt = (blocker: string) => /轴尖|输出轴占位|后轴占位|叉板过渡|脚踝座\+凸舌|垫板·栓层/.test(blocker);
 const manifoldOf = (b: { evaluated?: { positions: number[]; indices: number[] } }) => {
   const mesh = new kernel.Mesh({ numProp: 3, vertProperties: new Float32Array(b.evaluated!.positions), triVerts: new Uint32Array(b.evaluated!.indices), tolerance: .00001 });
   mesh.merge(); return new kernel.Manifold(mesh);
