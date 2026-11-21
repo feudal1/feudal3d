@@ -5099,12 +5099,8 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [root, busy, measurePlanes, mateDraft, recentOpen, arrayOpen]);
-  // 选中组件（如 3D 里点零件）时：特征树面板自动展开、切到层级页签，沿父级展开到该节点并滚动
+  // 选中组件（如 3D 里点零件）时：沿父级展开到该节点并滚动（树开着才生效，不自动开树）
   const revealedFor = useRef("");
-  useEffect(() => {
-    if (!selected || mateDraft) return;
-    if (!treeOpen) setTreeOpen(true);
-  }, [selected, mateDraft]);
   useEffect(() => {
     if (!selected || !snapshot || mateDraft) return;
     if (revealedFor.current === selected) return;
