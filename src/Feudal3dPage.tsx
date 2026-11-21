@@ -3212,7 +3212,7 @@ export default function Feudal3dPage() {
       {/* 底部：随模式变化的操作面板 */}
       {st.mode === "select" && (st.hasSelection || st.selectedPlaneName || st.pendingSketch || st.selectedBodyCount > 1) ? (
         <div style={bottomBarStyle}>
-          <span style={bottomBarTitleStyle}>选择</span>
+          <span style={bottomBarTitleStyle}>选择栏</span>
           {st.selectedPlaneName ? (
             <>
               <span>
@@ -3307,7 +3307,7 @@ export default function Feudal3dPage() {
 
       {st.mode === "extrude" || st.mode === "baseFlange" ? (
         <div style={bottomBarStyle}>
-          <span style={bottomBarTitleStyle}>{st.mode === "baseFlange" ? "基体法兰" : "拉伸"}</span>
+          <span style={bottomBarTitleStyle}>{st.mode === "baseFlange" ? "基体法兰栏" : "拉伸栏"}</span>
           {st.mode === "extrude" ? (
             <>
               <button type="button" style={segBtnStyle(st.extrudeOp === "boss")} title="沿草图面生成凸台" onClick={() => eng()?.setExtrudeOp("boss")}>拉伸</button>
@@ -3404,7 +3404,7 @@ export default function Feudal3dPage() {
 
       {st.mode === "edgeFlange" ? (
         <div style={bottomBarStyle}>
-          <span style={bottomBarTitleStyle}>边线法兰</span>
+          <span style={bottomBarTitleStyle}>边线法兰栏</span>
           <span>{st.edgeFilletPicked ? "已选边线" : "点击面上靠近目标边的位置（自动吸附）"}</span>
           <span style={editLabelStyle}>长度</span>
           <input type="number" style={{ ...depthInputStyle, width: 64 }} value={st.flangeLength} min={1} step={1} onChange={(e) => eng()?.setFlangeLength(Number(e.target.value))} />
@@ -3427,7 +3427,7 @@ export default function Feudal3dPage() {
 
       {st.mode === "measure" ? (
         <div style={bottomBarStyle}>
-          <span style={bottomBarTitleStyle}>测量</span>
+          <span style={bottomBarTitleStyle}>测量栏</span>
           <span>
             {st.measureValue != null
               ? `${st.measureKind === "diameter" ? "直径 ⌀" : st.measureKind === "axisGap" ? "中心距" : st.measureKind === "axisPlane" ? "轴面距" : "垂直距离"} ${st.measureValue.toFixed(1)} mm${st.measureDelta ? `（Δx ${st.measureDelta[0].toFixed(1)} Δy ${st.measureDelta[1].toFixed(1)} Δz ${st.measureDelta[2].toFixed(1)}）` : ""}${st.measureCount === 1 ? "，再点面量距离" : ""}`
@@ -3445,7 +3445,7 @@ export default function Feudal3dPage() {
 
       {st.mode === "edgeFillet" ? (
         <div style={bottomBarStyle}>
-          <span style={bottomBarTitleStyle}>圆角</span>
+          <span style={bottomBarTitleStyle}>圆角栏</span>
           <span>{st.edgeFilletPicked ? "已选边线" : "点选一条亮蓝色边线"}</span>
           <span>半径</span>
           <button
