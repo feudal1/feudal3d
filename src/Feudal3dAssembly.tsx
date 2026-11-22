@@ -4029,6 +4029,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       const out: { positions: number[]; indices: number[] }[] = [];
       for (const body of fitted.nativeBodies) {
         if (typeof body.opacity === "number" && body.opacity < 1) continue;
+        if (/孔位/.test(body.name ?? "")) continue; // 蓝色安装孔标记管是示意件非实体材料，扫掠会假碰撞
         try {
           if (body.evaluated) out.push({ positions: body.evaluated.positions, indices: body.evaluated.indices });
           else {
