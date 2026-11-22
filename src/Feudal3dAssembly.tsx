@@ -3415,6 +3415,8 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const [motorMode, setMotorMode] = useState(false);
   const [motorPlaying, setMotorPlaying] = useState(false);
   const motorPlayingRef = useRef(false);
+  const [motorPaused, setMotorPaused] = useState(false);
+  const motorPausedRef = useRef(false);
   const [motorCollide, setMotorCollide] = useState(true);
   const motorPhysLimits = useRef(new Map<string, TravelRangeResult>());
   const motorRangeReq = useRef(0);
@@ -4117,16 +4119,40 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     motorOffsets.current.clear();
     motorDirections.current.clear();
     motorStalled.current.clear();
+    motorPausedRef.current = false;
+    setMotorPaused(false);
     setMotorRuns(ids ?? (snapshotRef.current?.motors ?? []).map(m => m.id));
     motorPlayingRef.current = true;
     setMotorPlaying(true);
     if (motorCollide) void measureMotorRanges();
     setMessage("电机仿真运行中：各旋转变量按设定速度自转，停止后零件回到原姿态");
   }
-  function stopMotorSim() {
+  /** 暂停：停在当前位姿（不清角度/场景变换），继续接着转，停止才回原姿态 */
+  function pauseMotorSim() {
     if (!motorPlayingRef.current) return;
     motorPlayingRef.current = false;
     setMotorPlaying(false);
+    motorPausedRef.current = true;
+    setMotorPaused(true);
+    const truth = snapshotRef.current;
+    const angles = (truth?.motors ?? []).filter(m => motorRunRef.current.has(m.id))
+      .map(m => `「${m.name}」${(m.angleDeg + (motorOffsets.current.get(m.id) ?? 0)).toFixed(0)}°`).join("，");
+    setMessage(`仿真已暂停${angles ? `：${angles}` : ""}——「继续」接着转，「停止」回原姿态`);
+  }
+  function resumeMotorSim() {
+    if (!motorPausedRef.current) return;
+    motorPausedRef.current = false;
+    setMotorPaused(false);
+    motorPlayingRef.current = true;
+    setMotorPlaying(true);
+    setMessage("电机仿真继续运行");
+  }
+  function stopMotorSim() {
+    if (!motorPlayingRef.current && !motorPausedRef.current) return;
+    motorPlayingRef.current = false;
+    motorPausedRef.current = false;
+    setMotorPlaying(false);
+    setMotorPaused(false);
     motorOffsets.current.clear();
     motorDirections.current.clear();
     motorStalled.current.clear();
@@ -5807,7 +5833,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       const motors = snapshot?.motors ?? [];
       if (!motors.length) return null;
       const visible = motorsForSelected();
-      if (!visible.length && !motorPlaying) return null;
+      if (!visible.length && !motorPlaying && !motorPaused) return null;
       return <div style={{ position: "absolute", left: "50%", bottom: 14, transform: "translateX(-50%)", display: "flex", alignItems: "center", gap: 6, padding: "6px 10px", borderRadius: 10, background: "rgba(255,255,255,.94)", border: "1px solid #d7dee8", boxShadow: "0 4px 14px rgba(15,23,42,.14)", zIndex: 40, maxWidth: "92%", overflowX: "auto" }}>
         <span style={{ fontSize: 11, fontWeight: 700, color: "#334155", whiteSpace: "nowrap" }}>动作</span>
         {!visible.length ? <span style={{ fontSize: 11, color: "#94a3b8", whiteSpace: "nowrap" }}>该零件没有动作</span>
@@ -5815,8 +5841,13 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
             const on = motorPlaying && motorRunSet.has(m.id);
             return <button key={m.id} type="button" title={`播放「${m.name}」${m.axisVecSI ? "（自定义转轴）" : ""}；碰撞检测${motorCollide ? "开，到实测限位回摆" : "关"}`} style={{ ...compactBtn, whiteSpace: "nowrap", ...(on ? { background: "#dbeafe", borderColor: "#60a5fa", color: "#1d4ed8" } : {}) }} onClick={() => toggleMotorRun(m)}>{on ? "■ " : "▶ "}{m.name}</button>;
           })}
-        {motorPlaying ? <button type="button" style={compactBtn} onClick={() => stopMotorSim()}>停止</button>
-          : motors.length > 1 ? <button type="button" style={compactBtn} onClick={() => startMotorSim()}>全部</button> : null}
+        {motorPlaying ? <>
+            <button type="button" style={compactBtn} onClick={() => pauseMotorSim()}>暂停</button>
+            <button type="button" style={compactBtn} onClick={() => stopMotorSim()}>停止</button>
+          </> : motorPaused ? <>
+            <button type="button" style={compactBtn} onClick={() => resumeMotorSim()}>继续</button>
+            <button type="button" style={compactBtn} onClick={() => stopMotorSim()}>复位</button>
+          </> : motors.length > 1 ? <button type="button" style={compactBtn} onClick={() => startMotorSim()}>全部</button> : null}
       </div>;
     })()}
     <Feudal3dViewOrientation suspended={recentOpen || arrayOpen || asmShot} onPick={applyAssemblyView} />
@@ -6165,7 +6196,15 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
           return <div style={{ marginTop: 7, paddingTop: 6, borderTop: "1px solid #e5eaf1" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: 4 }}>
               <span style={{ fontSize: 11, fontWeight: 700, flex: 1 }}>电机</span>
-              {(snapshot?.motors?.length ?? 0) ? <button type="button" style={motorPlaying ? compactPrimaryBtn : compactBtn} disabled={busy} title="只动选中零件对应的电机（它的主件/随动件或同子装配）；停止后零件回到原姿态" onClick={() => { if (motorPlaying) { stopMotorSim(); return; } const own = motorsForSelected(); if (!own.length) { setMessage("该零件没有动作：点带电机的零件（髋桥偏航/大腿髋俯仰/小腿膝俯仰）或整条腿总成再仿真"); return; } startMotorSim(own.map(m => m.id)); }}>{motorPlaying ? "停止仿真" : "运行仿真"}</button> : null}
+              {(snapshot?.motors?.length ?? 0) ? <>
+                {motorPlaying ? <>
+                  <button type="button" style={compactPrimaryBtn} disabled={busy} title="停在当前位姿，可继续" onClick={() => pauseMotorSim()}>暂停</button>
+                  <button type="button" style={compactBtn} disabled={busy} title="停止并把零件弹回原姿态" onClick={() => stopMotorSim()}>停止</button>
+                </> : motorPaused ? <>
+                  <button type="button" style={compactPrimaryBtn} disabled={busy} title="从暂停位姿接着转" onClick={() => resumeMotorSim()}>继续</button>
+                  <button type="button" style={compactBtn} disabled={busy} title="停止并把零件弹回原姿态" onClick={() => stopMotorSim()}>复位</button>
+                </> : <button type="button" style={compactBtn} disabled={busy} title="只动选中零件对应的电机（它的主件/随动件或同子装配）；停止后零件回到原姿态" onClick={() => { const own = motorsForSelected(); if (!own.length) { setMessage("该零件没有动作：点带电机的零件（髋桥偏航/大腿髋俯仰/小腿膝俯仰）或整条腿总成再仿真"); return; } startMotorSim(own.map(m => m.id)); }}>运行仿真</button>}
+              </> : null}
               {partMotors.length ? null : <button type="button" style={compactPrimaryBtn} disabled={busy || component.fixed} title="把这个零件绑到一个旋转变量上。0° 是当前姿态，之后改这个角度就会绕选定轴转；在铰链里会带动整套机构。" onClick={() => { void bindMotor(component.id); }}>绑定旋转变量</button>}
             </div>
             {component.fixed ? <div style={{ fontSize: 10.5, color: "#64748b" }}>固定件不能绑电机。</div> : null}
