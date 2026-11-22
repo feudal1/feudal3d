@@ -981,7 +981,7 @@ class StairEnv:
                 cur_z_s = float(self.data.qpos[self.base+2])
                 if (active == len(warm_segments)
                         and stuck_ref_x is not None
-                        and cur_z_s > self.initial_body_z * .75
+                        and cur_z_s > self.initial_body_z * .4
                         and float(self.data.qpos[self.base]) - stuck_ref_x < .004):
                     stuck_seconds += (k - stuck_ref_k) * self.model.opt.timestep
                 stuck_ref_x = float(self.data.qpos[self.base])
