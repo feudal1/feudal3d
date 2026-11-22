@@ -72,6 +72,7 @@ CC 家族目录是 `ECC`；机型根档 `Elegoo Centauri Carbon.json`、喷嘴�
 **预设别用错**：切片时 machine/process/filament 都用 **CC2 档**（`Elegoo Centauri Carbon 2 0.4 nozzle`、`0.20mm Standard @Elegoo CC2 0.4 nozzle`、`Elegoo PLA @ECC2`），CC1 的也能切但起始 gcode 不同。工作脚本在 `%TEMP%\cc2\`（probe/start-print/ls/watch.cjs，依赖 `%TEMP%\cc2\node_modules\mqtt`，正式化再挪仓库）。
 
 **连打纪律（用户明确要求）**：多件任务**打完一件必须停**，等用户把件取走、明确说继续再开下一个——绝不在打完的打印基础上直接续打（残件还在盘上会撞喷嘴/粘新件）。watcher 完工→陪玩播报→退出；下一件用户确认后 `start-job.cjs <file>` 再开 + 重挂 watcher。
+- **未取件不可开打（2026-11-22 补）**：只要用户没说件已取走，**床面一律当作还有件**，不得开任何新打印——即使用户点名「打印 X」也不等于床已清空。拿不准就先问一句，或开摄像头（`:8080` MJPEG 抓一帧）确认床是空的再传 gcode。
 
 **打印纪律（用户明确要求）**：
 - **大件发送前必须确认**：大文件/大件的 gcode 发给打印机开打之前，先把件名、预计时长、用料报给用户，等明确同意再上传开印。
@@ -81,5 +82,6 @@ CC 家族目录是 `ECC`；机型根档 `Elegoo Centauri Carbon.json`、喷嘴�
 **打印朝向选型（踩坑实测，窝体案例）**：
 - **开口/大腔体必须朝上**——腔体顶面若在上方成实面，内腔顶板是整个悬空桥跨；support_on_build_plate_only 的支撑柱在腔内只能落在模型面上，规则禁掉后**切片器静默不生成支撑**，耗材/时间估算反而变少——少的料不是省了，是没撑。窝体侧放切片报 254g/6h22（比正放 270g/7h04 还「省」），实际 24% 面积（503cm²）是无支撑桥跨，顶面必垮丝。
 - 选型先看悬空比再切片：
-px tsx scripts/stl-overhang.mts <stl...> 统计 >45°/>60° 朝下面积占比；结合 scripts/rot-all-stl.mts（24 朝向生成）/otate-stl.mts（单旋转）先算悬空再切候选朝向，别直接信切片时长排序。
+px tsx scripts/stl-overhang.mts <stl...> 统计 >45°/>60° 朝下面积占比；结合 scripts/rot-all-stl.mts（24 朝向生成）/
+otate-stl.mts（单旋转）先算悬空再切候选朝向，别直接信切片时长排序。
 - 窝体实测：正放（开口朝上）悬空仅 2.9%（门洞拱+螺丝孔，可自撑），为正确朝向；倒放悬空 2.3% 但浅拱顶全要撑 → 550g/14h 最亏。
