@@ -495,7 +495,58 @@ class StairEnv:
 
     def set_morphology(self, upper_leg_z=None, upper_leg_x=None, counterweight_x=None,
                        arm_upper_length=None, arm_lower_length=None, hand_pose=None,
-                       ankle_bias=None, ankle_pitch_gain=None, refresh_const=True):
+                       ankle_bias=None, ankle_pitch_gain=None, refresh_const=True,
+                       leg_upper_length=None, leg_lower_length=None, mount_dy=None):
+        if self.real_quad and (leg_upper_length is not None or
+                               leg_lower_length is not None or mount_dy is not None):
+            old_upper, old_lower = self.upper_length, self.lower_length
+            self.upper_length = (self.upper_length if leg_upper_length is None
+                                 else float(leg_upper_length))
+            self.lower_length = (self.lower_length if leg_lower_length is None
+                                 else float(leg_lower_length))
+            if not .06 <= self.upper_length <= .18 or not .14 <= self.lower_length <= .36:
+                raise ValueError('leg lengths are outside the supported model range')
+            hs = self.horizontal_scale
+            for leg_index, (x, y, yaw, side, z_offset, _, _) in enumerate(self.leg_config):
+                yaw_body = self.model.body(f'leg{leg_index}_yaw').id
+                if mount_dy is not None:
+                    self.model.body_pos[yaw_body, 1] = y + mount_dy*side
+                upper_body = self.model.body(f'leg{leg_index}_upper').id
+                lower_body = self.model.body(f'leg{leg_index}_lower').id
+                self.model.body_pos[lower_body, 0] = self.upper_length*hs
+                up, uq, us = _capsule_frame(
+                    (0., 0., 0.), (self.upper_length*hs, 0., .041), .022)
+                lp, lq, ls_ = _capsule_frame(
+                    (0., 0., 0.),
+                    (.36*self.lower_length*hs, 0., -.93*self.lower_length), .018)
+                for geom_id in range(self.model.ngeom):
+                    body = self.model.geom_bodyid[geom_id]
+                    if self.model.geom_type[geom_id] != mujoco.mjtGeom.mjGEOM_CAPSULE:
+                        continue
+                    if body == upper_body:
+                        self.model.geom_pos[geom_id] = up
+                        self.model.geom_quat[geom_id] = uq
+                        self.model.geom_size[geom_id, 1] = us[1]
+                    elif body == lower_body:
+                        self.model.geom_pos[geom_id] = lp
+                        self.model.geom_quat[geom_id] = lq
+                        self.model.geom_size[geom_id, 1] = ls_[1]
+                # Geom masses compile into body_mass; scale the link mass
+                # with link length (capsule mass ~ proportional to length).
+                self.model.body_mass[upper_body] += .10*(self.upper_length-old_upper)/.11
+                self.model.body_mass[lower_body] += .13*(self.lower_length-old_lower)/.22
+                foot = self.model.geom(f'foot{leg_index}').id
+                self.model.geom_pos[foot] = (.36*self.lower_length*hs, 0.,
+                                             -.93*self.lower_length-.006)
+            dy = 0. if mount_dy is None else mount_dy
+            self.legs = tuple((x*hs, y + dy*side, yaw, side, .005+z_offset,
+                               self.upper_length, self.lower_length)
+                              for x, y, yaw, side, z_offset, _, _ in self.leg_config)
+            self.gait_legs = self.legs
+            # Spawn/stance height tracks shank length (shank is ~93% vertical).
+            self.initial_body_z = .21 + (self.lower_length-.22)*.93
+            if refresh_const:
+                mujoco.mj_setConst(self.model, self.data)
         if ankle_bias is not None:
             self.ankle_bias = float(np.clip(ankle_bias, -.6, .6))
         if ankle_pitch_gain is not None:

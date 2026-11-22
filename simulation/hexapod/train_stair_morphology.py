@@ -30,6 +30,14 @@ def _pool_score(candidate):
 
 
 def apply_morphology(env, morph, refresh_const=True):
+    if getattr(env, 'real_quad', False):
+        # Real-quadruped morphology: the 7th-slot vector is repurposed as
+        # (thigh, shank, lateral mount offset, unused, counterweight_x,
+        # unused, unused) — there are no arms to morph.
+        env.set_morphology(leg_upper_length=morph[0], leg_lower_length=morph[1],
+                           mount_dy=morph[2], counterweight_x=morph[4],
+                           refresh_const=refresh_const)
+        return
     if getattr(env, 'ankle_feet', False):
         # Six 4-joint legs have no arms: morph[0]/[1] drive the ankle
         # pitch bias and torso-pitch compensation gain instead.
@@ -66,39 +74,71 @@ def score_candidate(env, candidate, record_path=None, warm=None):
     return score, info
 
 
-def load_warm(path):
+def _real_morph(morphology):
+    # Physical-quadruped slots: thigh/shank CAD defaults, zero mount offset,
+    # three frozen slots, counterweight carries over when recorded.
+    return np.array([morphology.get('leg_upper_m', .110),
+                     morphology.get('leg_lower_m', .220),
+                     morphology.get('mount_dy_m', 0.),
+                     0.,
+                     morphology.get('counterweight_x_m', 0.),
+                     0., 0.])
+
+
+def load_warm(path, real_quad=False):
     result = json.loads(Path(path).read_text(encoding='utf-8'))
     params = np.asarray(result['parameters'], dtype=float)
     if params.shape != (len(STAGE_NAMES),):
         raise ValueError(f"Warm policy must have {len(STAGE_NAMES)} staged gait parameters")
     morphology = result.get('morphology', {})
-    morph = np.array([morphology.get('arm_mount_z_m', .08),
-                      morphology.get('arm_mount_x_m', .118),
-                      morphology.get('arm_upper_length_m', .22),
-                      morphology.get('arm_lower_length_m', .42),
-                      morphology.get('counterweight_x_m', 0.),
-                      morphology.get('hand_hip_rad', -.55),
-                      morphology.get('hand_knee_rad', .45)])
+    if real_quad:
+        morph = _real_morph(morphology)
+    else:
+        morph = np.array([morphology.get('arm_mount_z_m', .08),
+                          morphology.get('arm_mount_x_m', .118),
+                          morphology.get('arm_upper_length_m', .22),
+                          morphology.get('arm_lower_length_m', .42),
+                          morphology.get('counterweight_x_m', 0.),
+                          morphology.get('hand_hip_rad', -.55),
+                          morphology.get('hand_knee_rad', .45)])
     # Only tail_step_levels is trustworthy: legacy JSONs record a stale
     # step_levels=3 that does not match the sl2 env they were trained under.
     step_levels = result.get('tail_step_levels')
     return params, morph, step_levels
 
 
-def load_seed(path):
+def load_seed(path, real_quad=False):
     result = json.loads(Path(path).read_text(encoding='utf-8'))
     gait = np.asarray(result['parameters'], dtype=float)
     if gait.shape != (len(STAGE_NAMES),):
         raise ValueError(f"Seed policy must have {len(STAGE_NAMES)} staged gait parameters")
     morphology = result.get('morphology', {})
-    initial = np.concatenate((gait, [morphology.get('arm_mount_z_m', .08),
-                                     morphology.get('arm_mount_x_m', .118),
-                                     morphology.get('arm_upper_length_m', .22),
-                                     morphology.get('arm_lower_length_m', .42),
-                                     morphology.get('counterweight_x_m', 0.),
-                                     morphology.get('hand_hip_rad', -.55),
-                                     morphology.get('hand_knee_rad', .45)]))
+    if real_quad:
+        initial = np.concatenate((gait, _real_morph(morphology)))
+    else:
+        initial = np.concatenate((gait, [morphology.get('arm_mount_z_m', .08),
+                                         morphology.get('arm_mount_x_m', .118),
+                                         morphology.get('arm_upper_length_m', .22),
+                                         morphology.get('arm_lower_length_m', .42),
+                                         morphology.get('counterweight_x_m', 0.),
+                                         morphology.get('hand_hip_rad', -.55),
+                                         morphology.get('hand_knee_rad', .45)]))
     return result, initial
+
+
+def _morph_dict(candidate, real_quad):
+    if real_quad:
+        return {'leg_upper_m': float(candidate[-7]),
+                'leg_lower_m': float(candidate[-6]),
+                'mount_dy_m': float(candidate[-5]),
+                'counterweight_x_m': float(candidate[-3])}
+    return {'arm_mount_z_m': float(candidate[-7]),
+            'arm_mount_x_m': float(candidate[-6]),
+            'arm_upper_length_m': float(candidate[-5]),
+            'arm_lower_length_m': float(candidate[-4]),
+            'counterweight_x_m': float(candidate[-3]),
+            'hand_hip_rad': float(candidate[-2]),
+            'hand_knee_rad': float(candidate[-1])}
 
 
 def _reach_clean(info):
@@ -120,15 +160,23 @@ def _reach_clean(info):
 
 def train(args):
     started = time.monotonic()
-    seed_result, mean = load_seed(args.resume)
+    seed_result, mean = load_seed(args.resume, real_quad=args.real_quad)
     warm = None
     if args.warm_policy:
         warm = [(params, morph, x, step_levels)
                 for (params, morph, step_levels), x in
-                zip([load_warm(path) for path in args.warm_policy], args.warm_x)]
-    low = np.concatenate((STAGE_LOW, [-.4, 0., .14, .22, -.22, -.9, -.8] if args.ankle_feet else [.02, .0, .14, .22, -.22, -.9, -.8]))
-    high = np.concatenate((STAGE_HIGH, [.4, 2., .55, .80, .22, .9, .8] if args.ankle_feet else [.22, .25, .55, .80, .22, .9, .8]))
-    sigma = np.concatenate((STAGE_SCALE*.65, [.03, .04, .06, .08, .075, .25, .25]))*args.sigma_scale
+                zip([load_warm(path, real_quad=args.real_quad) for path in args.warm_policy], args.warm_x)]
+    if args.real_quad:
+        # Thigh .11 / shank .22 / lateral mount offset around CAD, three
+        # frozen slots, counterweight keeps its old search range.
+        low = np.concatenate((STAGE_LOW, [.06, .14, -.02, 0., -.22, 0., 0.]))
+        high = np.concatenate((STAGE_HIGH, [.18, .36, .08, 0., .22, 0., 0.]))
+        sigma = np.concatenate((STAGE_SCALE*.65,
+                                [.015, .03, .015, 0., .075, 0., 0.]))*args.sigma_scale
+    else:
+        low = np.concatenate((STAGE_LOW, [-.4, 0., .14, .22, -.22, -.9, -.8] if args.ankle_feet else [.02, .0, .14, .22, -.22, -.9, -.8]))
+        high = np.concatenate((STAGE_HIGH, [.4, 2., .55, .80, .22, .9, .8] if args.ankle_feet else [.22, .25, .55, .80, .22, .9, .8]))
+        sigma = np.concatenate((STAGE_SCALE*.65, [.03, .04, .06, .08, .075, .25, .25]))*args.sigma_scale
     if (args.leg_count == 4 or args.quad_arms) and not args.ankle_feet:
         # A quadruped folds its legs if the body hangs at hexapod stance
         # height, so seed the search in the taller stable regime.
@@ -245,6 +293,7 @@ def train(args):
                            'six feet and two hands' if args.leg_count == 8 else
                            'quadruped plus two arm outriggers' if args.quad_arms else 'six feet'),
             'quad_arms': bool(args.quad_arms),
+            'real_quad': bool(args.real_quad),
             'counterweight_mass_kg_assumed': args.counterweight_mass,
             'horizontal_scale': args.horizontal_scale,
             'level_gate': not args.no_level_gate,
@@ -255,13 +304,7 @@ def train(args):
             'tail_step_levels': args.tail_step_levels,
             'warm_policy': args.warm_policy,
             'warm_x_m': args.warm_x if args.warm_policy else None,
-            'morphology': {'arm_mount_z_m': float(best_candidate[-7]),
-                           'arm_mount_x_m': float(best_candidate[-6]),
-                           'arm_upper_length_m': float(best_candidate[-5]),
-                           'arm_lower_length_m': float(best_candidate[-4]),
-                           'counterweight_x_m': float(best_candidate[-3]),
-                           'hand_hip_rad': float(best_candidate[-2]),
-                           'hand_knee_rad': float(best_candidate[-1])},
+            'morphology': _morph_dict(best_candidate, args.real_quad),
             'training': {'method': 'joint diagonal CEM gait and morphology search',
                          'seed': args.seed, 'generations': args.generations,
                          'population': args.population, 'seconds_per_rollout': args.seconds,
@@ -275,13 +318,7 @@ def train(args):
                            'progress_m': best_reach_info['progress_m'],
                            'max_supported_step': best_reach_info['max_supported_step'],
                            'parameters': best_reach_candidate[:len(STAGE_NAMES)].tolist(),
-                           'morphology': {'arm_mount_z_m': float(best_reach_candidate[-7]),
-                                          'arm_mount_x_m': float(best_reach_candidate[-6]),
-                                          'arm_upper_length_m': float(best_reach_candidate[-5]),
-                                          'arm_lower_length_m': float(best_reach_candidate[-4]),
-                                          'counterweight_x_m': float(best_reach_candidate[-3]),
-                                          'hand_hip_rad': float(best_reach_candidate[-2]),
-                                          'hand_knee_rad': float(best_reach_candidate[-1])}}
+                           'morphology': _morph_dict(best_reach_candidate, args.real_quad)}
                          if best_reach_info is not None else None),
         })
         output.write_text(json.dumps(result, indent=2), encoding='utf-8')
