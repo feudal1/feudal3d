@@ -64,6 +64,8 @@ mkdirSync(workDir, { recursive: true });
 const files: string[] = [];
 for (const [kind, name] of [["machine", MACHINE], ["process", PROCESS]] as const) {
   const flat = flatten(name);
+  // 打印必须有支撑（用户要求，特别重要）：无条件烘进预设，EXTRA 仍可显式覆盖
+  if (kind === "process") flat.enable_support = "1";
   // ELEGOO_PROCESS_EXTRA='{"enable_support":"1"}' 追加覆盖（CLI 不认 --enable-support 这类 bool 键，只能烘进预设）
   if (kind === "process" && process.env.ELEGOO_PROCESS_EXTRA) {
     Object.assign(flat, JSON.parse(process.env.ELEGOO_PROCESS_EXTRA));
