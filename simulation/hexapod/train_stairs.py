@@ -1191,11 +1191,16 @@ class StairEnv:
         score = (x - start_x) + 6 * climb_reward + .2 * min(z, .5) - 1.5 * pitch - 1.5 * roll - max(0, .30-z) * 4 - (3 if fallen else 0)
         if terrain:
             force_mean = force_sum / max(1, force_steps)
+            # Early termination is charged the stall time it dodged: dying at
+            # t=0 costs roughly stuck_penalty*seconds on top of the flat -2,
+            # so instant self-destruct can never outscore a real attempt.
+            early_death = (2 + self.stuck_penalty*max(0., self.seconds-time_used)
+                           if fallen else 0)
             score = (self.progress_weight*(max_gated_x-start_x) + 1.5*max_supported_step + .15*max_feet_on_steps
                      + .8*max_foot_contacts + .2*max_hand_contacts + 2.*max_foot_proximity
                      + .5*max_hand_proximity
                      + .7*min(max(0., z-BODY_Z), self.steps*self.rise)
-                     - .7*max_lateral - .6*pitch - .8*roll - (2 if fallen else 0)
+                     - .7*max_lateral - .6*pitch - .8*roll - early_death
                      + (10 if max_success_hold >= 3. and not fallen else 0)
                      - self.torque_weight*(.15*float(force_mean.max()) + .05*float(force_peak.max())))
             # Penalize forward falls: peak x implies a stair height the final
