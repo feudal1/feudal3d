@@ -2987,6 +2987,12 @@ function View({ root, fit, selected, hidden, ghost, isolated, componentNames, fa
       if (coarse && orbit.current && !moveModeRef.current) {
         orbit.current.noRotate = true;
         setSuppressRotate(true);
+      } else if (!coarse) {
+        // 触屏/笔的 pointerup 丢失会把 suppressRotate 卡成 true、Ctrl 的 keyup 丢失会把 navHeld 卡住，
+        // 之后鼠标也转不动。新的鼠标按下以事件自带修饰键为准顺手复位，避免旧残留永久锁死旋转
+        if (!e.ctrlKey && !e.metaKey) setNavHeld(false);
+        if (!moveModeRef.current && orbit.current?.noRotate) orbit.current.noRotate = false;
+        setSuppressRotate(false);
       }
       press = { id: e.pointerId, x: e.clientX, y: e.clientY, coarse, dragged: false, hit: pick(e.clientX, e.clientY, coarse) };
     }
