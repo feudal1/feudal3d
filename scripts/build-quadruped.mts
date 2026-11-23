@@ -638,15 +638,18 @@ define("YDLIDAR X3 Pro",[
   tube("雷达底部电机占位（Ø80圆边相切）",9,8,[0,36,-4],C.metal,[0,0,1],0),
   block("雷达USB转接板占位（实测45×24）",[45,24,5],[0,12,-7.5],C.pcb,2),
 ],false);
-// 雷达台板独立成件（用户要求）：实测固定位Ø80四等分(±28.3对角分布)；+y向电机避让孔(电机在Ø80圆边相切，朝后侧板空档)；r8走线。
-// (±35,±12)四孔对两侧板中线，M3自攻进板顶沿固定——拆件后台板不能只靠雷达栓吊着。
+// 雷达台板独立成件（用户要求）。雷达不直接贴板——4根Ø10×15六角台座立柱垫高15，
+// 柱顶Ø2.5引孔拧雷达底孔(M3自攻)；实测孔位两排梯形：排距57，-y排孔距62、+y排孔距50。
+// +y向电机避让孔(电机在Ø80圆边相切，朝后侧板空档)；r8走线。(±35,±12)四孔对两侧板中线，M3自攻进板顶沿固定。
+const radarFoot = [[-31,-28.5],[31,-28.5],[-25,28.5],[25,28.5]] as [number,number][];
 define("雷达台板",[
-  plate("雷达安装台板",[chamfer(95,95,8),...[-28.3,28.3].flatMap(x=>[-28.3,28.3].map(y=>circle(1.7,x,y))),circle(11,0,36),circle(8,0,0),...[-20.5,20.5].flatMap(x=>[2,22].map(y=>circle(1.25,x,y))),...[-35,35].flatMap(x=>[-12,12].map(y=>circle(1.7,x,y)))],5,[0,0,0],C.accent),
+  plate("雷达安装台板",[chamfer(95,95,8),circle(11,0,36),circle(8,0,0),...[-20.5,20.5].flatMap(x=>[2,22].map(y=>circle(1.25,x,y))),...[-35,35].flatMap(x=>[-12,12].map(y=>circle(1.7,x,y)))],5,[0,0,0],C.accent),
+  ...radarFoot.map(([x,y])=>tube("雷达台座立柱Ø10×15(Ø2.5引孔)",5,15,[x,y,12.5],C.frame,[0,0,1],1.25,6)),
 ]);
 const mastZ = coverTopZ + 0.5; // 桅杆底板落在顶盖上方留 0.5 贴合间隙
 instance("传感器桅杆","中心雷达/相机双柱桅杆",[0,-42,mastZ]);
 instance("雷达台板","雷达安装台板",[0,-42,mastZ+100]);
-instance("YDLIDAR X3 Pro","YDLIDAR X3 Pro雷达（Ø80四等分固定位）",[0,-42,mastZ+105]);
+instance("YDLIDAR X3 Pro","YDLIDAR X3 Pro雷达（梯形孔位垫15台座）",[0,-42,mastZ+120]);
 // 相机吊在雷达台板前缘下：顶面贴台板底(局部z48..100)、背面贴侧板前沿(y-19)；顶面孔距17.5拧台板底孔。
 instance("USB相机","前向USB AI相机（实测高52厚36）",[0,-79,mastZ+74]);
 // 急停按钮盒：双Ø12钮、孔距80沿x；盒横放桅杆与电池间空档(y±9)。
@@ -738,7 +741,7 @@ for(const c of project.components.filter(c=>!c.assembly)) {
 }
 if (project.components.filter(c=>c.name.includes("HTD-85H")).length !== 8) throw new Error("HTD-85H count mismatch");
 if (project.components.filter(c=>c.name.includes("HTD-45H")).length !== 4) throw new Error("HTD-45H count mismatch");
-for (const required of ["3S 11.1V 3000mAh动力电池包（实测133×43×27）", "树莓派4B主控（85×56占位）", "YDLIDAR X3 Pro雷达（Ø80四等分固定位）", "幻尔总线舵机控制板（43×59，柱座安装）", "机身IMU（MPU6050，孔位待实测）", "前向USB AI相机（实测高52厚36）"]) {
+for (const required of ["3S 11.1V 3000mAh动力电池包（实测133×43×27）", "树莓派4B主控（85×56占位）", "YDLIDAR X3 Pro雷达（梯形孔位垫15台座）", "幻尔总线舵机控制板（43×59，柱座安装）", "机身IMU（MPU6050，孔位待实测）", "前向USB AI相机（实测高52厚36）"]) {
   if (!project.components.some(c=>c.name === required)) throw new Error(`Missing required hardware component: ${required}`);
 }
 const servoComponents = project.components.filter(c=>/偏航舵机|髋俯仰舵机|膝俯仰舵机/.test(c.name));
