@@ -83,26 +83,36 @@ for (const [kind, name] of [["machine", MACHINE], ["process", PROCESS]] as const
 }
 
 // —— CLI 切片（注意：ElegooSlicer CLI 参数不能含空格；输出走 stdout 需重定向文件）——
-const args = [
-  "--slice", "1",
-  "--load-settings", `${workDir}\\machine.json;${workDir}\\process.json`,
-  "--load-filaments", `${workDir}\\filament.json`,
-  "--arrange", "1",
-  "--allow-newer-file",
-  "--outputdir", outDir,
-  resolve(input),
-  ...extraArgs,
-];
-console.log("> elegoo-slicer.exe", args.map(a => a.includes(" ") ? `"${a}"` : a).join(" "));
-const log = join(workDir, "slice.log");
-try {
-  const out = execFileSync(SLICER, args, { timeout: 300000, maxBuffer: 64 << 20 });
-  writeFileSync(log, out);
-} catch (e) {
-  const err = e as { stdout?: Buffer; stderr?: Buffer; status?: number };
-  if (err.stdout) writeFileSync(log, err.stdout);
-  console.error(`切片进程退出码 ${err.status}`);
+// 已知坑：接近满床的大件开支撑后 --arrange 1 直接失败不出 gcode（支撑/树/阈值都无关），
+// 先 arrange 1，没出 gcode 自动回退 arrange 0 保持 STL 原位置切（2026-11-23 实测）。
+const runSlice = (arrange: string): void => {
+  const args = [
+    "--slice", "1",
+    "--load-settings", `${workDir}\\machine.json;${workDir}\\process.json`,
+    "--load-filaments", `${workDir}\\filament.json`,
+    "--arrange", arrange,
+    "--allow-newer-file",
+    "--outputdir", outDir,
+    resolve(input),
+    ...extraArgs,
+  ];
+  console.log("> elegoo-slicer.exe", args.map(a => a.includes(" ") ? `"${a}"` : a).join(" "));
+  const log = join(workDir, "slice.log");
+  try {
+    const out = execFileSync(SLICER, args, { timeout: 300000, maxBuffer: 64 << 20 });
+    writeFileSync(log, out);
+  } catch (e) {
+    const err = e as { stdout?: Buffer; stderr?: Buffer; status?: number };
+    if (err.stdout) writeFileSync(log, err.stdout);
+    console.error(`切片进程退出码 ${err.status}`);
+  }
+  if (existsSync(log)) console.log(readFileSync(log, "utf8").split(/\r?\n/).slice(-40).join("\n"));
+};
+runSlice("1");
+let gcode = readdirSync(outDir).filter(f => f.endsWith(".gcode"));
+if (!gcode.length) {
+  console.warn("arrange 1 未出 gcode，回退 arrange 0 保持 STL 原位置重切……");
+  runSlice("0");
+  gcode = readdirSync(outDir).filter(f => f.endsWith(".gcode"));
 }
-if (existsSync(log)) console.log(readFileSync(log, "utf8").split(/\r?\n/).slice(-40).join("\n"));
-const gcode = readdirSync(outDir).filter(f => f.endsWith(".gcode"));
 console.log(gcode.length ? `✔ 输出 ${gcode.map(f => join(outDir, f)).join(", ")}` : `✘ 未产出 gcode（目录 ${outDir}）`);
