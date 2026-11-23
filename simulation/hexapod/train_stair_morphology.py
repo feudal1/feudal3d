@@ -207,7 +207,7 @@ def train(args):
         high[-4] = min(high[-4], cap_l)
     rng = np.random.default_rng(args.seed)
     history = []
-    env_kwargs = dict(tread=.18, rise=.25, steps=11, seconds=args.seconds,
+    env_kwargs = dict(tread=args.tread, rise=args.rise, steps=11, seconds=args.seconds,
                       landing=.6, efforts=(4.4, 8.3, 8.3) if args.real_quad else (6, 20, 20), travel=(1.1, 1.0),
                       low_reach_cap=.80, pitch_limit=args.pitch_limit,
                       open_risers=True, leg_count=(4 if args.real_quad else (6 if args.ankle_feet else args.leg_count)),
@@ -314,7 +314,7 @@ def train(args):
                          'seed': args.seed, 'generations': args.generations,
                          'population': args.population, 'seconds_per_rollout': args.seconds,
                          'wall_seconds': round(time.monotonic()-started, 2),
-                         'terrain': {'rise_m': .25, 'tread_m': .18, 'gap_m': .02,
+                         'terrain': {'rise_m': args.rise, 'tread_m': args.tread, 'gap_m': .02,
                                      'open_risers': True, 'steps': 11},
                          'caveat': 'Simulation search only; geometry, mass and gap assumptions need hardware measurement.'},
             'history': history, 'best_training_rollout': best_info,
@@ -333,7 +333,7 @@ def train(args):
                       for _ in range(args.trials)]
         finally:
             eval_env.close()
-        required_progress = (-args.start_x) + 10*(.18+.02) + .18 + .15
+        required_progress = (-args.start_x) + 10*(args.tread+.02) + args.tread + .15
         result['evaluation'] = {'seconds': args.eval_seconds, 'trials': trials,
                                 'success_rate': sum(t['success'] for t in trials)/len(trials)}
         result['repeat_trials'] = trials
@@ -410,6 +410,8 @@ def main():
     parser.add_argument('--anti-tip', action='store_true', help='passive side skid rails arrest roll at small angles')
     parser.add_argument('--touchdown-gate', action='store_true', help='swing slot cannot end until its foot establishes contact')
     parser.add_argument('--real-quad', action='store_true', help='match the physical quadruped.f3d.json geometry (4 legs, 110/220 mm limbs, 140x150 chassis)')
+    parser.add_argument('--rise', type=float, default=.25, help='stair riser height in metres')
+    parser.add_argument('--tread', type=float, default=.18, help='stair tread depth in metres')
     parser.add_argument('--seconds', type=float, default=12.)
     parser.add_argument('--generations', type=int, default=5)
     parser.add_argument('--population', type=int, default=12)

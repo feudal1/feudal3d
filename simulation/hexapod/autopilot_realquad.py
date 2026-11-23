@@ -18,7 +18,7 @@ RUNS = ROOT / "runs"
 LOG = RUNS / "autopilot-quadreal.log"
 
 ARGS = [
-    "--step-levels", "2", "--tail-step-levels", "5",
+    "--step-levels", "2", "--tail-step-levels", "5", "--rise", ".21",
     "--leg-count", "4", "--real-quad", "--foothold-plan", "--touchdown-gate",
     "--hook-feet",
     "--mass-scale", "1.0", "--servo-kp", "60",
@@ -38,7 +38,7 @@ ARGS = [
     "--workers", "8",
 ]
 
-TARGET_CLIMB = 2.78
+TARGET_CLIMB = 2.3
 MAX_ROUNDS = 200
 
 
