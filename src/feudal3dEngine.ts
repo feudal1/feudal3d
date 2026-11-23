@@ -4135,11 +4135,17 @@ export class Feudal3dEngine {
   }
 
   /** 选中面归属的特征/实体名：原生零件取 nativeBodies[bodyIndex].name，特征件取宿主特征名 */
-  /** 面在所属实体内的显示编号：共面分组的 faceId 按数值排序取序号，1 起 */
+  /** 面显示编号，零件内唯一：实体按列表顺序累计前面实体的面数做偏移，实体内按 faceId 排序取序号，1 起 */
   private faceNoOf(face: { solid: Solid; faceId: number }): number {
+    const list = this.nativeGroup && this.nativeSolids.includes(face.solid) ? this.nativeSolids : this.solids;
+    let base = 0;
+    for (const s of list) {
+      if (s === face.solid) break;
+      base += s.faceTris.size;
+    }
     const ids = [...face.solid.faceTris.keys()].sort((a, b) => a - b);
     const i = ids.indexOf(face.faceId);
-    return i >= 0 ? i + 1 : 0;
+    return i >= 0 ? base + i + 1 : 0;
   }
 
   private selectedFeatureNameOf(): string | null {

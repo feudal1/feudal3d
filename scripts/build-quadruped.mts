@@ -239,6 +239,8 @@ for (const leg of legs) {
   wireHoles.push(circle(3,leg.at[0]-84*u[0],leg.at[1]-84*u[1]));
 }
 const chassisBottomZ = 170; // 底板顶面 176
+// 贴床面统一基准：底板底与垫板沉窝层底共用此局部z，两面必须共面——0.5台阶悬空撑不住打废过两次
+const bedPlaneLocalZ = -3.5;
 // 偏航钳口：45H翻转180°机身当舌板——甲板延伸垫板(下颚169.5..174)4栓往上拧前端面(实测u13/28×±7.5)、
 // 顶盖延伸搭板(上颚215..220)3栓往下拧后端面(实测u20±7/u27)。盘朝下在垫板r11孔里转，
 // 髋桥底板直接栓盘底面(horn取消)，垫板下方无扫掠件故可全宽；x-40内缩避开舱支柱(局部≈-46,r5)。
@@ -284,11 +286,12 @@ for (const leg of legs) {
   ];
   const padLoop: Loop = roundMarked(padMarked).map(([x,y])=>P(x,y));
   jawArmBodies.push(
-    plate("偏航甲板延伸垫板·沉窝层（机身下颚）",[padLoop,jawBoreLoop.map(([x,y])=>L(x,y)),circle(5.5,...L(28,7.5),48),circle(5.5,...L(28,-7.5),48)],2.5,[0,0,-3.5],C.frame),
+    plate("偏航甲板延伸垫板·沉窝层（机身下颚）",[padLoop,jawBoreLoop.map(([x,y])=>L(x,y)),circle(5.5,...L(28,7.5),48),circle(5.5,...L(28,-7.5),48)],2.5,[0,0,bedPlaneLocalZ],C.frame),
     plate("偏航甲板延伸垫板·栓层",[padLoop,circle(11,...L(0,0)),...[-7.5,7.5].flatMap(y=>[13,28].map(x=>circle(1.7,...L(x,y))))],2,[0,0,-1],C.frame));
 }
 define("底盘",[
-  plate("140×150四足底板",[rounded(140,150,20),...strutXY.map(([x,y])=>circle(1.7,x,y)),...wireHoles,...rimXY.map(([x,y])=>circle(1.5,x,y))],6,[0,0,-3],C.frame),
+  // 底板下探0.5到bedPlaneLocalZ与垫板底齐平——底面一个平面，0.5台阶悬空撑不住打废过两次
+  plate("140×150四足底板",[rounded(140,150,20),...strutXY.map(([x,y])=>circle(1.7,x,y)),...wireHoles,...rimXY.map(([x,y])=>circle(1.5,x,y))],6.5,[0,0,bedPlaneLocalZ],C.frame),
   ...jawArmBodies,
   plate("围板定位止口",[rounded(127.4,137.4,12),rounded(123.4,133.4,10)],4.5,[0,0,2.5],C.frame),
   // 电控板铜柱座：柱顶z8=板下5mm间隙，Ø2.5引孔自攻。树莓派58×48@(±29,40±24)；舵机板34×48@(±17,-25±24)。
@@ -323,8 +326,8 @@ define("裙沿锁紧螺钉",[
     tube("M2.6杯头Ø4.8（盖面沉窝）",2.4,2.4,[x,y,screwTopZ+3.7],C.metal,[0,0,1],1.05,6),
     tube("M2.6丝杆Ø2.0",1.0,13,[x,y,screwTopZ-6.5],C.metal)]),
   ...rimXY.flatMap(([x,y])=>[
-    tube("M2.6杯头Ø4.8（板底）",2.4,2.4,[x,y,plateTopZ-4.2],C.metal,[0,0,1],1.05,6),
-    tube("M2.6丝杆Ø2.0",1.0,13,[x,y,plateTopZ+3.5],C.metal)]),
+    tube("M2.6杯头Ø4.8（板底）",2.4,2.4,[x,y,plateTopZ-4.7],C.metal,[0,0,1],1.05,6),
+    tube("M2.6丝杆Ø2.0",1.0,13,[x,y,plateTopZ+3.0],C.metal)]),
 ],false);
 // 偏航45H机身栓M3×28（非打印示意件）：下颚4颗从垫板底沉窝上拧前端面、上颚3颗从舌板沉窝下拧后端面；
 // 头Ø10法兰——两侧头全吃进Ø11沉窝：垫板下/桥凸台上都只有扫掠缝，头凸出就被偏航桥扫到。
