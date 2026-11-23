@@ -1151,6 +1151,10 @@ export default function Feudal3dPage() {
   const [openFocusPartId, setOpenFocusPartId] = useState("");
   const [openBooted, setOpenBooted] = useState(false);
   const [otherWindows, setOtherWindows] = useState<Feudal3dLiveWindow[]>([]);
+  const embeddedInEndfield = useMemo(
+    () => new URLSearchParams(window.location.search).get("from") === "endfield",
+    [],
+  );
   const [partSync, setPartSync] = useState(0);
   const selfInstance = useMemo(() => getInstanceId(), []);
   const appliedOpenSigRef = useRef("");
@@ -1585,6 +1589,15 @@ export default function Feudal3dPage() {
         setAssemblyOpen(true);
         return;
       }
+      // 嵌在 FeudalWorld 里编辑时先开装配页（「就当是装配页面」），
+      // 把选中的零件聚焦出来；要改单体从装配页里再进零件编辑器。
+      if (embeddedInEndfield) {
+        setNativePart(null);
+        setPendingPart(null);
+        setOpenFocusPartId(part.partKey || "");
+        setAssemblyOpen(true);
+        return;
+      }
       const handoffName = feudal3dPartNameOf(part.name);
       if (part.sheet && engineRef.current) {
         setNativePart(null);
@@ -1620,7 +1633,20 @@ export default function Feudal3dPage() {
     };
     consume();
     window.addEventListener(FEUDAL3D_EDIT_EVENT, consume);
-    return () => window.removeEventListener(FEUDAL3D_EDIT_EVENT, consume);
+    // 嵌在 Endfield 覆盖层 iframe 里时，编辑请求走 postMessage；
+    // 就绪后回执一次，父级收到 ready 才把请求发过来（防 load 竞态丢消息）。
+    const onMessage = (ev: MessageEvent) => {
+      const data = ev.data as { type?: string; req?: Feudal3dEditRequest } | null;
+      if (data?.type === "feudal3d-edit-request" && data.req) apply(data.req);
+    };
+    window.addEventListener("message", onMessage);
+    if (new URLSearchParams(window.location.search).get("from") === "endfield") {
+      window.parent?.postMessage({ type: "feudal3d-ready" }, window.location.origin);
+    }
+    return () => {
+      window.removeEventListener(FEUDAL3D_EDIT_EVENT, consume);
+      window.removeEventListener("message", onMessage);
+    };
   }, []);
 
   // ZCode 等外部工具「打开装配项目」：server 收 POST 快照，这里轮询弹出并切到装配页打开
@@ -2474,6 +2500,28 @@ export default function Feudal3dPage() {
   return (
     <div style={pageRowStyle} id="feudal3d-page-row">
     <div className="feudal3d-page" style={pageStyle}>
+      {embeddedInEndfield ? (
+        <button
+          type="button"
+          style={{
+            position: "fixed",
+            top: 10,
+            left: 12,
+            zIndex: 400,
+            padding: "6px 14px",
+            borderRadius: 8,
+            border: "1px solid #2a7a5c",
+            background: "#fff",
+            color: "#2a7a5c",
+            font: "600 0.85rem system-ui, sans-serif",
+            cursor: "pointer",
+            boxShadow: "0 1px 4px rgba(0,0,0,0.15)",
+          }}
+          onClick={() => window.parent?.postMessage({ type: "endfield-close-feudal3d" }, window.location.origin)}
+        >
+          ← 返回小镇
+        </button>
+      ) : null}
       {standaloneMesh ? (
         <Feudal3dStandaloneView
           handoff={standaloneMesh}
