@@ -1226,6 +1226,11 @@ class StairEnv:
                       + self.air_penalty*air_seconds
                       + self.roll_penalty*roll_seconds
                       + self.pitch_penalty*pitch_seconds)
+            if not fallen:
+                # Survival credit: outlast the clock and the run is worth
+                # far more than any death time, so standing/moving beats
+                # every flavour of falling - the ordering CEM needs.
+                score += .1*time_used
         if terrain and (self.summit_gait or len(params) > len(TERRAIN_NAMES)):
             score += 1.2*max_support_potential + .8*sum(self.top_supports().values())/self.leg_count + self.progress_weight*.5*(x-start_x) - (2 if fallen else 0)
         info = {"progress_m": round(x-start_x, 3), "peak_progress_m": round(max_base_x-start_x, 3), "peak_climb_m": round(max_gated_x-start_x, 3), "base_height_m": round(z, 3), "pitch_rad": round(pitch, 3), "roll_rad": round(roll, 3), "max_supported_step": int(max_supported_step), "max_feet_on_steps": int(max_feet_on_steps), "max_foot_contacts": int(max_foot_contacts), "max_hand_contacts": int(max_hand_contacts), "max_foot_proximity": round(max_foot_proximity, 3), "max_hand_proximity": round(max_hand_proximity, 3), "max_penetration_m": round(max_penetration, 4), "max_link_penetration_m": round(max_link_penetration, 4), "max_penetration_tail_m": round(max_penetration_tail, 4), "max_link_penetration_tail_m": round(max_link_penetration_tail, 4), "stuck_seconds": round(stuck_seconds, 1), "pace_excess_s": round(pace_excess, 1), "launch_excess_s": round(launch_excess, 1), "contort_seconds": round(contort_seconds, 1), "roll_seconds": round(roll_seconds, 1), "pitch_seconds": round(pitch_seconds, 1), "air_seconds": round(air_seconds, 1), "air_seconds_at_peak": round(peak_air_seconds, 1), "stuck_seconds_at_peak": round(peak_stuck_seconds, 1), "step_times_s": [round(s, 1) for s in step_times] if len(pace_crossings) >= 3 else [], "success": bool(max_success_hold >= 3. and not fallen), "top_support_hold_s": round(max_success_hold, 3), "lateral_m": round(float(self.data.qpos[self.base+1]), 3), "support_potential": round(max_support_potential, 3), "sim_seconds": round(time_used, 2), "fallen": bool(fallen)}
