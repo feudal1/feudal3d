@@ -35,7 +35,8 @@ def apply_morphology(env, morph, refresh_const=True):
         # (thigh, shank, lateral mount offset, unused, counterweight_x,
         # unused, unused) — there are no arms to morph.
         env.set_morphology(leg_upper_length=morph[0], leg_lower_length=morph[1],
-                           mount_dy=morph[2], counterweight_x=morph[4],
+                           mount_dy=morph[2], foot_length=morph[3],
+                           counterweight_x=morph[4],
                            refresh_const=refresh_const)
         return
     if getattr(env, 'ankle_feet', False):
@@ -80,7 +81,7 @@ def _real_morph(morphology):
     return np.array([morphology.get('leg_upper_m', .110),
                      morphology.get('leg_lower_m', .220),
                      morphology.get('mount_dy_m', 0.),
-                     0.,
+                     morphology.get('foot_half_m', .027),
                      morphology.get('counterweight_x_m', 0.),
                      0., 0.])
 
@@ -131,6 +132,7 @@ def _morph_dict(candidate, real_quad):
         return {'leg_upper_m': float(candidate[-7]),
                 'leg_lower_m': float(candidate[-6]),
                 'mount_dy_m': float(candidate[-5]),
+                'foot_half_m': float(candidate[-4]),
                 'counterweight_x_m': float(candidate[-3])}
     return {'arm_mount_z_m': float(candidate[-7]),
             'arm_mount_x_m': float(candidate[-6]),
@@ -172,10 +174,10 @@ def train(args):
         # Bounds are clamped to the spawnable region: a long thigh with a
         # short shank puts the foot anchor outside the support polygon and
         # the model topples at frame 0 regardless of gait (suicide basin).
-        low = np.concatenate((STAGE_LOW, [.06, .16, -.02, 0., -.22, 0., 0.]))
-        high = np.concatenate((STAGE_HIGH, [.14, .34, .08, 0., .22, 0., 0.]))
+        low = np.concatenate((STAGE_LOW, [.06, .16, -.02, .02, -.22, 0., 0.]))
+        high = np.concatenate((STAGE_HIGH, [.14, .34, .08, .09, .22, 0., 0.]))
         sigma = np.concatenate((STAGE_SCALE*.65,
-                                [.015, .03, .015, 0., .075, 0., 0.]))*args.sigma_scale
+                                [.015, .03, .015, .01, .075, 0., 0.]))*args.sigma_scale
     else:
         low = np.concatenate((STAGE_LOW, [-.4, 0., .14, .22, -.22, -.9, -.8] if args.ankle_feet else [.02, .0, .14, .22, -.22, -.9, -.8]))
         high = np.concatenate((STAGE_HIGH, [.4, 2., .55, .80, .22, .9, .8] if args.ankle_feet else [.22, .25, .55, .80, .22, .9, .8]))

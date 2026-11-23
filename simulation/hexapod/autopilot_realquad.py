@@ -20,6 +20,7 @@ LOG = RUNS / "autopilot-quadreal.log"
 ARGS = [
     "--step-levels", "2", "--tail-step-levels", "5",
     "--leg-count", "4", "--real-quad", "--foothold-plan", "--touchdown-gate",
+    "--hook-feet",
     "--mass-scale", "1.0", "--servo-kp", "60",
     "--leg-upper", ".110", "--leg-lower", ".220",
     "--contact-gait", "--no-level-gate",

@@ -496,9 +496,11 @@ class StairEnv:
     def set_morphology(self, upper_leg_z=None, upper_leg_x=None, counterweight_x=None,
                        arm_upper_length=None, arm_lower_length=None, hand_pose=None,
                        ankle_bias=None, ankle_pitch_gain=None, refresh_const=True,
-                       leg_upper_length=None, leg_lower_length=None, mount_dy=None):
+                       leg_upper_length=None, leg_lower_length=None, mount_dy=None,
+                       foot_length=None):
         if self.real_quad and (leg_upper_length is not None or
-                               leg_lower_length is not None or mount_dy is not None):
+                               leg_lower_length is not None or mount_dy is not None
+                               or foot_length is not None):
             old_upper, old_lower = self.upper_length, self.lower_length
             self.upper_length = (self.upper_length if leg_upper_length is None
                                  else float(leg_upper_length))
@@ -536,8 +538,17 @@ class StairEnv:
                 self.model.body_mass[upper_body] += .10*(self.upper_length-old_upper)/.11
                 self.model.body_mass[lower_body] += .13*(self.lower_length-old_lower)/.22
                 foot = self.model.geom(f'foot{leg_index}').id
-                self.model.geom_pos[foot] = (.36*self.lower_length*hs, 0.,
-                                             -.93*self.lower_length-.006)
+                if foot_length is not None:
+                    fl = float(np.clip(foot_length, .02, .09))
+                    prev_fl = getattr(self, '_foot_half', .027)
+                    self.model.geom_size[foot, 0] = fl
+                    self.model.geom_pos[foot] = (.36*self.lower_length*hs + (fl-.027),
+                                                 0., -.93*self.lower_length-.006)
+                    self.model.body_mass[lower_body] += .02*(fl-prev_fl)/.027
+                    self._foot_half = fl
+                else:
+                    self.model.geom_pos[foot] = (.36*self.lower_length*hs, 0.,
+                                                 -.93*self.lower_length-.006)
             dy = 0. if mount_dy is None else mount_dy
             self.legs = tuple((x*hs, y + dy*side, yaw, side, .005+z_offset,
                                self.upper_length, self.lower_length)
