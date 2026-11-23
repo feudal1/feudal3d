@@ -1208,7 +1208,7 @@ class StairEnv:
             early_death = (2 + self.stuck_penalty*max(0., self.seconds-time_used)
                            if fallen else 0)
             score = (self.progress_weight*(max_gated_x-start_x) + 1.5*max_supported_step + .15*max_feet_on_steps
-                     + .8*max_foot_contacts + .2*max_hand_contacts + 2.*max_foot_proximity
+                     + .8*max_foot_contacts + .2*max_hand_contacts + 4.*max_foot_proximity
                      + .5*max_hand_proximity
                      + .7*min(max(0., z-BODY_Z), self.steps*self.rise)
                      - .7*max_lateral - .6*pitch - .8*roll - early_death

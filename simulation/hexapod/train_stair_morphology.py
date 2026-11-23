@@ -177,7 +177,7 @@ def train(args):
         low = np.concatenate((STAGE_LOW, [.06, .16, -.02, .02, -.22, 0., 0.]))
         high = np.concatenate((STAGE_HIGH, [.14, .34, .08, .09, .22, 0., 0.]))
         sigma = np.concatenate((STAGE_SCALE*.65,
-                                [.015, .03, .015, .01, .075, 0., 0.]))*args.sigma_scale
+                                [.015, .03, .015, .02, .075, 0., 0.]))*args.sigma_scale
     else:
         low = np.concatenate((STAGE_LOW, [-.4, 0., .14, .22, -.22, -.9, -.8] if args.ankle_feet else [.02, .0, .14, .22, -.22, -.9, -.8]))
         high = np.concatenate((STAGE_HIGH, [.4, 2., .55, .80, .22, .9, .8] if args.ankle_feet else [.22, .25, .55, .80, .22, .9, .8]))
