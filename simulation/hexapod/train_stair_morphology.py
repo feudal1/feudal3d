@@ -169,8 +169,11 @@ def train(args):
     if args.real_quad:
         # Thigh .11 / shank .22 / lateral mount offset around CAD, three
         # frozen slots, counterweight keeps its old search range.
-        low = np.concatenate((STAGE_LOW, [.06, .14, -.02, 0., -.22, 0., 0.]))
-        high = np.concatenate((STAGE_HIGH, [.18, .36, .08, 0., .22, 0., 0.]))
+        # Bounds are clamped to the spawnable region: a long thigh with a
+        # short shank puts the foot anchor outside the support polygon and
+        # the model topples at frame 0 regardless of gait (suicide basin).
+        low = np.concatenate((STAGE_LOW, [.06, .16, -.02, 0., -.22, 0., 0.]))
+        high = np.concatenate((STAGE_HIGH, [.14, .34, .08, 0., .22, 0., 0.]))
         sigma = np.concatenate((STAGE_SCALE*.65,
                                 [.015, .03, .015, 0., .075, 0., 0.]))*args.sigma_scale
     else:

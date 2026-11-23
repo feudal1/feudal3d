@@ -504,7 +504,7 @@ class StairEnv:
                                  else float(leg_upper_length))
             self.lower_length = (self.lower_length if leg_lower_length is None
                                  else float(leg_lower_length))
-            if not .06 <= self.upper_length <= .18 or not .14 <= self.lower_length <= .36:
+            if not .06 <= self.upper_length <= .14 or not .16 <= self.lower_length <= .34:
                 raise ValueError('leg lengths are outside the supported model range')
             hs = self.horizontal_scale
             for leg_index, (x, y, yaw, side, z_offset, _, _) in enumerate(self.leg_config):
