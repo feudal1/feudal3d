@@ -385,7 +385,14 @@ class StairEnv:
         self.travel = tuple(travel)
         self.configured_travel = tuple(travel)
         self.low_reach_cap = float(low_reach_cap)
-        self.configured_low_reach_cap = float(low_reach_cap)
+        if self.real_quad:
+            # The .40 cap was tuned for the tall model's metre-long legs; for
+            # the real quad it leaves stance targets at the edge of the leg
+            # workspace (knees near full extension -> zero stability margin).
+            # Cap body height adaptively at 68% of actual leg extension.
+            self.low_reach_cap = .68*(self.upper_length*self.horizontal_scale
+                                      + self.lower_length)
+        self.configured_low_reach_cap = self.low_reach_cap
         self.torque_weight = float(torque_weight)
         self.progress_weight = float(progress_weight)
         self.mass_scale = float(mass_scale)
@@ -568,6 +575,10 @@ class StairEnv:
             self.gait_legs = self.legs
             # Spawn/stance height tracks shank length (shank is ~93% vertical).
             self.initial_body_z = .21 + (self.lower_length-.22)*.93
+            # The reach cap follows leg length: 68% of extension keeps the
+            # stance target inside the stable workspace.
+            self.low_reach_cap = .68*(self.upper_length*self.horizontal_scale
+                                      + self.lower_length)
             if refresh_const:
                 mujoco.mj_setConst(self.model, self.data)
         if ankle_bias is not None:
