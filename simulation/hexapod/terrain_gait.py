@@ -186,7 +186,7 @@ class TerrainGait:
                     self.placed_levels[old_active] = self.env.top_supports().get(old_active, 0)
                 elif old_active != 'A':
                     self.feet[old_active] = self.target.copy()
-                    self.placed_levels[old_active] = max(0, round((self.target[2]-.032)/self.env.rise))
+                    self.placed_levels[old_active] = max(0, round((self.target[2]-getattr(self.env, 'foot_clearance', .032))/self.env.rise))
             self.slot = slot
             if arm_slot:
                 self.arm_start = self.env.data.geom_xpos[self.env.hand_ids].copy()
@@ -243,7 +243,7 @@ class TerrainGait:
                     if target_x < edge+margin:
                         target_x = edge+margin
                 # Keep each swing within the configured number of stair levels.
-                old_level = max(0, round((self.start[2]-.032)/self.env.rise))
+                old_level = max(0, round((self.start[2]-getattr(self.env, 'foot_clearance', .032))/self.env.rise))
                 if self.env.contact_gait:
                     old_level = self.env.top_supports().get(active, max(0, math.floor((self.start[2]-.025)/self.env.rise)))
                 if self.height(target_x) > (old_level+self.env.step_levels)*self.env.rise+1e-6:

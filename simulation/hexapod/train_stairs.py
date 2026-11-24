@@ -184,8 +184,11 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
                            f'rgba="{rgba}"/>')
             pad = (f'<geom name="foot_pad{i}" type="capsule" fromto="{pos} {fx+foot_forward:.5f} {fy:.5f} {fz:.5f}" size=".022" mass=".02" friction="{foot_friction:.3g} .02 .002" rgba=".18 .22 .21 1"/>'
                    if foot_forward > 0 and arm_upper is None else '')
+            # Real-quad claw: a 3 mm lip at the sole's front edge — the flat
+            # plate bears weight and the lip snags slab edges. The legacy
+            # hook dangles 40 mm below the sole of sphere feet.
             toe = ('<geom name="toe%d" type="sphere" pos="%.5f 0 %.5f" size=".012" mass=".01" friction="%s .02 .002" rgba=".30 .30 .32 1"/>'
-                   % (i, fx+.026, fz-.040, '%.3g' % foot_friction) if hook_feet and arm_upper is None else '')
+                   % (i, fx+.026, fz-(.003 if real_quad else .040), '%.3g' % foot_friction) if hook_feet and arm_upper is None else '')
             return contact + pad + toe
         if ankle_feet:
             # The ankle pivot sits 20 mm behind and 15 mm above the old foot
@@ -368,6 +371,10 @@ class StairEnv:
         if self.hook_feet:
             self.foot_clearance = .040
             self.edge_margin = .012
+        if self.real_quad:
+            # The flat plate is the contact plane: 6 mm half-thickness plus
+            # a millimetre of press, not the toe-tip hover clearance.
+            self.foot_clearance = .007
         # Feet aim foot_press below the geometric touch point: exact-touch
         # targets leave zero contact margin, so stance legs read as air
         # steps. A millimetre of press keeps contacts registered. Chains
@@ -421,7 +428,12 @@ class StairEnv:
         self.all_contact_ids = np.concatenate((self.foot_ids, self.hand_ids))
         self.gait_feet_ids = (self.foot_ids[:4] if self.quad_arms
                                else self.all_contact_ids if self.arm_gait else self.foot_ids)
-        self.contact_radii = np.array([float(self.model.geom_size[g][0]) for g in self.gait_feet_ids])
+        # Contact-plane offset: vertical half-extent for boxes/ellipsoids,
+        # radius for spheres and capsules (their size[2] is 0). Using
+        # size[0] on the flat foot box charged 21 mm of phantom penetration
+        # for every correct plant.
+        self.contact_radii = np.array([float(self.model.geom_size[g][2] or self.model.geom_size[g][0])
+                                       for g in self.gait_feet_ids])
         # Link-penetration probe: every non-end-effector geom (leg/arm links,
         # chassis, joint covers) is sampled as center + capsule endpoints and
         # checked against stair slab AABBs. End-effectors are covered by the
@@ -879,7 +891,7 @@ class StairEnv:
                         left = step*self.step_spacing
                         right = left+self.tread
                         dx = left-fx if fx < left else fx-right if fx > right else 0.
-                        dz = fz-((step+1)*self.rise+.032)
+                        dz = fz-((step+1)*self.rise+getattr(self, 'foot_clearance', .032))
                         nearest = min(nearest, math.hypot(dx, dz))
                     proximity.append(max(0., 1.-nearest/.45))
                 max_foot_proximity = max(max_foot_proximity, float(np.mean(proximity)))
