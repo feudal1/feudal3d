@@ -640,10 +640,14 @@ define("YDLIDAR X3 Pro",[
 ],false);
 // 雷达台板独立成件（用户要求）。雷达不直接贴板——4根Ø10×15六角台座立柱垫高15，
 // 柱顶Ø2.5引孔拧雷达底孔(M3自攻)；实测孔位两排梯形：排距57，-y排孔距62、+y排孔距50。
-// +y向电机避让孔(电机在Ø80圆边相切，朝后侧板空档)；r8走线。(±35,±12)四孔对两侧板中线，M3自攻进板顶沿固定。
+// +y向电机避让位Ø30(电机在Ø80圆边相切)——超板边，外轮廓顶边x±9.63断开沿圆280°凹弧成U槽；r8走线。(±35,±12)四孔对两侧板中线，M3自攻进板顶沿固定。
+const motorNotch: Loop = [];
+{ const a0 = Math.atan2(11.5, 9.627), a1 = Math.atan2(11.5, -9.627) - 2*Math.PI;
+  for (let i = 0; i <= 48; i++) { const a = a0 + (a1 - a0) * i / 48; motorNotch.push([15*Math.cos(a), 36 + 15*Math.sin(a)]); } }
+const radarPlateOutline = [...chamfer(95,95,8).slice(0,5), ...motorNotch, ...chamfer(95,95,8).slice(5)];
 const radarFoot = [[-31,-28.5],[31,-28.5],[-25,28.5],[25,28.5]] as [number,number][];
 define("雷达台板",[
-  plate("雷达安装台板",[chamfer(95,95,8),circle(11,0,36),circle(8,0,0),...[-20.5,20.5].flatMap(x=>[2,22].map(y=>circle(1.25,x,y))),...[-35,35].flatMap(x=>[-12,12].map(y=>circle(1.7,x,y)))],5,[0,0,0],C.accent),
+  plate("雷达安装台板",[radarPlateOutline,circle(8,0,0),...[-20.5,20.5].flatMap(x=>[2,22].map(y=>circle(1.25,x,y))),...[-35,35].flatMap(x=>[-12,12].map(y=>circle(1.7,x,y)))],5,[0,0,0],C.accent),
   ...radarFoot.map(([x,y])=>tube("雷达台座立柱Ø10×15(Ø2.5引孔)",5,15,[x,y,12.5],C.frame,[0,0,1],1.25,6)),
 ]);
 const mastZ = coverTopZ + 0.5; // 桅杆底板落在顶盖上方留 0.5 贴合间隙
