@@ -417,24 +417,22 @@ define("髋桥",[
 const upperLen = 110;
 // 底边拉平到-24：整边着床，立打零支撑；平边同时充当底部加强脊。
 // 板两端加长包端面栓孔：髋侧到-30、膝侧到164（膝端最远栓孔u158）。
-const upperOutline: Loop = [[-30,-10],[-14,-24],[35,-24],[38,-32],[49,-32],[53,-24],[118,-24],[142,-24],[145,-32],[158,-32],[164,-14],[164,14],[112,23],[88,19],[40,23],[5,25],[-27,16]];
+const upperOutline: Loop = [[-30,-10],[-14,-24],[155,-24],[164,-14],[164,18],[112,23],[88,19],[40,23],[5,25],[-27,16]];
 
 // 减重槽缩成z±7通槽：让开端面栓孔(z±12)与两端关节栓圈。
 // 输出轴静锚定方案：大腿板不栓舵盘（栓圈孔删——栓了就把关节锁死），板靠端面栓孔持机身绕定轴转；
 // 两端孔统一r17.5（Ø35>Ø30）——Ø30盘嵌进孔不挤缝、±12栓圈(半径16.97)穿孔栓盘留0.53缝；栓圈打在耳板/小腿板上。
 // 减重槽右端同收91：r17.5孔边到92.5，槽端正切会退化。
-// 底边两处下凹-32（x≈38-53/145-158）：端面栓孔逆pitch回水平后远侧低位孔part z到-25.6，
-// Ø10法兰头下缘-30.6——底边下沉连头一起兜住（头露板边悬空不好）。
-// 减重槽躲端面孔新位：槽1收x55起（孔(49.4,-2.7)清圈外3.3）、槽2缩到x135-148窄条（两栓孔间仅有的空）。
+// 膝端顶角抬到18：端面栓孔part系横平竖直(z±12)后高位栓头Ø10顶到17，原顶边x158处仅15兜不住头。
 const upperHoles = [circle(17.5),circle(17.5,upperLen),[[55,-6],[91,-6],[91,7],[55,7]]];
 // -t座孔r17.5：耳板/小腿板的后盘栓（±12圈）穿此孔探后盘——孔内留0.53穿栓缝；该侧无栓圈。
 // 减重槽右端收91：r17.5孔边到92.5，槽端留1.5不切。
 const upperHolesRear = [circle(17.5),circle(17.5,upperLen),[[55,-6],[91,-6],[91,7],[55,7]]];
 // 85H前端面安装孔（猜测值待实测）：24×24阵单侧+x、近轴边孔离轴24——每关节4孔(u+{24,48},z±12)穿板拧端面。
 // M4栓Ø4.6过孔（包络孔标r2.2对应M4螺纹）。
-// 注意：包络孔标在水平系(u,世界z)，板part系随腿pitch——孔阵必须逆pitch转回水平，否则整阵绕关节转走8mm+。
+// 85H机身随大腿pitch放置——孔阵在板part系直接横平竖直，不用逆旋转。
 const toPartXZ = (u:number,z:number,pitch:number):[number,number]=>[u*Math.cos(pitch)+z*Math.sin(pitch), -u*Math.sin(pitch)+z*Math.cos(pitch)];
-const upperFaceHoles = [0,upperLen].flatMap(j=>[24,48].flatMap(x=>[-12,12].map(z=>{const [px,pz]=toPartXZ(x,z,upperPitch);return circle(2.3,j+px,pz);})));
+const upperFaceHoles = [0,upperLen].flatMap(j=>[24,48].flatMap(x=>[-12,12].map(z=>circle(2.3,j+x,z))));
 // 大腿板按舵机端面贴装：两板内面贴壳体两端面（壳体偏+12.5t→端面-11.75/36.75，内档48.5=壳体实测48.5）；
 // +t板4mm占36.75..40.75（端面栓孔穿板拧舵机面；舵盘背41.5离板外面0.75不再贴）、
 // -t板6mm占-17.75..-11.75（两端Ø30盘嵌进r17孔内：后盘-17.5..-13.5嵌4mm，前盘41.5起在板外）。
@@ -501,9 +499,9 @@ define("髋桥螺丝",[
 ],false);
 define("大腿螺丝",[
   // 85H端面栓4×M4×10/机：头Ø10法兰在+t板外面、丝杆穿板探端面（面36.75，0.15缝止）；
-  // 孔位同板孔按toPartXZ逆pitch回水平系——否则丝杆对不上舵机面螺纹。
-  ...[0,upperLen].flatMap(j=>[24,48].flatMap(x=>[-12,12].flatMap(z=>{const [px,pz]=toPartXZ(x,z,upperPitch);return [
-    tube("M4法兰头Ø10",5,2.5,[j+px,42,pz],C.metal,[0,-1,0],0,6),tube("M4丝杆",2,3.85,[j+px,38.825,pz],C.metal,[0,-1,0])];}))),
+  // 孔位同板孔：舵机随板pitch，孔阵在part系横平竖直。
+  ...[0,upperLen].flatMap(j=>[24,48].flatMap(x=>[-12,12].flatMap(z=>[
+    tube("M4法兰头Ø10",5,2.5,[j+x,42,z],C.metal,[0,-1,0],0,6),tube("M4丝杆",2,3.85,[j+x,38.825,z],C.metal,[0,-1,0])]))),
 ],false);
 define("小腿螺丝",[
   // 膝盘栓4×M3×10/侧：+t栓输出盘(面44.5)、-t栓后轴承盘(面-17.5，丝杆穿大腿板r17孔探盘)；
@@ -548,7 +546,10 @@ for (const leg of legs) {
   // 左腿基向量绕u转180°（y=+z,z=-t）让输出面朝-t，仍是右手系变换。
   for (const [label,at] of [["髋俯仰",[hipS[0]+t[0]*12.5*sgn,hipS[1]+t[1]*12.5*sgn,hipS[2]]],["膝俯仰",[kneeS[0]+t[0]*12.5*sgn,kneeS[1]+t[1]*12.5*sgn,kneeS[2]]]] as const) {
     instance("HTD-85H总线舵机包络",`${leg.id}${label}舵机（HTD-85H）`,[...at],0,`${leg.id}腿总成`);
-    const basis = new THREE.Matrix4().makeBasis(new THREE.Vector3(...u),new THREE.Vector3(0,0,-sgn),new THREE.Vector3(t[0]*sgn,t[1]*sgn,0)).setPosition(...at);
+    // 85H机身随大腿pitch（用户要求与腿方向一致，不水平）：x=髋→膝向，输出轴仍沿t，y=z×x保右手系。
+    const xd = new THREE.Vector3(kneeS[0]-hipS[0],kneeS[1]-hipS[1],kneeS[2]-hipS[2]).normalize();
+    const zd = new THREE.Vector3(t[0]*sgn,t[1]*sgn,0);
+    const basis = new THREE.Matrix4().makeBasis(xd,zd.clone().cross(xd),zd).setPosition(...at);
     project.components.at(-1)!.transformSI = matrixToTransformSI(basis);
   }
   orientedInstance(left?"左大腿双侧连杆":"大腿双侧连杆",`${leg.id}镂空大腿`,hipS,kneeS,t,`${leg.id}腿总成`);
