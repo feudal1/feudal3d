@@ -5852,7 +5852,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       {root && <View root={root} fit={fit} align={viewAlign} selected={highlights} hidden={hidden} ghost={ghost} isolated={isolated} componentNames={snapshot?.components.map(c => ({ id: c.id, name: c.name })) ?? []} facePicks={measurePlanes ? measureItems.flatMap((item, slot) => item.kind === "face" ? [{ ...item.face, slot }] : []) : mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER" ? mateDraft.faces : shownMateFaces} pickFaces={measurePlanes || !!motorAxisPick || mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} pickLines={measurePlanes && measurePickLines} lineMarks={measureItems.flatMap((item, slot) => item.kind === "line" ? [{ ...item.line, slot }] : [])} moveMode={moveMode && !mateDraft && !busy && !measurePlanes} moveTargetId={moveTargetId} moveLockedIds={moveLockedIds} canMove={canMoveComponent} constrainDelta={constrainMoveDelta} onMoveCommit={commitMoveMatrix} onMoveBlocked={() => setMessage("重合配合已锁住贴合方向，不能沿法向把面分开；可以在面上滑动，或绕法向转动")} onSelect={pickComponent} onHiddenChange={setComponentHidden} onGhostChange={setComponentGhost} onPickFace={measurePlanes ? pickMeasurePlane : motorAxisPick ? pickMotorAxisFace : pickMateFace} focusKey={chosenMate && !mateDraft ? chosenMate.id : ""} focusPoints={shownMateFocus} onCameraOrientation={onCameraOrientation} featureFocus={featureFocus} featureSource={featureSource} />}
       <AssemblyGamepad moveMode={moveMode && !mateDraft && !busy && !measurePlanes} pickFaces={measurePlanes || !!motorAxisPick || mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} pickLines={measurePlanes && measurePickLines} onFit={() => setFit(f => f + 1)} onTogglePersp={() => setPersp(p => !p)} onCancel={() => { if (measurePlanes) { setMeasurePlanes(false); setMeasureItems([]); setMessage("已退出测量"); } else if (motorAxisPick) { setMotorAxisPick(null); setMessage("已取消转轴拾取"); } else if (moveMode) { setMoveMode(false); setMessage("已退出移动模式"); } else if (motorMode) { exitMotorMode(); } }} onHint={setMessage} onSelect={pickComponent} onPickFace={measurePlanes ? pickMeasurePlane : motorAxisPick ? pickMotorAxisFace : pickMateFace} />
       <MotorSimRunner tickRef={motorTickRef} />
-      {sectionOpen && sectionPlanes.length ? <SectionCut root={root} planes={sectionPlanes} onChange={setSectionPlanes} /> : null}
+      {sectionOpen && sectionPlanes.length ? <SectionCut planes={sectionPlanes} /> : null}
     </Canvas>
     {/* 动作栏：点零件才出它的动作（主件/随动件或同属一个子装配即匹配）；没选中整条不显示，播放中例外保留停止 */}
     {(() => {
@@ -5980,7 +5980,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
               }),
               { id: "view", section: "视图", label: "查看模式", title: "默认模式：拖动转视角，滚轮缩放", primary: !moveMode && !motorMode, run: () => { exitMoveMode(); exitMotorMode(); } },
               { id: "datum", section: "视图", label: "基准面", title: "显示/隐藏基准面参考件（半透明薄板，不参与打印与碰撞）", disabled: busy || !datumIds.length, primary: datumShown && !!datumIds.length, run: () => { const show = !datumShown; setHidden(old => { const next = new Set(old); for (const id of datumIds) { if (show) next.delete(id); else next.add(id); } return next; }); setMessage(show ? "已显示基准面" : "已隐藏基准面"); } },
-              { id: "section", section: "视图", label: sectionPlanes.length ? `剖面视图（${sectionPlanes.length}面）` : "剖面视图", title: "X/Y/Z 三轴剖切显示；画布中半透明剖面可沿轴拖动", primary: sectionOpen, run: () => { setSectionOpen(o => { if (o) setSectionPlanes([]); return !o; }); } },
+              { id: "section", section: "视图", label: sectionPlanes.length ? `剖面视图（${sectionPlanes.length}面）` : "剖面视图", title: "X/Y/Z 三轴剖切显示；面板滑杆控制剖面位置", primary: sectionOpen, run: () => { setSectionOpen(o => { if (o) setSectionPlanes([]); return !o; }); } },
               ...sharedViewOverflowItems({
                 section: "视图",
                 move: { on: moveMode, onToggle: () => { if (moveMode) exitMoveMode(); else enterMoveMode(); } },
@@ -6029,7 +6029,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
               </div>
             );
           })}
-          <div style={{ fontSize: 10, color: "#94a3b8", marginTop: 4 }}>拖动画布中的半透明剖面沿轴移动；⇋ 换向</div>
+          <div style={{ fontSize: 10, color: "#94a3b8", marginTop: 4 }}>滑杆移动剖面位置；⇋ 换向</div>
         </div>
       ) : null}
       {treeOpen ? (
