@@ -184,11 +184,11 @@ def xml_model(tread: float, rise: float, steps: int, landing: float = 0., effort
                            f'rgba="{rgba}"/>')
             pad = (f'<geom name="foot_pad{i}" type="capsule" fromto="{pos} {fx+foot_forward:.5f} {fy:.5f} {fz:.5f}" size=".022" mass=".02" friction="{foot_friction:.3g} .02 .002" rgba=".18 .22 .21 1"/>'
                    if foot_forward > 0 and arm_upper is None else '')
-            # Real-quad claw: a 3 mm lip at the sole's front edge — the flat
-            # plate bears weight and the lip snags slab edges. The legacy
-            # hook dangles 40 mm below the sole of sphere feet.
+            # Real-quad claw: a rounded lip flush with the sole's front edge —
+            # the flat plate bears weight and the lip snags slab edges. The
+            # legacy hook dangles 40 mm below the sole of sphere feet.
             toe = ('<geom name="toe%d" type="sphere" pos="%.5f 0 %.5f" size=".012" mass=".01" friction="%s .02 .002" rgba=".30 .30 .32 1"/>'
-                   % (i, fx+.026, fz-(.003 if real_quad else .040), '%.3g' % foot_friction) if hook_feet and arm_upper is None else '')
+                   % (i, fx+.026, fz-(.0 if real_quad else .040), '%.3g' % foot_friction) if hook_feet and arm_upper is None else '')
             return contact + pad + toe
         if ankle_feet:
             # The ankle pivot sits 20 mm behind and 15 mm above the old foot
@@ -948,10 +948,12 @@ class StairEnv:
                 # Height-gated progress: forward distance only counts while the
                 # body sits near the stair height implied by its x position;
                 # lunging low through a gap or tumbling off the stairs earns
-                # no climb credit.
+                # no climb credit. Upright gate: a nose-diving torso earns no
+                # progress either — 2 s launch-then-die runs farmed gated x.
                 cur_z = float(self.data.qpos[self.base+2])
                 expected_z_t = min(max(cur_x, 0.)/self.step_spacing, self.steps)*self.rise
-                if cur_z >= expected_z_t - .4 and cur_x > max_gated_x:
+                if (cur_z >= expected_z_t - .4 and _pitch < .6 and _roll < .6
+                        and cur_x > max_gated_x):
                     max_gated_x = cur_x
                     peak_air_seconds = air_seconds
                     peak_stuck_seconds = stuck_seconds
