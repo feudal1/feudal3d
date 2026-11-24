@@ -489,7 +489,10 @@ class StagedTerrainGait(TerrainGait):
             limit = self.env.travel[index]
             self.env.model.jnt_range[joint_id] = [-limit, limit]
             self.env.model.actuator_ctrlrange[actuator] = [-limit, limit]
-        self.env.contact_gait = self.stage_contact and blend > .1
+        # Dead-reckoning only works for the tall model: the real quad can never
+        # reach x>.10 on assumed landings, so the contact-aware phase would
+        # never engage and targets drift out of reach forever.
+        self.env.contact_gait = self.stage_contact and (blend > .1 or getattr(self.env, 'real_quad', False))
         self.env.low_reach_cap = self.initial_reach_cap + blend*extra[9]
         base[11] = max(0., base[11]+blend*extra[12])
         base[4] *= 1.+blend*(extra[13]-1.)
