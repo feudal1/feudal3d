@@ -304,7 +304,7 @@ define("舱壁",[plate("140×150围板（四角出脚·上下锁孔）",[roundMa
 const mastHoleXY = [[-42,-67],[42,-67],[-42,-17],[42,-17]] as [number,number][];
 // 顶盖分两层为沉孔（桥底板栓层/沉窝层同款画法）：下层Ø3.0通孔、上层3.2厚开Ø5.5/Ø6.5沉窝——
 // M2.6杯头沉到盖面下0.8、上颚Ø5.5栓头沉0.2，桅杆底板/电池贴盖面坐都碰不到丝头，不用专门避让。
-const coverLoops = (rim:Loop[],jaw:Loop[]):Loop[]=>[roundMarked(coverOutline),...[-60,-20,20,60].map(x=>chamfer(8,40,3,x,-45)),...strutXY.map(([x,y])=>circle(1.7,x,y)),...mastHoleXY.map(([x,y])=>circle(1.7,x,y)),rect(17,52,-35,40),rect(17,52,35,40.01),circle(6,-40,2),circle(6,40,2),...tabBores,...jaw,...rim];
+const coverLoops = (rim:Loop[],jaw:Loop[]):Loop[]=>[roundMarked(coverOutline),...[-60,-20,20,60].map(x=>chamfer(8,40,3,x,-45)),...strutXY.map(([x,y])=>circle(1.7,x,y)),...mastHoleXY.map(([x,y])=>circle(1.7,x,y)),rect(17,52,-35,40),rect(17,52,35,40.01),circle(6,-40,2),circle(6,40,2),circle(6,-48,-57),circle(6,48,-57),...tabBores,...jaw,...rim];
 define("顶盖",[
   plate("可拆检修顶盖·下层（含偏航上颚舌形、绑带长槽）",coverLoops(rimXY.map(([x,y])=>circle(1.5,x,y)),jawXY.map(([x,y])=>circle(1.7,x,y))),1.8,[0,0,0],C.shell),
   // 上颚栓头Ø5.5×3也开沉窝3.2深：凸台底220.5只比舌板面220高0.5，头不沉下去偏航±1.5°就被桥扫到（实测撞45H机身栓）。
@@ -600,7 +600,7 @@ define("幻尔控制板",[
   // 实测全高17是USB插孔撑的：口开在-y侧缘，插头插进来还需竖向17mm；占位外扩出板缘10mm包插头
   block("USB插孔+插头占位（侧缘，高17含插头）",[14,15,17],[0,-32,8.5],C.metal,1.5),
 ],false);
-instance("幻尔控制板","幻尔总线舵机控制板（43×59，柱座安装）",[0,-25,chassisBottomZ+11]);
+instance("幻尔控制板","幻尔总线舵机控制板（43×59，桅杆底板外置）",[0,-42,chassisBottomZ+56]);
 define("树莓派4B",[
   block("树莓派4B PCB占位",[85,56,1.6],[0,0,1],C.pcb,2),
   block("树莓派散热器占位",[35,35,7],[0,0,6],C.metal,2),
@@ -631,7 +631,9 @@ instance("3S电池包","3S 11.1V 3000mAh动力电池包（实测133×43×27）",
 // 带心对准电池中心 234：底横带 217..219 穿顶盖长槽，侧立带避让桅杆。
 for(const x of [-35,35])instance("电池绑带",`电池绑带${x}`,[x-8,40,coverTopZ+14]);
 define("传感器桅杆",[
-  plate("雷达/相机桅杆底板",[chamfer(118,66,8),...[-42,42].flatMap(x=>[-25,25].map(y=>circle(1.7,x,y))),circle(4,-52,12),circle(4,52,12)],5,[0,0,0],C.accent),
+  // 舵机板挪上板顶两墙之间(x±32内腔容43)：板孔位34×48对(±17,±24)开Ø2.5引孔M3×10自攻；
+  // (±52,12)r4是盖支撑耳锁芯穿位勿动；走线孔Ø12放法兰(±48,-15)与顶盖(±48,-57)直通舱内引总线(过5264插头)
+  plate("雷达/相机桅杆底板",[chamfer(118,66,8),...[-42,42].flatMap(x=>[-25,25].map(y=>circle(1.7,x,y))),...[-17,17].flatMap(x=>[-24,24].map(y=>circle(1.25,x,y))),circle(4,-52,12),circle(4,52,12),circle(6,-48,-15),circle(6,48,-15)],5,[0,0,0],C.accent),
   // 侧板高102→100：台板独立成件后坐在板顶上，原2mm嵌合是整件打印画法，拆开就是实体相交。
   ...[-35,35].map(x=>plate("带走线孔的桅杆侧板",[chamfer(38,100,8,0,50),chamfer(16,60,5,0,53)],6,[x,0,0],C.frame,[0,1,0],[0,0,1],[1,0,0])),
   block("桅杆中部横撑",[82,26,8],[0,0,55],C.accent,3),
@@ -758,7 +760,7 @@ for(const c of project.components.filter(c=>!c.assembly)) {
 }
 if (project.components.filter(c=>c.name.includes("HTD-85H")).length !== 8) throw new Error("HTD-85H count mismatch");
 if (project.components.filter(c=>c.name.includes("HTD-45H")).length !== 4) throw new Error("HTD-45H count mismatch");
-for (const required of ["3S 11.1V 3000mAh动力电池包（实测133×43×27）", "树莓派4B主控（85×56占位）", "YDLIDAR X3 Pro雷达（梯形孔位垫15台座）", "幻尔总线舵机控制板（43×59，柱座安装）", "机身IMU（MPU6050，孔位待实测）", "前向USB AI相机（实测高52厚36）"]) {
+for (const required of ["3S 11.1V 3000mAh动力电池包（实测133×43×27）", "树莓派4B主控（85×56占位）", "YDLIDAR X3 Pro雷达（梯形孔位垫15台座）", "幻尔总线舵机控制板（43×59，桅杆底板外置）", "机身IMU（MPU6050，孔位待实测）", "前向USB AI相机（实测高52厚36）"]) {
   if (!project.components.some(c=>c.name === required)) throw new Error(`Missing required hardware component: ${required}`);
 }
 const servoComponents = project.components.filter(c=>/偏航舵机|髋俯仰舵机|膝俯仰舵机/.test(c.name));
