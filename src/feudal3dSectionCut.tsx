@@ -16,13 +16,24 @@ function sectionPlaneObject(p: SectionPlaneDef): THREE.Plane {
   return new THREE.Plane(n, p.flip ? -p.value : p.value);
 }
 
+/** 当前生效的剖面（世界坐标，mm）；射线拾取等逻辑可用它把「被剖掉的半边」剔除 */
+export const activeSectionPlanes: { current: THREE.Plane[] } = { current: [] };
+
+/** 点是否落在任一剖面的剖除侧（裁剪只是视觉隐藏，几何仍在射线里，需要显式判） */
+export const sectionClipsPoint = (p: THREE.Vector3) =>
+  activeSectionPlanes.current.some(pl => pl.distanceToPoint(p) < 0);
+
 /** 全局剖切：面板滑杆控制偏移，画布内无拖动手柄 */
 export default function SectionCut({ planes }: { planes: SectionPlaneDef[] }) {
   const gl = useThree(s => s.gl);
   useEffect(() => {
     gl.localClippingEnabled = true;
-    return () => { gl.localClippingEnabled = false; gl.clippingPlanes = []; };
+    return () => { gl.localClippingEnabled = false; gl.clippingPlanes = []; activeSectionPlanes.current = []; };
   }, [gl]);
-  useEffect(() => { gl.clippingPlanes = planes.map(sectionPlaneObject); }, [gl, planes]);
+  useEffect(() => {
+    const objs = planes.map(sectionPlaneObject);
+    gl.clippingPlanes = objs;
+    activeSectionPlanes.current = objs;
+  }, [gl, planes]);
   return null;
 }

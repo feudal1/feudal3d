@@ -29,7 +29,7 @@ import { partsFromAssembly, saveFeudal3dOpenSession, type Feudal3dLiveWindow, ty
 import { onDocChanged } from "./docBus";
 import Feudal3dRecentProjectsDialog from "./Feudal3dRecentProjectsDialog";
 import Feudal3dRegionScreenshot from "./Feudal3dRegionScreenshot";
-import SectionCut, { type SectionPlaneDef } from "./feudal3dSectionCut";
+import SectionCut, { sectionClipsPoint, type SectionPlaneDef } from "./feudal3dSectionCut";
 import { openRefSitePopup } from "./Feudal3dReferencePanel";
 import { registerScreenshotRegionPicker } from "./feudal3dScreenshotPicker";
 import { feudal3dPartWindowUrl, getInstanceId, openAnotherFeudal3dWindow } from "./instanceScope";
@@ -2271,6 +2271,7 @@ function View({ root, fit, selected, hidden, ghost, isolated, componentNames, fa
       const y = top + (row + 0.5) * (bottom - top) / rows;
       raycaster.setFromCamera(new THREE.Vector2(((x - bounds.left) / bounds.width) * 2 - 1, -(((y - bounds.top) / bounds.height) * 2 - 1)), camera);
       const hit = raycaster.intersectObjects(scene.children, true).find(item => {
+        if (sectionClipsPoint(item.point)) return false;
         const mesh = item.object as THREE.Mesh;
         return mesh.isMesh && !mesh.userData.isCut && nameById.has(String(mesh.userData.componentId ?? ""));
       });
@@ -2838,6 +2839,8 @@ function View({ root, fit, selected, hidden, ghost, isolated, componentNames, fa
       raycaster.setFromCamera(ndc, camera);
       const makeGhost = !e.shiftKey && capsDown;
       for (const hit of raycaster.intersectObject(model, true)) {
+        // 交点落在剖面剖除侧时视为未击中（裁剪只是视觉隐藏，几何仍在射线里）
+        if (sectionClipsPoint(hit.point)) continue;
         const mesh = hit.object as THREE.Mesh;
         if (!mesh.isMesh || mesh.userData.isCut || !mesh.userData.componentId) continue;
         let blocked = false;
@@ -2899,7 +2902,7 @@ function View({ root, fit, selected, hidden, ghost, isolated, componentNames, fa
         const sx = x + ox, sy = y + oy;
         ndc.set(((sx - rect.left) / rect.width) * 2 - 1, -((sy - rect.top) / rect.height) * 2 + 1);
         raycaster.setFromCamera(ndc, camera);
-        const hit = raycaster.intersectObject(target, true).find(item => pickableMesh(item.object));
+        const hit = raycaster.intersectObject(target, true).find(item => !sectionClipsPoint(item.point) && pickableMesh(item.object));
         if (!hit) continue;
         const mesh = hit.object as THREE.Mesh;
         const line = pickLinesRef.current ? nearestFeatureLine(mesh, camera, rect, sx, sy, 1e9) : null;
@@ -3198,7 +3201,7 @@ function AssemblyGamepad({ moveMode, pickFaces, pickLines, onFit, onTogglePersp,
     if (!pad.confirm) return;
     const aim = feudal3dAimNdc();
     raycaster.current.setFromCamera(new THREE.Vector2(aim.x, aim.y), camera);
-    const hit = raycaster.current.intersectObjects(scene.children, true).find(item => pickableMesh(item.object));
+    const hit = raycaster.current.intersectObjects(scene.children, true).find(item => !sectionClipsPoint(item.point) && pickableMesh(item.object));
     if (!hit) return;
     const mesh = hit.object as THREE.Mesh;
     const componentId = String(mesh.userData.componentId || "");
