@@ -471,6 +471,10 @@ class StagedTerrainGait(TerrainGait):
         # Blend only after the body approaches the second tread; the approach
         # policy remains independently tunable from the summit transfer.
         blend = smooth((float(self.env.data.qpos[0])-.10)/.18)
+        # The real quad tips over from its very first swing: with four legs the
+        # CoM sits exactly on the support-triangle diagonal, so the lateral
+        # shift and stance load compensation must run during the approach too.
+        balance_blend = 1. if getattr(self.env, 'real_quad', False) else blend
         base[2] = max(.16, base[2]+blend*extra[0])
         base[5] = max(.1, base[5]+blend*extra[1])
         base[6] = max(.005, base[6]+blend*extra[2])
@@ -482,7 +486,7 @@ class StagedTerrainGait(TerrainGait):
             order = self.order()
             active = order[int((t-1.2)/base[1]) % len(order)]
             if active != 'A':
-                desired_y = -math.copysign(blend*extra[8], self.initial_home[active, 1])
+                desired_y = -math.copysign(balance_blend*extra[8], self.initial_home[active, 1])
                 self.reference_y += (1.-math.exp(-max(.003, t-self.last_t)/.2))*(desired_y-self.reference_y)
         self.env.travel = (min(self.maximum_travel[0], .9+blend*(extra[10]-.9)), min(self.maximum_travel[1], .8+blend*(extra[11]-.8)))
         for joint_id, actuator, index in self.travel_joints:
@@ -496,7 +500,7 @@ class StagedTerrainGait(TerrainGait):
         self.env.low_reach_cap = self.initial_reach_cap + blend*extra[9]
         base[11] = max(0., base[11]+blend*extra[12])
         base[4] *= 1.+blend*(extra[13]-1.)
-        self.balance_gain = blend*extra[14]
+        self.balance_gain = balance_blend*extra[14]
         self.p = base
         self.home = self.initial_home.copy()
         self.home[:, 1] *= 1.+blend*(extra[13]-1.)
