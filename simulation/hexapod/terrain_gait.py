@@ -165,6 +165,14 @@ class TerrainGait:
                     and not self.env.foot_on_surface(prev_active)):
                 self.hold += dt
                 self.holding = True
+                # Keep pressing the unlanded foot toward its committed
+                # foothold during the hold instead of freezing it in
+                # mid-air, where it could never make contact.
+                hold_target = getattr(self, 'hold_target', None)
+                if (self.env.contact_gait and hold_target is not None
+                        and hold_target[0] == prev_active):
+                    foot = self.feet[prev_active]
+                    self.feet[prev_active] = foot + (hold_target[1]-foot)*min(1., 3.*dt)
             else:
                 self.hold = 0.
                 self.gait_t += dt
@@ -184,6 +192,7 @@ class TerrainGait:
                 if old_active != 'A' and self.env.contact_gait:
                     self.feet[old_active] = self.env.data.geom_xpos[self.env.gait_feet_ids[old_active]].copy()
                     self.placed_levels[old_active] = self.env.top_supports().get(old_active, 0)
+                    self.hold_target = (old_active, self.target.copy())
                 elif old_active != 'A':
                     self.feet[old_active] = self.target.copy()
                     self.placed_levels[old_active] = max(0, round((self.target[2]-getattr(self.env, 'foot_clearance', .032))/self.env.rise))

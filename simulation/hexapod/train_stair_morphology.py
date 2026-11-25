@@ -174,7 +174,7 @@ def train(args):
         # Bounds are clamped to the spawnable region: a long thigh with a
         # short shank puts the foot anchor outside the support polygon and
         # the model topples at frame 0 regardless of gait (suicide basin).
-        low = np.concatenate((STAGE_LOW, [.06, .16, -.02, .02, -.22, 0., 0.]))
+        low = np.concatenate((STAGE_LOW, [.06, .18, -.02, .02, -.22, 0., 0.]))
         # Counterweight may only move rearward: a forward-shifted CoM tips the
         # quad over its front feet the instant a front leg swings. CEM kept
         # maxing the forward bound to make the nose-dive lunge score better.
