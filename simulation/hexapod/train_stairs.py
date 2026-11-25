@@ -726,8 +726,10 @@ class StairEnv:
             from PIL import ImageFont
             font_path = Path("C:/Windows/Fonts/msyh.ttc")
             overlay_font = ImageFont.truetype(str(font_path), 20) if font_path.exists() else ImageFont.load_default()
+            self.video_cols = 2 if self.video_views > 2 else self.video_views
+            self.video_rows = (self.video_views + self.video_cols - 1) // self.video_cols
             writer = imageio_ffmpeg.write_frames(self.record_path,
-                                                (self.video_width * self.video_views, self.video_height),
+                                                (self.video_width * self.video_cols, self.video_height * self.video_rows),
                                                 fps=int(round(self.video_fps)), codec="libx264", pix_fmt_in="rgb24", pix_fmt_out="yuv420p", output_params=["-crf", "18", "-movflags", "+faststart"])
             writer.send(None)
         fall_event = False
@@ -1092,10 +1094,13 @@ class StairEnv:
                     views.append((self.side_renderer, "side"))
                 if self.front_renderer is not None:
                     views.append((self.front_renderer, "front"))
-                image = Image.new("RGB", (self.video_width * len(views), self.video_height), (14, 18, 21))
+                image = Image.new("RGB", (self.video_width * self.video_cols,
+                                          self.video_height * self.video_rows), (14, 18, 21))
                 for vi, (rend, cam) in enumerate(views):
                     rend.update_scene(self.data, camera=cam)
-                    image.paste(Image.fromarray(rend.render()), (self.video_width * vi, 0))
+                    image.paste(Image.fromarray(rend.render()),
+                                (self.video_width * (vi % self.video_cols),
+                                 self.video_height * (vi // self.video_cols)))
                 draw = ImageDraw.Draw(image)
                 progress = float(self.data.qpos[self.base]) - start_x
                 frame_rotation = np.empty(9)
