@@ -14,6 +14,7 @@ import { handleFeudalAiPublic } from "./feudalAiPublic.mjs";
 import {
   bindLazy3dReferenceSaver,
   fetchLazyList,
+  getLazy3dReferenceGlb,
   getLazy3dReferenceJob,
   startLazy3dReferenceJob,
 } from "./lazy3dReference.mjs";
@@ -1544,6 +1545,15 @@ export async function handleFeudal3dApi(req, res) {
     if (feudal3dPath === "/api/lazy3d-reference" && req.method === "GET") {
       const job = getLazy3dReferenceJob(feudal3dUrl.searchParams.get("job") || "");
       json(res, job ? 200 : 404, job ?? { state: "error", message: "没有这个任务" });
+      return true;
+    }
+    if (feudal3dPath === "/api/lazy3d-reference/file" && req.method === "GET") {
+      const glb = getLazy3dReferenceGlb(feudal3dUrl.searchParams.get("job") || "");
+      if (!glb) {
+        json(res, 404, { ok: false, message: "没有这个任务或 GLB 已过期" });
+        return true;
+      }
+      sendFeudal3dViewImage(res, glb, "model/gltf-binary");
       return true;
     }
     if (feudal3dPath === "/api/feudal3d-reference/model/file" && req.method === "GET") {

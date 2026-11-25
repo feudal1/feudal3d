@@ -19,6 +19,7 @@ import { Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, registerFeuda
 import { buildInSolidWorks, defaultSwDocumentPath } from "./feudal3dSwBuild";
 import Feudal3dHarnessReference from "./Feudal3dHarnessReference";
 import Feudal3dLazyBrowser from "./Feudal3dLazyBrowser";
+import { projectFromModelFile } from "./feudal3dLazyProject";
 import { REFERENCE_MODEL_ACCEPT, filesFromDataTransfer } from "./feudal3dReferenceModel";
 import Feudal3dLogView from "./Feudal3dLogView";
 import Feudal3dDrawingPanel from "./Feudal3dDrawingPanel";
@@ -2472,6 +2473,32 @@ export default function Feudal3dPage() {
     }
   };
 
+  /** 懒石模型库超限模型：参考库只收 64MB，大的拉下来打成 importedBody 项目，存盘后开装配 */
+  const openLazyProject = async (name: string, url: string) => {
+    try {
+      setClipNote(`下载 ${name} 中…（大模型要点时间）`);
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`下载失败 HTTP ${res.status}`);
+      const buf = await res.arrayBuffer();
+      setClipNote("正在打包成项目…");
+      const stem = name.replace(/\.glb$/i, "").trim() || "懒石模型";
+      const project = await projectFromModelFile(new File([buf], name, { type: "model/gltf-binary" }), stem);
+      const saved = await savePastedFeudal3dProject(project, stem, "");
+      setClipNote(saved.message);
+      appendFeudal3dLog("ok", saved.message);
+      setNativePart(null);
+      setPendingPart(null);
+      setCaptureAssembly(false);
+      setRecentOnAssembly(false);
+      setAssemblyIncoming(project);
+      setAssemblyOpen(true);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setClipNote(`打开大模型失败：${message}`);
+      appendFeudal3dLog("error", "懒石大模型开新项目失败", message);
+    }
+  };
+
   /** 删除 Ctrl 加选的面所属实体，以及特征树上加选的特征 */
   const deleteSelection = () => {
     const engine = eng();
@@ -3560,7 +3587,7 @@ export default function Feudal3dPage() {
         />
       ) : null}
       <Feudal3dHarnessReference suppressThumb={assemblyOpen} />
-      <Feudal3dLazyBrowser />
+      <Feudal3dLazyBrowser onBigModel={openLazyProject} />
     </div>
     {refPanelOpen ? <Feudal3dReferencePanel siteId={refSiteId} onSiteIdChange={setRefSiteId} onClose={() => setRefPanelOpen(false)} /> : null}
     {practiceOpen ? (

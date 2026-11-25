@@ -35,7 +35,7 @@ export function startLazy3dReferenceJob(projectId) {
   const id = randomUUID();
   const job = { state: "running", message: "排队中…", at: Date.now() };
   jobs.set(id, job);
-  chain = chain.then(() => runJob(job, projectId)).catch(() => {});
+  chain = chain.then(() => runJob(job, id, projectId)).catch(() => {});
   for (const [k, j] of jobs) {
     if (Date.now() - j.at > 30 * 60_000) jobs.delete(k);
   }
@@ -43,7 +43,16 @@ export function startLazy3dReferenceJob(projectId) {
 }
 
 export function getLazy3dReferenceJob(id) {
-  return jobs.get(id) ?? null;
+  const job = jobs.get(id);
+  if (!job) return null;
+  const { glb: _glb, ...pub } = job; // glb 只在 file 路由下发，不随轮询回包
+  return pub;
+}
+
+/** 超限模型没进参考模型库，GLB 留在任务里供前端拉去开新项目。 */
+export function getLazy3dReferenceGlb(id) {
+  const job = jobs.get(id);
+  return job?.glb ?? null;
 }
 
 // ---------- 列表（移植 python-tools/lazy3d/serve.py 的 parse_list） ----------
@@ -77,7 +86,7 @@ export async function fetchLazyList({ cat = "", search = "", page = "1" } = {}) 
 
 // ---------- 任务 ----------
 
-async function runJob(job, projectId) {
+async function runJob(job, jobId, projectId) {
   try {
     job.message = "抓项目页…";
     const { title, view3d } = await fetchDetail(projectId);
@@ -90,12 +99,20 @@ async function runJob(job, projectId) {
     job.message = `打包 GLB（${bodies.length} 个零件）…`;
     const parts = bodies.map(buildPart);
     const glb = buildGlb(parts);
-    if (glb.length > 64 * 1024 * 1024) {
-      throw new Error(`GLB ${(glb.length / 1048576).toFixed(0)}MB 超过参考模型 64MB 上限`);
+    const name = safeName(`lz_${projectId}_${title || "model"}.glb`);
+    if (glb.length > Number(process.env.LAZY3D_REF_MAX_BYTES || 64 * 1024 * 1024)) {
+      // 参考模型库限 64MB：大文件留在任务里给前端拉去开新项目
+      job.glb = glb;
+      job.tooBig = true;
+      job.fileUrl = `/api/lazy3d-reference/file?job=${jobId}`;
+      job.state = "done";
+      job.name = name;
+      job.bytes = glb.length;
+      job.message = "done";
+      return;
     }
 
     job.message = "写入参考模型…";
-    const name = safeName(`lz_${projectId}_${title || "model"}.glb`);
     await saveRefModel(name, glb);
     job.state = "done";
     job.name = name;
@@ -226,15 +243,18 @@ async function extractMeshes(viewerUrl) {
 
 // ---------- 网格 → GLB（顶点烘净矩阵、逐三角面法线） ----------
 
+/**
+ * 顶点烘净矩阵 + 焊接：查看器吐的是无索引三角汤（每面 3 个重复顶点），
+ * 按包围盒 17bit 量化去重（double 精确范围内），面法线累加为平滑顶点法线，
+ * 体积约缩到原来的 1/3。
+ */
 function buildPart(body) {
   const src = body.pos;
   const mtx = body.nm;
   const n = src.length;
-  const pos = new Float32Array(n);
-  const nrm = new Float32Array(n);
+  const world = new Float32Array(n);
   const min = [Infinity, Infinity, Infinity];
   const max = [-Infinity, -Infinity, -Infinity];
-  let ax = 0, ay = 0, az = 0, bx = 0, by = 0, bz = 0, phase = 0;
   for (let i = 0; i < n; i += 3) {
     let x = src[i], y = src[i + 1], z = src[i + 2];
     if (mtx) {
@@ -243,26 +263,51 @@ function buildPart(body) {
       const nz = mtx[2] * x + mtx[6] * y + mtx[10] * z + mtx[14];
       x = nx; y = ny; z = nz;
     }
-    pos[i] = x; pos[i + 1] = y; pos[i + 2] = z;
+    world[i] = x; world[i + 1] = y; world[i + 2] = z;
     if (x < min[0]) min[0] = x; if (x > max[0]) max[0] = x;
     if (y < min[1]) min[1] = y; if (y > max[1]) max[1] = y;
     if (z < min[2]) min[2] = z; if (z > max[2]) max[2] = z;
-    if (phase === 0) { ax = x; ay = y; az = z; }
-    else if (phase === 1) { bx = x; by = y; bz = z; }
-    else {
-      const ux = bx - ax, uy = by - ay, uz = bz - az;
-      const vx = x - ax, vy = y - ay, vz = z - az;
-      let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-      const l = Math.hypot(nx, ny, nz) || 1;
-      nx /= l; ny /= l; nz /= l;
-      nrm[i - 6] = nx; nrm[i - 5] = ny; nrm[i - 4] = nz;
-      nrm[i - 3] = nx; nrm[i - 2] = ny; nrm[i - 1] = nz;
-      nrm[i] = nx; nrm[i + 1] = ny; nrm[i + 2] = nz;
-      phase = -1;
-    }
-    phase++;
   }
-  return { name: body.name, pos, nrm, verts: n / 3, min, max };
+  const span = [max[0] - min[0] || 1, max[1] - min[1] || 1, max[2] - min[2] || 1];
+  const Q = 131071; // 17bit/轴，3×17bit 打包进 double 不丢精度
+  const keyOf = (x, y, z) =>
+    (Math.round(((x - min[0]) / span[0]) * Q) * (Q + 1) + Math.round(((y - min[1]) / span[1]) * Q)) * (Q + 1) +
+    Math.round(((z - min[2]) / span[2]) * Q);
+  const dedup = new Map();
+  const idx = new Uint32Array(n / 3);
+  const posArr = [];
+  const nrmArr = [];
+  for (let i = 0; i < n; i += 9) {
+    const ax = world[i], ay = world[i + 1], az = world[i + 2];
+    const bx = world[i + 3], by = world[i + 4], bz = world[i + 5];
+    const cx = world[i + 6], cy = world[i + 7], cz = world[i + 8];
+    const ux = bx - ax, uy = by - ay, uz = bz - az;
+    const vx = cx - ax, vy = cy - ay, vz = cz - az;
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const l = Math.hypot(nx, ny, nz) || 1;
+    nx /= l; ny /= l; nz /= l;
+    for (let v = 0; v < 3; v++) {
+      const o = i + v * 3;
+      const k = keyOf(world[o], world[o + 1], world[o + 2]);
+      let vi = dedup.get(k);
+      if (vi === undefined) {
+        vi = posArr.length / 3;
+        dedup.set(k, vi);
+        posArr.push(world[o], world[o + 1], world[o + 2]);
+        nrmArr.push(0, 0, 0);
+      }
+      nrmArr[vi * 3] += nx; nrmArr[vi * 3 + 1] += ny; nrmArr[vi * 3 + 2] += nz;
+      idx[(i / 9) * 3 + v] = vi;
+    }
+  }
+  const verts = posArr.length / 3;
+  const pos = Float32Array.from(posArr);
+  const nrm = Float32Array.from(nrmArr);
+  for (let i = 0; i < verts * 3; i += 3) {
+    const l = Math.hypot(nrm[i], nrm[i + 1], nrm[i + 2]) || 1;
+    nrm[i] /= l; nrm[i + 1] /= l; nrm[i + 2] /= l;
+  }
+  return { name: body.name, pos, nrm, idx, verts, min, max };
 }
 
 function glbBuffer(jsonObj, binBuf) {
@@ -290,17 +335,20 @@ function buildGlb(parts) {
   const bins = [];
   let byteOffset = 0;
   parts.forEach((part, idx) => {
-    const posBytes = part.pos.length * 4, nrmBytes = part.nrm.length * 4;
-    bins.push(Buffer.from(part.pos.buffer, part.pos.byteOffset, posBytes));
-    bins.push(Buffer.from(part.nrm.buffer, part.nrm.byteOffset, nrmBytes));
-    const posAcc = json.accessors.length, nrmAcc = posAcc + 1;
-    json.bufferViews.push({ buffer: 0, byteOffset, byteLength: posBytes });
-    json.accessors.push({ bufferView: json.bufferViews.length - 1, componentType: 5126, count: part.verts, type: "VEC3", min: part.min, max: part.max });
-    byteOffset += posBytes;
-    json.bufferViews.push({ buffer: 0, byteOffset, byteLength: nrmBytes });
-    json.accessors.push({ bufferView: json.bufferViews.length - 1, componentType: 5126, count: part.verts, type: "VEC3" });
-    byteOffset += nrmBytes;
-    json.meshes.push({ name: part.name, primitives: [{ attributes: { POSITION: posAcc, NORMAL: nrmAcc }, material: 0 }] });
+    const posBytes = part.pos.length * 4, nrmBytes = part.nrm.length * 4, idxBytes = part.idx.length * 4;
+    const push = (buf) => {
+      json.bufferViews.push({ buffer: 0, byteOffset, byteLength: buf.length });
+      bins.push(buf);
+      byteOffset += buf.length;
+      return json.bufferViews.length - 1;
+    };
+    const posAcc = json.accessors.length;
+    json.accessors.push({ bufferView: push(Buffer.from(part.pos.buffer, part.pos.byteOffset, posBytes)), componentType: 5126, count: part.verts, type: "VEC3", min: part.min, max: part.max });
+    const nrmAcc = json.accessors.length;
+    json.accessors.push({ bufferView: push(Buffer.from(part.nrm.buffer, part.nrm.byteOffset, nrmBytes)), componentType: 5126, count: part.verts, type: "VEC3" });
+    const idxAcc = json.accessors.length;
+    json.accessors.push({ bufferView: push(Buffer.from(part.idx.buffer, part.idx.byteOffset, idxBytes)), componentType: 5125, count: part.idx.length, type: "SCALAR" });
+    json.meshes.push({ name: part.name, primitives: [{ attributes: { POSITION: posAcc, NORMAL: nrmAcc }, indices: idxAcc, material: 0 }] });
     json.nodes.push({ mesh: idx, name: part.name });
     json.scenes[0].nodes.push(idx);
   });

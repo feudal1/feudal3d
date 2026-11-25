@@ -12,7 +12,7 @@ import { getChatProxyOrigin } from "./chatProxyUrl";
 export const FEUDAL3D_LAZY_BROWSER_EVENT = "feudal3d-lazy-browser";
 
 type LazyItem = { id: string; title: string; thumb: string; gold: number; soft: string; date: string };
-type Job = { state: string; message?: string; name?: string; bytes?: number };
+type Job = { state: string; message?: string; name?: string; bytes?: number; tooBig?: boolean; fileUrl?: string };
 
 const CATS: [string, string][] = [
   ["", "全部分类"],
@@ -28,7 +28,8 @@ const CATS: [string, string][] = [
   ["creative_design", "创意设计"],
 ];
 
-export default function Feudal3dLazyBrowser() {
+/** 模型超过参考模型 64MB 上限时交给 Feudal3dPage：拉 GLB 下来存成新项目再打开装配。 */
+export default function Feudal3dLazyBrowser({ onBigModel }: { onBigModel?: (name: string, url: string) => void | Promise<void> }) {
   const [open, setOpen] = useState(false);
   const [cat, setCat] = useState("mechanical_equipment");
   const [q, setQ] = useState("");
@@ -99,8 +100,15 @@ export default function Feudal3dLazyBrowser() {
             stopPoll();
             setBusyId("");
             if (s.state === "done") {
-              setStatus(`已推送 ${s.name}（${((s.bytes ?? 0) / 1048576).toFixed(1)}MB），参考窗口已打开`);
-              setOpen(false); // 参考窗口经 reference-model 命令自动弹出
+              const mb = ((s.bytes ?? 0) / 1048576).toFixed(1);
+              if (s.tooBig && s.fileUrl && onBigModel) {
+                setStatus(`${s.name}（${mb}MB）超过参考模型上限，正在存为新项目打开…`);
+                setOpen(false);
+                void onBigModel(s.name ?? "model.glb", `${origin}${s.fileUrl}`);
+              } else {
+                setStatus(`已推送 ${s.name}（${mb}MB），参考窗口已打开`);
+                setOpen(false); // 参考窗口经 reference-model 命令自动弹出
+              }
             } else {
               setStatus(`提取失败：${s.message || ""}`);
             }
