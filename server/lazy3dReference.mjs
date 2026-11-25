@@ -1,8 +1,9 @@
 /**
- * 懒石项目 → Feudal3D 参考模型。
+ * 懒石项目 → Feudal3D。
  *
  * 懒石 eDrawings 查看器只给三角网格（真 STEP 要花金币下载），
- * 所以产物是 GLB 参考模型（右上「参考窗口」可旋转/测量），不是可编辑零件。
+ * 产物是 GLB：前端拉去打成 importedBody 新项目直接开装配；
+ * 不超参考模型 64MB 上限的顺手也存一份参考模型。
  *
  * 流程：项目页抓 modeleview iframe 的 data-src（html.lazystones.com 单文件查看器，
  * 常是几十~上百 MB 的 gzip html）→ Playwright 无头加载、钩 Communicator.WebViewer、
@@ -21,17 +22,11 @@ const FETCH_HEADERS = {
   "accept-language": "zh-CN,zh;q=0.9",
 };
 
-const jobs = new Map(); // jobId -> {state,message,name,bytes,at}
+const jobs = new Map(); // jobId -> {state,message,name,bytes,at,glb?}
 let chain = Promise.resolve();
-let saveRefModel = null; // feudalApi 注入的 saveFeudal3dReferenceModel
-
-export function bindLazy3dReferenceSaver(fn) {
-  saveRefModel = fn;
-}
 
 /** 同一时刻只开一个无头浏览器（查看器动辄上百 MB），任务串行排队。 */
 export function startLazy3dReferenceJob(projectId) {
-  if (!saveRefModel) throw new Error("参考模型存储未挂载");
   const id = randomUUID();
   const job = { state: "running", message: "排队中…", at: Date.now() };
   jobs.set(id, job);
@@ -100,20 +95,9 @@ async function runJob(job, jobId, projectId) {
     const parts = bodies.map(buildPart);
     const glb = buildGlb(parts);
     const name = safeName(`lz_${projectId}_${title || "model"}.glb`);
-    if (glb.length > Number(process.env.LAZY3D_REF_MAX_BYTES || 64 * 1024 * 1024)) {
-      // 参考模型库限 64MB：大文件留在任务里给前端拉去开新项目
-      job.glb = glb;
-      job.tooBig = true;
-      job.fileUrl = `/api/lazy3d-reference/file?job=${jobId}`;
-      job.state = "done";
-      job.name = name;
-      job.bytes = glb.length;
-      job.message = "done";
-      return;
-    }
-
-    job.message = "写入参考模型…";
-    await saveRefModel(name, glb);
+    // GLB 留在任务里（30 分钟内有效），前端经 fileUrl 拉去打成新项目直接开装配
+    job.glb = glb;
+    job.fileUrl = `/api/lazy3d-reference/file?job=${jobId}`;
     job.state = "done";
     job.name = name;
     job.bytes = glb.length;

@@ -2473,7 +2473,7 @@ export default function Feudal3dPage() {
     }
   };
 
-  /** 懒石模型库超限模型：参考库只收 64MB，大的拉下来打成 importedBody 项目，存盘后开装配 */
+  /** 懒石模型库提取完成：拉 GLB 打成 importedBody 项目直接开装配；存盘放后面，存不上项目也照样开 */
   const openLazyProject = async (name: string, url: string) => {
     try {
       setClipNote(`下载 ${name} 中…（大模型要点时间）`);
@@ -2483,19 +2483,25 @@ export default function Feudal3dPage() {
       setClipNote("正在打包成项目…");
       const stem = name.replace(/\.glb$/i, "").trim() || "懒石模型";
       const project = await projectFromModelFile(new File([buf], name, { type: "model/gltf-binary" }), stem);
-      const saved = await savePastedFeudal3dProject(project, stem, "");
-      setClipNote(saved.message);
-      appendFeudal3dLog("ok", saved.message);
       setNativePart(null);
       setPendingPart(null);
       setCaptureAssembly(false);
       setRecentOnAssembly(false);
       setAssemblyIncoming(project);
       setAssemblyOpen(true);
+      try {
+        const saved = await savePastedFeudal3dProject(project, stem, "");
+        setClipNote(saved.message);
+        appendFeudal3dLog("ok", saved.message);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        setClipNote(`项目已打开但保存失败：${message}`);
+        appendFeudal3dLog("error", "懒石模型项目保存失败", message);
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      setClipNote(`打开大模型失败：${message}`);
-      appendFeudal3dLog("error", "懒石大模型开新项目失败", message);
+      setClipNote(`打开懒石模型失败：${message}`);
+      appendFeudal3dLog("error", "懒石模型开新项目失败", message);
     }
   };
 

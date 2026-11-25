@@ -1,8 +1,8 @@
 /**
  * 懒石模型库：在 Feudal3D 里直接浏览懒石网项目列表，
- * 点项目 → 服务端无头浏览器抓查看器网格转 GLB → 存成参考模型，
- * 参考窗口自动弹出（feudal3dViewSync 轮询 reference-model 命令）。
- * 懒石只给三角网格，产物是参考模型不是可编辑零件。
+ * 点项目 → 服务端无头浏览器抓查看器网格转 GLB → 前端拉回来打成
+ * importedBody 新项目直接开装配（不超 64MB 的顺手也进参考模型库）。
+ * 懒石只给三角网格，产物是网格零件不是可编辑参数化实体。
  * 「更多」菜单项派 FEUDAL3D_LAZY_BROWSER_EVENT 打开，挂在 Feudal3dPage。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -101,8 +101,8 @@ export default function Feudal3dLazyBrowser({ onBigModel }: { onBigModel?: (name
             setBusyId("");
             if (s.state === "done") {
               const mb = ((s.bytes ?? 0) / 1048576).toFixed(1);
-              if (s.tooBig && s.fileUrl && onBigModel) {
-                setStatus(`${s.name}（${mb}MB）超过参考模型上限，正在存为新项目打开…`);
+              if (s.fileUrl && onBigModel) {
+                setStatus(`${s.name}（${mb}MB）提取完成，正在存为新项目打开…`);
                 setOpen(false);
                 void onBigModel(s.name ?? "model.glb", `${origin}${s.fileUrl}`);
               } else {
@@ -169,7 +169,7 @@ export default function Feudal3dLazyBrowser({ onBigModel }: { onBigModel?: (name
             加载更多
           </button>
         </div>
-        <div style={footStyle}>{status || "点项目即提取为参考模型（三角网格，可旋转/测量，不是可编辑零件）"}</div>
+        <div style={footStyle}>{status || "点项目即提取成 Feudal3D 新项目打开（三角网格零件，可测量/出图，非参数化可编辑）"}</div>
       </div>
     </div>
   );

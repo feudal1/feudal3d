@@ -12,7 +12,6 @@ import { handleFeudal3dAiChat } from "./feudal3dAiChat.mjs";
 import { handleFeudal3dDevinChat } from "./feudal3dDevinChat.mjs";
 import { handleFeudalAiPublic } from "./feudalAiPublic.mjs";
 import {
-  bindLazy3dReferenceSaver,
   fetchLazyList,
   getLazy3dReferenceGlb,
   getLazy3dReferenceJob,
@@ -810,7 +809,7 @@ async function saveFeudal3dReferenceModel(name, buf) {
   flushFeudal3dCaptureWaiters();
   return feudal3dReferenceModelPublic(meta);
 }
-bindLazy3dReferenceSaver(saveFeudal3dReferenceModel);
+
 
 async function clearFeudal3dReferenceModel() {
   feudal3dRefModel = null;
@@ -1515,7 +1514,7 @@ export async function handleFeudal3dApi(req, res) {
       json(res, 200, feudal3dReferenceModelPublic(await loadFeudal3dReferenceModel()));
       return true;
     }
-    // 懒石模型库：列表 / 提取查看器网格转 GLB 存参考模型（异步任务，页面轮询）
+    // 懒石模型库：列表 / 提取查看器网格转 GLB（异步任务；GLB 留在任务里给前端拉去开新项目）
     if (feudal3dPath === "/api/lazystones-list" && req.method === "GET") {
       try {
         json(res, 200, await fetchLazyList({
