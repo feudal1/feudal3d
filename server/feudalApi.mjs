@@ -11,6 +11,12 @@ import { handleFeudal3dSketchTo3d } from "./feudal3dSketchTo3d.mjs";
 import { handleFeudal3dAiChat } from "./feudal3dAiChat.mjs";
 import { handleFeudal3dDevinChat } from "./feudal3dDevinChat.mjs";
 import { handleFeudalAiPublic } from "./feudalAiPublic.mjs";
+import {
+  bindLazy3dReferenceSaver,
+  fetchLazyList,
+  getLazy3dReferenceJob,
+  startLazy3dReferenceJob,
+} from "./lazy3dReference.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const execFileAsync = promisify(execFile);
@@ -803,6 +809,7 @@ async function saveFeudal3dReferenceModel(name, buf) {
   flushFeudal3dCaptureWaiters();
   return feudal3dReferenceModelPublic(meta);
 }
+bindLazy3dReferenceSaver(saveFeudal3dReferenceModel);
 
 async function clearFeudal3dReferenceModel() {
   feudal3dRefModel = null;
@@ -1505,6 +1512,38 @@ export async function handleFeudal3dApi(req, res) {
     }
     if (feudal3dPath === "/api/feudal3d-reference/model" && req.method === "GET") {
       json(res, 200, feudal3dReferenceModelPublic(await loadFeudal3dReferenceModel()));
+      return true;
+    }
+    // 懒石模型库：列表 / 提取查看器网格转 GLB 存参考模型（异步任务，页面轮询）
+    if (feudal3dPath === "/api/lazystones-list" && req.method === "GET") {
+      try {
+        json(res, 200, await fetchLazyList({
+          cat: feudal3dUrl.searchParams.get("cat") || "",
+          search: feudal3dUrl.searchParams.get("search") || "",
+          page: feudal3dUrl.searchParams.get("page") || "1",
+        }));
+      } catch (err) {
+        json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+      }
+      return true;
+    }
+    if (feudal3dPath === "/api/lazy3d-reference" && req.method === "POST") {
+      try {
+        const body = JSON.parse((await readRawBody(req)).toString("utf8") || "{}");
+        const pid = String(body?.id ?? "").trim();
+        if (!/^\d+$/.test(pid)) {
+          json(res, 400, { ok: false, message: "要懒石项目的数字 id" });
+        } else {
+          json(res, 200, { ok: true, job: startLazy3dReferenceJob(pid) });
+        }
+      } catch (err) {
+        json(res, 500, { ok: false, message: err instanceof Error ? err.message : String(err) });
+      }
+      return true;
+    }
+    if (feudal3dPath === "/api/lazy3d-reference" && req.method === "GET") {
+      const job = getLazy3dReferenceJob(feudal3dUrl.searchParams.get("job") || "");
+      json(res, job ? 200 : 404, job ?? { state: "error", message: "没有这个任务" });
       return true;
     }
     if (feudal3dPath === "/api/feudal3d-reference/model/file" && req.method === "GET") {

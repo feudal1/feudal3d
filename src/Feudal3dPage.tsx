@@ -18,6 +18,7 @@ import { applyDimKey, evalDimExpr, sanitizeDimExpr } from "./dimExpr";
 import { Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, registerFeudal3dGamepadBack, registerFeudal3dGamepadMenu, setFeudal3dGamepadMenuStatus, toggleFeudal3dGamepadLtMenu, type Feudal3dGamepadMenuAction } from "./feudal3dGamepad";
 import { buildInSolidWorks, defaultSwDocumentPath } from "./feudal3dSwBuild";
 import Feudal3dHarnessReference from "./Feudal3dHarnessReference";
+import Feudal3dLazyBrowser from "./Feudal3dLazyBrowser";
 import { REFERENCE_MODEL_ACCEPT, filesFromDataTransfer } from "./feudal3dReferenceModel";
 import Feudal3dLogView from "./Feudal3dLogView";
 import Feudal3dDrawingPanel from "./Feudal3dDrawingPanel";
@@ -34,7 +35,7 @@ import { checkFeudal3dUpdate, openFeudal3dUpdateDownload, type Feudal3dUpdate } 
 import { installStepIntentHandler } from "./feudal3dStepIntent";
 import { claimFeudal3dOpenPending, leaveFeudal3dOpenWindow, openSessionProjectSig, saveFeudal3dOpenSession, touchFeudal3dOpenWindow, type Feudal3dLiveWindow, type Feudal3dOpenSession } from "./feudal3dOpenSession";
 import { consumeFreshWindowFlag, getInstanceId, openAnotherFeudal3dWindow } from "./instanceScope";
-import { Feudal3dMenuItems, sharedClipboardOverflowItems, sharedDevinChatOverflowItem, sharedMeasureOverflowItem, sharedPurchasedOverflowItem, sharedRecentOverflowItem, sharedRefSitesOverflowItem, sharedRevealFolderOverflowItem, sharedSketchTo3dOverflowItem, sharedWindowOverflowItems } from "./feudal3dSharedMenu";
+import { Feudal3dMenuItems, sharedClipboardOverflowItems, sharedDevinChatOverflowItem, sharedMeasureOverflowItem, sharedPurchasedOverflowItem, sharedRecentOverflowItem, sharedRefSitesOverflowItem, sharedLazyBrowserOverflowItem, sharedRevealFolderOverflowItem, sharedSketchTo3dOverflowItem, sharedWindowOverflowItems } from "./feudal3dSharedMenu";
 import { reconstructBody, type SourceMesh } from "./feudal3dNative";
 import { onDocChanged } from "./docBus";
 import { sheetKFactor } from "./feudal3dSheet";
@@ -2882,6 +2883,7 @@ export default function Feudal3dPage() {
                     styles={moreSharedStyles}
                     onDone={() => setTopMoreOpen(false)}
                     items={[
+                      sharedLazyBrowserOverflowItem({}),
                       sharedRefSitesOverflowItem({
                         active: refPanelOpen,
                         activeSiteId: refPanelOpen ? refSiteId : undefined,
@@ -3558,6 +3560,7 @@ export default function Feudal3dPage() {
         />
       ) : null}
       <Feudal3dHarnessReference suppressThumb={assemblyOpen} />
+      <Feudal3dLazyBrowser />
     </div>
     {refPanelOpen ? <Feudal3dReferencePanel siteId={refSiteId} onSiteIdChange={setRefSiteId} onClose={() => setRefPanelOpen(false)} /> : null}
     {practiceOpen ? (

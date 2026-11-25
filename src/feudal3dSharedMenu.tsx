@@ -10,6 +10,7 @@ import { anotherFeudal3dWindowUrl } from "./instanceScope";
 import { isLocalOnlyProjectPath } from "./feudal3dLocalStore";
 import { feudal3dWindowMenuLabel, type Feudal3dLiveWindow } from "./feudal3dOpenSession";
 import { MODEL_REF_SITES, type ModelRefSite } from "./Feudal3dReferencePanel";
+import { FEUDAL3D_LAZY_BROWSER_EVENT } from "./Feudal3dLazyBrowser";
 import { FEUDAL3D_OPEN_VIEWS } from "./Feudal3dViewOrientation";
 
 type SharedItem = Feudal3dOverflowItem & {
@@ -124,6 +125,17 @@ export function sharedRefSitesOverflowItem(o: {
       })),
     ],
     run: () => undefined,
+  };
+}
+
+/** 懒石模型库：两页同一个入口，弹层挂在 Feudal3dPage（Feudal3dLazyBrowser 听事件开）。 */
+export function sharedLazyBrowserOverflowItem(o: { section?: string }): SharedItem {
+  return {
+    id: "lazy-browser",
+    section: o.section,
+    label: "懒石模型库",
+    title: "直接浏览懒石网项目列表，点项目把查看器网格提取成 GLB 参考模型（可旋转/测量，非可编辑零件）",
+    run: () => window.dispatchEvent(new Event(FEUDAL3D_LAZY_BROWSER_EVENT)),
   };
 }
 

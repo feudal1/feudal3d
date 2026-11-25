@@ -33,7 +33,7 @@ import SectionCut, { sectionClipsPoint, type SectionPlaneDef } from "./feudal3dS
 import { openRefSitePopup } from "./Feudal3dReferencePanel";
 import { registerScreenshotRegionPicker } from "./feudal3dScreenshotPicker";
 import { feudal3dPartWindowUrl, getInstanceId, openAnotherFeudal3dWindow } from "./instanceScope";
-import { sharedClipboardOverflowItems, sharedDevinChatOverflowItem, sharedMeasureOverflowItem, sharedPurchasedOverflowItem, sharedRecentOverflowItem, sharedRefSitesOverflowItem, sharedRevealFolderOverflowItem, sharedShotOverflowItem, sharedSketchTo3dOverflowItem, sharedViewOverflowItems, sharedWindowOverflowItems } from "./feudal3dSharedMenu";
+import { sharedClipboardOverflowItems, sharedDevinChatOverflowItem, sharedMeasureOverflowItem, sharedPurchasedOverflowItem, sharedRecentOverflowItem, sharedRefSitesOverflowItem, sharedLazyBrowserOverflowItem, sharedRevealFolderOverflowItem, sharedShotOverflowItem, sharedSketchTo3dOverflowItem, sharedViewOverflowItems, sharedWindowOverflowItems } from "./feudal3dSharedMenu";
 import {cardStyle,hintChipStyle,miniBtnStyle,miniDangerBtnStyle,miniPrimaryBtnStyle,msgStyle,treeItemNameStyle,treeItemSelectedStyle,treeItemStyle,treeItemTypeStyle,treeListStyle,treePanelStyle,treeTabBtnStyle,treeTabRowStyle} from "./feudal3dPanelStyles";
 import { claimFeudal3dGamepad, FEUDAL3D_GAMEPAD_HINT, Feudal3dGamepadCrosshair, Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, feudal3dAimClient, feudal3dAimNdc, feudal3dGamepadTyping, handleFeudal3dGamepadMenu, readFeudal3dGamepad, registerFeudal3dGamepadBack, registerFeudal3dGamepadMenu, stepFeudal3dPointer, type Feudal3dGamepadMenuAction } from "./feudal3dGamepad";
 import { assemblyAxisProbe, hingeAxisMoves, rigidDeltaMoves, solvePlanarHinges, type AssemblyAxisChannel } from "./feudal3dHinge";
@@ -6006,6 +6006,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
                 section: "视图",
                 onOpenSite: (site) => openRefSitePopup(site.url, site.embed === "lazystones" ? "feudal3d-lazystones" : `feudal3d-ref-${site.id}`),
               }),
+              sharedLazyBrowserOverflowItem({ section: "视图" }),
               { id: "mate", section: "配合", label: mateDraft ? "取消新建配合" : "新建配合", title: mateDraft ? "正在新建配合，再点可取消" : "先选择配合类型；重合配合点两个平面，所属装配体整组贴合", disabled: busy || !hasParts, primary: !!mateDraft, run: () => { if (mateDraft) cancelCreateMate(); else beginCreateMate(); } },
               sharedMeasureOverflowItem({ section: "配合", on: measurePlanes, disabled: !root || busy, onToggle: () => toggleMeasurePlanes() }),
               { id: "gap", section: "配合", label: measuringDistance ? "测量中…" : "测量间距", title: "测量所选两件模型三角网格表面之间的最近距离", disabled: busy || measuringDistance || multiSelectedIds.size !== 2 || !root, run: () => { void measureSelectedDistance(); } },
