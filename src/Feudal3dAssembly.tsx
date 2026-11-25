@@ -2535,7 +2535,7 @@ function View({ root, fit, selected, hidden, ghost, isolated, componentNames, fa
     endGestureRef.current(rootRef.current !== (gestureRef.current?.root ?? rootRef.current));
   }, [moveTargetId, root]);
   useEffect(() => {
-    window.__feudal3dR3f = { renderOnce: () => gl.render(scene, camera) };
+    window.__feudal3dR3f = { renderOnce: () => gl.render(scene, camera), view: () => ({ camera, controls: orbit.current ?? null, scene, root: rootRef.current }) };
     return () => { if (window.__feudal3dR3f) delete window.__feudal3dR3f; };
   }, [gl, scene, camera]);
   const placed = useRef(false);
@@ -3562,10 +3562,37 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const onLiveSnapshotRef = useRef(onLiveSnapshot);
   onLiveSnapshotRef.current = onLiveSnapshot;
   useEffect(() => { snapshotRef.current = snapshot; onLiveSnapshotRef.current?.(snapshot); }, [snapshot]);
+  // 外部脚本摆位/切视角（机械课逐帧渲染器）：只动画面，不写快照不落盘。闭包随渲染刷新，钩子对象只装一次。
+  const interferenceReportRef = useRef(interferenceReport);
+  interferenceReportRef.current = interferenceReport;
+  const automationRef = useRef({ setTransforms: (_byId: Record<string, number[]>) => {}, setHidden: (_ids: readonly string[] | null) => {}, setGhost: (_ids: readonly string[]) => {}, setHighlight: (_ids: readonly string[]) => {}, setPersp: (_on: boolean) => {}, setStudio: (_on: boolean) => {}, fit: () => {} });
+  automationRef.current = {
+    setTransforms: (byId) => {
+      const cur = snapshotRef.current;
+      if (!cur) return;
+      syncExistingSceneTransforms({ ...cur, components: cur.components.map(c => (byId[c.id]?.length === 13 ? { ...c, transformSI: byId[c.id] } : c)) });
+    },
+    // 传 null = 回到快照里的隐藏状态
+    setHidden: (ids) => setHidden(new Set(ids ?? (snapshotRef.current?.components ?? []).filter(c => c.hidden).map(c => c.id))),
+    setGhost: (ids) => setGhost(new Set(ids)),
+    setHighlight: (ids) => { setSelected(""); setMultiSelectedIds(new Set(ids)); },
+    setPersp,
+    setStudio,
+    fit: () => setFit(f => f + 1),
+  };
   useEffect(() => {
-    window.__feudal3dAssembly = { getInterferenceReport: () => interferenceReport };
+    window.__feudal3dAssembly = {
+      getInterferenceReport: () => interferenceReportRef.current,
+      setTransforms: byId => automationRef.current.setTransforms(byId),
+      setHidden: ids => automationRef.current.setHidden(ids),
+      setGhost: ids => automationRef.current.setGhost(ids),
+      setHighlight: ids => automationRef.current.setHighlight(ids),
+      setPersp: on => automationRef.current.setPersp(on),
+      setStudio: on => automationRef.current.setStudio(on),
+      fit: () => automationRef.current.fit(),
+    };
     return () => { if (window.__feudal3dAssembly?.getInterferenceReport) delete window.__feudal3dAssembly; };
-  }, [interferenceReport]);
+  }, []);
   useEffect(() => {
     if (!focusPartId || !snapshot?.components.some((row) => row.id === focusPartId)) return;
     setSelected((current) => (current === focusPartId ? current : focusPartId));
