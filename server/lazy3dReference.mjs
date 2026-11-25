@@ -170,13 +170,15 @@ async function extractMeshes(viewerUrl) {
       try { await v.waitForIdle(); } catch {}
       const root = m.getAbsoluteRootNode();
       const ids = [];
-      const walk = (id) => {
+      const ancOf = new Map(); // nodeId -> 祖先 id 链（含 root），用于还原装配层级
+      const walk = (id, anc) => {
         ids.push(id);
+        ancOf.set(id, anc);
         let kids = [];
         try { kids = m.getNodeChildren(id) || []; } catch {}
-        for (const c of kids) walk(c);
+        for (const c of kids) walk(c, anc.concat([id]));
       };
-      walk(root);
+      walk(root, []);
       const b64 = (f32) => {
         const u8 = new Uint8Array(f32.buffer, f32.byteOffset, f32.byteLength);
         let s = "";
@@ -193,13 +195,28 @@ async function extractMeshes(viewerUrl) {
         let md = null;
         try { md = await m.getNodeMeshData(id); } catch {}
         if (!md || !md.faces || !md.faces.elementCount) continue;
-        let name = String(id);
-        try { name = m.getNodeName(id) || String(id); } catch {}
+        const nameOf = (nid) => {
+          try { return m.getNodeName(nid) || `节点${nid}`; } catch { return `节点${nid}`; }
+        };
+        let name = nameOf(id);
         let nm = null;
         try {
           const x = await m.getNodeNetMatrix(id);
           if (x && x.m) nm = Array.from(x.m);
         } catch {}
+        // 节点颜色（懒石上零件有各自的着色）：0-255 RGB
+        let color = null;
+        try {
+          const c = await m.getNodeColor(id);
+          if (c) color = [c.r, c.g, c.b];
+        } catch {}
+        if (!color) {
+          try {
+            const c = await m.getNodeEffectiveFaceColor(id);
+            if (c) color = [c.r, c.g, c.b];
+          } catch {}
+        }
+        const anc = ancOf.get(id) || [];
         const flat = [];
         for (let e = 0; e < md.faces.elementCount; e++) {
           const el = md.faces.element(e);
@@ -210,7 +227,7 @@ async function extractMeshes(viewerUrl) {
             flat.push(vtx.position[0], vtx.position[1], vtx.position[2]);
           }
         }
-        bodies.push({ name, nm, pos: b64(Float32Array.from(flat)) });
+        bodies.push({ name, nm, color, pathIds: anc, path: anc.map(nameOf), pos: b64(Float32Array.from(flat)) });
       }
       return { bodies };
     });
@@ -218,7 +235,7 @@ async function extractMeshes(viewerUrl) {
       const u8 = Buffer.from(b.pos, "base64");
       // Buffer 底层可能是大 pool 的一段，slice 出独立对齐的 ArrayBuffer 才能直接给 Float32Array
       const pos = new Float32Array(u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength));
-      return { name: b.name, nm: b.nm, pos };
+      return { name: b.name, nm: b.nm, color: b.color ?? null, pathIds: b.pathIds ?? [], path: b.path ?? [], pos };
     });
   } finally {
     await browser.close().catch(() => {});
@@ -291,7 +308,7 @@ function buildPart(body) {
     const l = Math.hypot(nrm[i], nrm[i + 1], nrm[i + 2]) || 1;
     nrm[i] /= l; nrm[i + 1] /= l; nrm[i + 2] /= l;
   }
-  return { name: body.name, pos, nrm, idx, verts, min, max };
+  return { name: body.name, pos, nrm, idx, verts, min, max, color: body.color, pathIds: body.pathIds, path: body.path };
 }
 
 function glbBuffer(jsonObj, binBuf) {
@@ -318,7 +335,26 @@ function buildGlb(parts) {
   };
   const bins = [];
   let byteOffset = 0;
-  parts.forEach((part, idx) => {
+  // 每个懒石节点颜色一个 material；没颜色的用默认钢色
+  const matIndex = new Map();
+  const matOf = (c) => {
+    if (!c || c.length < 3) return 0;
+    const k = c.join(",");
+    let i = matIndex.get(k);
+    if (i === undefined) {
+      i = json.materials.length;
+      json.materials.push({
+        name: `c${k}`, doubleSided: true,
+        pbrMetallicRoughness: { baseColorFactor: [c[0] / 255, c[1] / 255, c[2] / 255, 1], metallicFactor: 0.12, roughnessFactor: 0.58 },
+      });
+      matIndex.set(k, i);
+    }
+    return i;
+  };
+  // 装配层级：祖先 id 链唯一键（名字可能撞车），分组 node 复用
+  const groupIndex = new Map();
+  const rootChildren = [];
+  parts.forEach((part, meshIdx) => {
     const posBytes = part.pos.length * 4, nrmBytes = part.nrm.length * 4, idxBytes = part.idx.length * 4;
     const push = (buf) => {
       json.bufferViews.push({ buffer: 0, byteOffset, byteLength: buf.length });
@@ -332,10 +368,27 @@ function buildGlb(parts) {
     json.accessors.push({ bufferView: push(Buffer.from(part.nrm.buffer, part.nrm.byteOffset, nrmBytes)), componentType: 5126, count: part.verts, type: "VEC3" });
     const idxAcc = json.accessors.length;
     json.accessors.push({ bufferView: push(Buffer.from(part.idx.buffer, part.idx.byteOffset, idxBytes)), componentType: 5125, count: part.idx.length, type: "SCALAR" });
-    json.meshes.push({ name: part.name, primitives: [{ attributes: { POSITION: posAcc, NORMAL: nrmAcc }, indices: idxAcc, material: 0 }] });
-    json.nodes.push({ mesh: idx, name: part.name });
-    json.scenes[0].nodes.push(idx);
+    json.meshes.push({ name: part.name, primitives: [{ attributes: { POSITION: posAcc, NORMAL: nrmAcc }, indices: idxAcc, material: matOf(part.color) }] });
+    // 层级：pathIds 链上的每个祖先建/复用一个分组 node
+    let siblings = rootChildren;
+    const pathIds = Array.isArray(part.pathIds) ? part.pathIds : [];
+    const path = Array.isArray(part.path) ? part.path : [];
+    let prefix = "";
+    for (let d = 0; d < pathIds.length; d++) {
+      prefix = prefix ? `${prefix}/${pathIds[d]}` : String(pathIds[d]);
+      let gi = groupIndex.get(prefix);
+      if (gi === undefined) {
+        gi = json.nodes.length;
+        json.nodes.push({ name: path[d] || `组${pathIds[d]}`, children: [] });
+        groupIndex.set(prefix, gi);
+        siblings.push(gi);
+      }
+      siblings = json.nodes[gi].children;
+    }
+    siblings.push(json.nodes.length);
+    json.nodes.push({ mesh: meshIdx, name: part.name });
   });
+  json.scenes[0].nodes = rootChildren;
   const binBuf = Buffer.concat(bins);
   json.buffers.push({ byteLength: binBuf.length });
   return glbBuffer(json, binBuf);
