@@ -558,12 +558,23 @@ class StairEnv:
                 self.model.body_mass[lower_body] += .13*(self.lower_length-old_lower)/.22
                 foot = self.model.geom(f'foot{leg_index}').id
                 if foot_length is not None:
-                    fl = float(np.clip(foot_length, .02, .09))
+                    fl = float(np.clip(foot_length, .02, .12))
                     prev_fl = getattr(self, '_foot_half', .027)
                     self.model.geom_size[foot, 0] = fl
+                    # Width tracks length but stays narrow enough that
+                    # neighbouring feet never collide.
+                    self.model.geom_size[foot, 1] = min(.04, .021*fl/.027)
                     self.model.geom_pos[foot] = (.36*self.lower_length*hs + (fl-.027),
                                                  0., -.93*self.lower_length-.006)
                     self.model.body_mass[lower_body] += .02*(fl-prev_fl)/.027
+                    # Keep the claw lip at the plate's leading edge: with a
+                    # long plate it would otherwise poke ~2 cm past the sole
+                    # and catch risers during the swing.
+                    toe_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM,
+                                               f'toe{leg_index}')
+                    if toe_id >= 0:
+                        self.model.geom_pos[toe_id] = (self.model.geom_pos[foot, 0]+fl-.012,
+                                                       0., self.model.geom_pos[foot, 2]+.006)
                     self._foot_half = fl
                 else:
                     self.model.geom_pos[foot] = (.36*self.lower_length*hs, 0.,

@@ -178,7 +178,7 @@ def train(args):
         # Counterweight may only move rearward: a forward-shifted CoM tips the
         # quad over its front feet the instant a front leg swings. CEM kept
         # maxing the forward bound to make the nose-dive lunge score better.
-        high = np.concatenate((STAGE_HIGH, [.14, .34, .08, .09, .0, 0., 0.]))
+        high = np.concatenate((STAGE_HIGH, [.14, .34, .08, .12, .0, 0., 0.]))
         sigma = np.concatenate((STAGE_SCALE*.65,
                                 [.015, .03, .015, .02, .075, 0., 0.]))*args.sigma_scale
     else:
