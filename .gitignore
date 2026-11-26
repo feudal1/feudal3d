@@ -15,3 +15,5 @@ scripts/test-motor-hit/out/
 android/keystore.properties
 android/*.keystore
 android/default-server.txt
+
+Temp/
