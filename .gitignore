@@ -9,6 +9,7 @@ __pycache__/
 *.py[cod]
 simulation/hexapod/runs/
 simulation/hexapod/*.mp4
+scripts/test-motor-hit/out/
 
 # APK 签名（本机私有，勿入库；丢了无法覆盖安装）
 android/keystore.properties
