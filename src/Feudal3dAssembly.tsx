@@ -36,7 +36,7 @@ import { feudal3dPartWindowUrl, getInstanceId, openAnotherFeudal3dWindow } from 
 import { sharedClipboardOverflowItems, sharedDevinChatOverflowItem, sharedMeasureOverflowItem, sharedPurchasedOverflowItem, sharedRecentOverflowItem, sharedRefSitesOverflowItem, sharedLazyBrowserOverflowItem, sharedRevealFolderOverflowItem, sharedShotOverflowItem, sharedSketchTo3dOverflowItem, sharedViewOverflowItems, sharedWindowOverflowItems } from "./feudal3dSharedMenu";
 import {cardStyle,hintChipStyle,miniBtnStyle,miniDangerBtnStyle,miniPrimaryBtnStyle,msgStyle,treeItemNameStyle,treeItemSelectedStyle,treeItemStyle,treeItemTypeStyle,treeListStyle,treePanelStyle,treeTabBtnStyle,treeTabRowStyle} from "./feudal3dPanelStyles";
 import { claimFeudal3dGamepad, FEUDAL3D_GAMEPAD_HINT, Feudal3dGamepadCrosshair, Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, feudal3dAimClient, feudal3dAimNdc, feudal3dGamepadTyping, handleFeudal3dGamepadMenu, readFeudal3dGamepad, registerFeudal3dGamepadBack, registerFeudal3dGamepadMenu, stepFeudal3dPointer, type Feudal3dGamepadMenuAction } from "./feudal3dGamepad";
-import { assemblyAxisProbe, hingeAxisMoves, rigidDeltaMoves, solvePlanarHinges, type AssemblyAxisChannel } from "./feudal3dHinge";
+import { assemblyAxisProbe, hingeAxisMoves, hingePinAxis, rigidDeltaMoves, solvePlanarHinges, type AssemblyAxisChannel } from "./feudal3dHinge";
 import { applyMotorAngle, defaultMotorAxis, motorAxisVector, motorChainDepth, type AssemblyMotor, type MotorAxis } from "./feudal3dMotor";
 import { aabbSizeMm, buildStl, download3mf, downloadStl, fileStem3mf, formatAabbMm, meshFromGeometry, type Mesh3mf } from "./feudal3d3mf";
 import { parseStepFile } from "./stepLoader";
@@ -3433,6 +3433,19 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const [motorCollide, setMotorCollide] = useState(true);
   const motorPhysLimits = useRef(new Map<string, TravelRangeResult>());
   const motorRangeReq = useRef(0);
+  /** 运行中的实时碰撞：撞上的零件对 + 当时各电机角度；null = 没撞 */
+  const [motorHit, setMotorHit] = useState<{ pairs: { a: string; b: string; text: string; volumeMm3: number }[]; angles: string } | null>(null);
+  /** 这次运行里被「忽略这一对」放行的零件对（两个 id 升序拼起来） */
+  const motorIgnoredPairs = useRef(new Set<string>());
+  const motorHitReq = useRef(0);
+  const motorHitBusy = useRef(false);
+  /** 最近一个确认没碰撞的位姿（连同当时的电机偏移/方向），撞上时退回这里 */
+  const motorLastClear = useRef<{ components: Component[]; offsets: Map<string, number>; directions: Map<string, number> } | null>(null);
+  /** 电机仿真算出的最新位姿，实时碰撞检查拿它去求交 */
+  const motorSimRef = useRef<AssemblySnapshot | null>(null);
+  /** 各零件的局部包围盒：零件自身不变，算一次就够，场景重建时清 */
+  const localBoxCache = useRef(new Map<string, THREE.Box3>());
+  useEffect(() => { localBoxCache.current.clear(); motorSimRef.current = null; }, [root]);
   /** 仿真中每个旋转变量自提交角度起累计的偏移（度）；每帧从真值快照重算目标角，不累积误差 */
   const motorOffsets = useRef(new Map<string, number>());
   const motorDirections = useRef(new Map<string, number>());
@@ -4097,6 +4110,9 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     const rules = truth.interferenceRules ?? [];
     const ruled = (a: string, b: string) => rules.some(r => (r.componentA === a && r.componentB === b) || (r.componentA === b && r.componentB === a));
     const results = await Promise.all(truth.motors.map(async m => {
+      // 铰链连杆（四杆）整体连动：单独转这一个零件、把别的杆当死物去扫，量出来的是「销钉一转就撞连杆」的假行程。
+      // 这类电机不预扫，碰撞交给运行中的实时检查。
+      if (hingePinAxis(truth, m.componentId)) return [m.id, undefined] as const;
       const comp = actives.find(c => c.id === m.componentId);
       const movingIds = new Set([m.componentId, ...(m.componentIds ?? [])]);
       // 随动件各按自身 transformSI 放世界系（各件局部系不同，不能共用 baseMatrix）；
@@ -4129,7 +4145,13 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       const contact = [result.minContact, result.maxContact].filter(Boolean).join("/");
       notes.push(`「${m?.name}」${result.minDeg.toFixed(0)}°~${result.maxDeg.toFixed(0)}°${contact ? `（撞到 ${contact}）` : ""}`);
     }
-    setMessage(notes.length ? `碰撞行程实测：${notes.join("，")}` : "碰撞检测已开，但没有可测量的闭合实体，电机自由转");
+    const linked = truth.motors.filter(m => hingePinAxis(truth, m.componentId)).length;
+    const parts = [
+      ...(notes.length ? [`碰撞行程实测：${notes.join("，")}`] : []),
+      ...(linked ? [`${linked} 个电机带的是铰链连杆机构：不预扫行程，运行中实时查碰撞`] : []),
+      ...(!notes.length && !linked ? ["碰撞检测已开，但没有可测量的闭合实体，电机自由转"] : []),
+    ];
+    setMessage(parts.join("；"));
   }
   /** 动作栏/零件栏共用：选中件对应的电机——主件直选或主件落在选中子装配里；
    *  选中的是没主机的叶子件时，取包含它的最小运动组（最近驱动源，如脚掌→膝）。 */
@@ -4165,19 +4187,27 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     setMotorRuns(ids ?? (snapshotRef.current?.motors ?? []).map(m => m.id));
     motorPlayingRef.current = true;
     setMotorPlaying(true);
+    motorIgnoredPairs.current.clear();
+    setMotorHit(null);
+    motorHitReq.current++;
+    motorLastClear.current = null;
+    motorSimRef.current = null;
     if (motorCollide) void measureMotorRanges();
-    setMessage("电机仿真运行中：各旋转变量按设定速度自转，停止后零件回到原姿态");
+    setMessage(`电机仿真运行中：各旋转变量按设定速度自转，停止后零件回到原姿态${motorCollide ? "；撞上别的零件会退回碰撞前并提示" : ""}`);
   }
   /** 暂停：停在当前位姿（不清角度/场景变换），继续接着转，停止才回原姿态 */
+  /** 当前在动的电机及其角度，如「曲柄转速」127° */
+  function motorAngleText() {
+    return (snapshotRef.current?.motors ?? []).filter(m => motorRunRef.current.has(m.id))
+      .map(m => `「${m.name}」${(m.angleDeg + (motorOffsets.current.get(m.id) ?? 0)).toFixed(0)}°`).join("，");
+  }
   function pauseMotorSim() {
     if (!motorPlayingRef.current) return;
     motorPlayingRef.current = false;
     setMotorPlaying(false);
     motorPausedRef.current = true;
     setMotorPaused(true);
-    const truth = snapshotRef.current;
-    const angles = (truth?.motors ?? []).filter(m => motorRunRef.current.has(m.id))
-      .map(m => `「${m.name}」${(m.angleDeg + (motorOffsets.current.get(m.id) ?? 0)).toFixed(0)}°`).join("，");
+    const angles = motorAngleText();
     setMessage(`仿真已暂停${angles ? `：${angles}` : ""}——「继续」接着转，「停止」回原姿态`);
   }
   function resumeMotorSim() {
@@ -4197,6 +4227,9 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     motorOffsets.current.clear();
     motorDirections.current.clear();
     motorStalled.current.clear();
+    motorHitReq.current++;
+    setMotorHit(null);
+    motorSimRef.current = null;
     setMotorRuns([]);
     const cur = snapshotRef.current;
     if (cur) syncExistingSceneTransforms(cur);
@@ -4247,8 +4280,103 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       sim = { ...applied.snapshot, motors: (applied.snapshot.motors ?? []).map(x => x.id === m.id ? applied.motor : x) };
     }
     if (sim !== truth) syncExistingSceneTransforms(sim);
+    motorSimRef.current = sim;
+    scheduleMotorHitCheck();
   }
   motorTickRef.current = motorTick;
+  const pairKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+  /** 零件的局部包围盒（缓存）；没有可检查的实体返回 null */
+  function componentLocalBox(comp: Component): THREE.Box3 | null {
+    let box = localBoxCache.current.get(comp.id);
+    if (!box) {
+      box = new THREE.Box3();
+      const v = new THREE.Vector3();
+      for (const mesh of componentLocalMeshes(comp))
+        for (let i = 0; i < mesh.positions.length; i += 3) { v.set(mesh.positions[i], mesh.positions[i + 1], mesh.positions[i + 2]); box.expandByPoint(v); }
+      if (box.isEmpty()) return null;
+      localBoxCache.current.set(comp.id, box);
+    }
+    return box.clone();
+  }
+  /**
+   * 运行中的实时碰撞检查：把当前位姿送去后台 Worker 求交。一次只跑一件，回来接着排下一件；
+   * 先用包围盒筛出「可能相交、且至少一件在动」的零件对，大装配不至于把全部网格发去后台。
+   * 撞上了：退回最近一个确认没碰撞的位姿、暂停、把相撞的零件选中最上方弹提示条（回弹 / 忽略这一对 / 复位）。
+   */
+  function scheduleMotorHitCheck() {
+    if (!motorCollide || motorHitBusy.current || !motorPlayingRef.current) return;
+    const sim = motorSimRef.current, truth = snapshotRef.current;
+    if (!sim || !truth?.motors?.length) return;
+    const runIds = motorRunRef.current;
+    const moving = new Set(truth.motors.filter(m => !runIds.size || runIds.has(m.id)).flatMap(m => [m.componentId, ...(m.componentIds ?? [])]));
+    if (!moving.size) return;
+    const rules = truth.interferenceRules ?? [];
+    const excused = (a: string, b: string) => motorIgnoredPairs.current.has(pairKey(a, b))
+      || rules.some(r => (r.componentA === a && r.componentB === b) || (r.componentA === b && r.componentB === a));
+    const comps = sim.components.filter(c => !c.assembly && !c.suppressed && !hidden.has(c.id));
+    const boxes = new Map<string, THREE.Box3>();
+    for (const c of comps) { const local = componentLocalBox(c); if (local) boxes.set(c.id, local.applyMatrix4(worldMatrix(c.transformSI))); }
+    const involved = new Set<string>();
+    for (let i = 0; i < comps.length; i++) for (let j = i + 1; j < comps.length; j++) {
+      const a = comps[i], b = comps[j];
+      if ((!moving.has(a.id) && !moving.has(b.id)) || excused(a.id, b.id)) continue;
+      const ba = boxes.get(a.id), bb = boxes.get(b.id);
+      if (ba && bb && ba.intersectsBox(bb)) { involved.add(a.id); involved.add(b.id); }
+    }
+    if (!involved.size) { rememberClearPose(sim); return; }
+    const meshes: InterferenceMesh[] = [];
+    for (const c of comps) {
+      if (!involved.has(c.id)) continue;
+      componentLocalMeshes(c).forEach((mesh, bodyIndex) => meshes.push({ componentId: c.id, componentName: c.name, bodyIndex, positions: mesh.positions, indices: mesh.indices, matrix: worldMatrix(c.transformSI).elements.slice(), source: "native" }));
+    }
+    const requestId = motorHitReq.current;
+    motorHitBusy.current = true;
+    solidClient.current.checkInterferences(meshes).then(result => {
+      motorHitBusy.current = false;
+      if (requestId !== motorHitReq.current) return; // 已经停止或重新开跑，这个结果作废
+      const names = new Map(sim.components.map(c => [c.id, c.name]));
+      const pairs = result.pairs.filter(pair => !excused(pair.componentA, pair.componentB))
+        .map(pair => ({ a: pair.componentA, b: pair.componentB, volumeMm3: pair.volumeMm3, text: `「${names.get(pair.componentA) ?? pair.componentA}」撞上「${names.get(pair.componentB) ?? pair.componentB}」` }));
+      if (!pairs.length) { rememberClearPose(sim); scheduleMotorHitCheck(); return; }
+      const back = motorLastClear.current;
+      if (back) {
+        motorOffsets.current = new Map(back.offsets);
+        motorDirections.current = new Map(back.directions);
+        syncExistingSceneTransforms({ ...truth, components: back.components });
+        motorSimRef.current = { ...truth, components: back.components };
+      }
+      motorPlayingRef.current = false;
+      setMotorPlaying(false);
+      motorPausedRef.current = true;
+      setMotorPaused(true);
+      setSelected(""); setMultiSelectedIds(new Set(pairs.flatMap(pair => [pair.a, pair.b])));
+      const angles = motorAngleText();
+      const text = pairs.map(pair => pair.text).join("；");
+      const how = back ? "已退回碰撞前并暂停" : "起始位置就有干涉，已暂停";
+      setMotorHit({ pairs, angles });
+      setMessage(`碰撞：${text}${angles ? `（${angles}）` : ""}——${how}`);
+    }).catch(() => { motorHitBusy.current = false; });
+  }
+  function rememberClearPose(sim: AssemblySnapshot) {
+    motorLastClear.current = { components: sim.components.map(c => ({ ...c })), offsets: new Map(motorOffsets.current), directions: new Map(motorDirections.current) };
+  }
+  /** 碰撞提示条：回弹——整个仿真倒着转，从碰撞点退回去 */
+  function bounceMotorHit() {
+    for (const m of snapshotRef.current?.motors ?? []) motorDirections.current.set(m.id, -(motorDirections.current.get(m.id) ?? 1));
+    setMotorHit(null); setMultiSelectedIds(new Set());
+    resumeMotorSim();
+  }
+  /** 碰撞提示条：忽略这一对——这次运行里不再查它，接着转 */
+  function ignoreMotorHit() {
+    if (motorHit) for (const pair of motorHit.pairs) motorIgnoredPairs.current.add(pairKey(pair.a, pair.b));
+    setMotorHit(null); setMultiSelectedIds(new Set());
+    resumeMotorSim();
+  }
+  /** 碰撞提示条：复位——停止仿真，零件回原姿态 */
+  function dismissMotorHit() {
+    setMotorHit(null); setMultiSelectedIds(new Set());
+    stopMotorSim();
+  }
   /** 进入/退出测量（K 键与菜单共用） */
   function toggleMeasurePlanes() {
     if (measurePlanes) { setMeasurePlanes(false); setMeasureItems([]); setMessage("已退出测量"); }
@@ -5884,6 +6012,17 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       <MotorSimRunner tickRef={motorTickRef} />
       {sectionOpen && sectionPlanes.length ? <SectionCut planes={sectionPlanes} /> : null}
     </Canvas>
+    {/* 碰撞提示条：仿真运行中查到零件相撞，退回碰撞前并暂停，等人选 */}
+
+    {motorHit && <div role="alert" data-testid="motor-hit" style={{ position: "absolute", left: "50%", bottom: 64, transform: "translateX(-50%)", display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderRadius: 10, background: "rgba(185,28,28,.96)", color: "#fff", boxShadow: "0 6px 20px rgba(15,23,42,.35)", zIndex: 41, maxWidth: "92%", fontSize: 13, lineHeight: 1.45 }}>
+      <span style={{ fontSize: 20, lineHeight: 1 }}>⚠</span>
+      <span style={{ maxWidth: 660 }}>
+        <b>碰撞</b>：{motorHit.pairs.map(pair => pair.text).join("；")}{motorHit.angles ? `（${motorHit.angles}）` : ""}。已暂停，相撞的零件已选中。
+      </span>
+      <button type="button" style={{ ...compactBtn, fontWeight: 700 }} title="整个仿真倒着转，从碰撞点退回去" onClick={bounceMotorHit}>回弹</button>
+      <button type="button" style={compactBtn} title="这次运行里不再检查这一对，接着转" onClick={ignoreMotorHit}>忽略这一对</button>
+      <button type="button" style={compactBtn} title="停止仿真，零件回原姿态" onClick={dismissMotorHit}>复位</button>
+    </div>}
     {/* 动作栏：点零件才出它的动作（主件/随动件或同属一个子装配即匹配）；没选中整条不显示，播放中例外保留停止 */}
     {(() => {
       const motors = snapshot?.motors ?? [];
@@ -5895,7 +6034,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
         {!visible.length ? <span style={{ fontSize: 11, color: "#94a3b8", whiteSpace: "nowrap" }}>该零件没有动作</span>
           : visible.map(m => {
             const on = motorPlaying && motorRunSet.has(m.id);
-            return <button key={m.id} type="button" title={`播放「${m.name}」${m.axisVecSI ? "（自定义转轴）" : ""}；碰撞检测${motorCollide ? "开，到实测限位回摆" : "关"}`} style={{ ...compactBtn, whiteSpace: "nowrap", ...(on ? { background: "#dbeafe", borderColor: "#60a5fa", color: "#1d4ed8" } : {}) }} onClick={() => toggleMotorRun(m)}>{on ? "■ " : "▶ "}{m.name}</button>;
+            return <button key={m.id} type="button" title={`播放「${m.name}」${m.axisVecSI ? "（自定义转轴）" : ""}；碰撞检测${motorCollide ? "开，撞上会退回并提示" : "关"}`} style={{ ...compactBtn, whiteSpace: "nowrap", ...(on ? { background: "#dbeafe", borderColor: "#60a5fa", color: "#1d4ed8" } : {}) }} onClick={() => toggleMotorRun(m)}>{on ? "■ " : "▶ "}{m.name}</button>;
           })}
         {motorPlaying ? <>
             <button type="button" style={compactBtn} onClick={() => pauseMotorSim()}>暂停</button>
