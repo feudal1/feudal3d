@@ -2,13 +2,17 @@
 
 stdin/stdout JSONL protocol, one request per line:
   {"op":"reset","session":"s","terrain":[{min,max}...],"start":[x,y,z]} -> state
-  {"op":"step","session":"s","seconds":0.1,"targets":[12 rad]}          -> state
+  {"op":"step","session":"s","seconds":0.1,"targets":[12 rad],
+   "walk":[vFwd,vLat,yawRate]}                                       -> state
   {"op":"close","session":"s"}                                          -> closed
 
-Unlike locomotion.py there is no gait controller: the browser sends raw
-per-joint radian targets (leg order = robot-quad.json legs x jointOrder).
-Targets are rate-limited, command-delayed and clipped to joint limits,
-then driven by the same torque-limited PD law as the hexapod bridge.
+Two control modes per step:
+- "walk" non-zero -> crawl gait (ported from locomotion.py): body-frame
+  velocity command; legs step one at a time in `gait.order`, swing feet use
+  a C2 endpoint profile, footholds follow a smoothed world reference frame.
+- otherwise -> raw per-joint radian targets (leg order = robot-quad.json
+  legs x jointOrder), rate-limited, command-delayed and clipped to limits.
+Both drive the same torque-limited PD law as the hexapod bridge.
 """
 from __future__ import annotations
 import json
@@ -21,7 +25,7 @@ from pathlib import Path
 import mujoco as mj
 import numpy as np
 
-from locomotion import xml_model, model_hash
+from locomotion import xml_model, model_hash, ik, fk, rz
 
 ROOT = Path(__file__).resolve().parent
 CONTROLLER_REVISION = 'quad-direct-v1'
@@ -59,6 +63,41 @@ class QuadSim:
         self.control_time = 0.
         self.fallen = False
         self.contact_forces = np.zeros(n)
+        # ---- 爬行步态（从 locomotion.py Simulation 移植，n 条腿通用） ----
+        g = {'heightM': self.robot['body']['heightM'], 'spread': 1., 'periodS': 1.1,
+             'duty': .75, 'liftM': .045, 'speedMps': .12, 'yawRps': .6,
+             'order': [2, 0, 3, 1][:n] if n <= 4 else list(range(n))}
+        self.gait = {**g, **self.robot.get('gait', {})}
+        self.home = np.array([fk(self.robot, i, [0, 0, 0]) for i in range(n)])
+        self.home[:, :2] *= self.gait['spread']
+        self.home[:, 2] = -self.gait['heightM'] + self.robot['links']['footRadiusM']
+        self.feet = self.data.geom_xpos[self.foot_ids].copy()
+        self.starts = self.feet.copy()
+        self.ftargets = self.feet.copy()
+        self.swing = np.zeros(n, dtype=bool)
+        self.command = np.zeros(3)
+        self.velocity = np.zeros(3)
+        self.reference = self.data.qpos[:3].copy()
+        self.reference_yaw = 0.
+        self.walk_time = 0.
+        # 地形盒（悬空踏板薄板也在内）：摆腿落点高度直接探测盒顶
+        self.terrain_boxes = [(np.asarray(b['min'], float), np.asarray(b['max'], float))
+                              for b in terrain]
+
+    def ground_z(self, x, y):
+        top = 0.
+        for lo, hi in self.terrain_boxes:
+            if lo[0] - 1e-6 <= x <= hi[0] + 1e-6 and lo[1] - 1e-6 <= y <= hi[1] + 1e-6:
+                top = max(top, hi[2])
+        return top
+
+    def body_yaw(self):
+        w, x, y, z = self.data.qpos[3:7]
+        return math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+
+    def gait_active(self):
+        return (np.linalg.norm(self.command[:2]) > 1e-6 or abs(self.command[2]) > 1e-6
+                or np.linalg.norm(self.velocity) > 1e-4 or self.swing.any())
 
     def contacts(self):
         forces = np.zeros(self.leg_count)
@@ -79,13 +118,68 @@ class QuadSim:
     def control(self):
         a = self.robot['actuators']
         period = 1 / a['controlHz']
-        rate = np.tile(a['maxSpeedRadS'], self.leg_count) * period
+        n = self.leg_count
+        rate = np.tile(a['maxSpeedRadS'], n) * period
+        if self.gait_active():
+            # ---- 爬行步态：速度平滑 → 参考系推进 → 逐腿摆动/支撑 → IK 出关节目标 ----
+            self.velocity += np.clip(self.command - self.velocity,
+                                     [-.08 * period] * 2 + [-.5 * period],
+                                     [.08 * period] * 2 + [.5 * period])
+            if self.fallen:
+                self.velocity[:] = 0
+            moving = np.linalg.norm(self.velocity[:2]) > 1e-4 or abs(self.velocity[2]) > 1e-4
+            if moving or self.swing.any():
+                self.walk_time += period
+            self.reference[:2] += self.velocity[:2] * period
+            error = self.reference[:2] - self.data.qpos[:2]
+            norm = np.linalg.norm(error)
+            if norm > .025:
+                self.reference[:2] = self.data.qpos[:2] + error * .025 / norm
+            self.reference_yaw += self.velocity[2] * period
+            stance = [i for i in range(n) if not self.swing[i]]
+            if stance:
+                self.reference[2] = (float(np.median(self.feet[stance, 2]))
+                                     - self.robot['links']['footRadiusM'] + self.gait['heightM'])
+            rotation = rz(self.reference_yaw)
+            for i in range(n):
+                slot = self.gait['order'].index(i)
+                phase = (self.walk_time / self.gait['periodS'] - slot / n) % 1
+                swing_now = phase >= self.gait['duty'] and (moving or self.swing[i])
+                if swing_now and not self.swing[i]:
+                    self.starts[i] = self.feet[i]
+                    self.ftargets[i] = self.reference + rotation @ self.home[i]
+                    self.ftargets[i, :2] += self.velocity[:2] * (self.gait['periodS'] * self.gait['duty'] * .5)
+                    self.ftargets[i, 2] = self.ground_z(*self.ftargets[i, :2]) + self.robot['links']['footRadiusM']
+                if swing_now:
+                    u = float(np.clip((phase - self.gait['duty']) / (1 - self.gait['duty']), 0, 1))
+                    blend = u ** 3 * (10 + u * (-15 + 6 * u))
+                    self.feet[i] = self.starts[i] + blend * (self.ftargets[i] - self.starts[i])
+                    self.feet[i, 2] += self.gait['liftM'] * 64 * u ** 3 * (1 - u) ** 3
+                elif self.swing[i]:
+                    self.feet[i] = self.ftargets[i].copy()
+                self.swing[i] = swing_now
+            desired = []
+            for i in range(n):
+                q, _ = ik(self.robot, i, rotation.T @ (self.feet[i] - self.reference))
+                desired.extend(q)
+            self.targets = np.array(desired)
         self.filtered += np.clip(self.targets - self.filtered, -rate, rate)
         self.queue.append((self.time + self.delay, self.filtered.copy()))
         while self.queue and self.queue[0][0] <= self.time + 1e-9:
             _, self.desired = self.queue.popleft()
 
-    def step(self, seconds, targets=None):
+    def step(self, seconds, targets=None, walk=None):
+        if walk is not None:
+            w = np.asarray(walk, dtype=float)
+            if w.shape != (3,) or not np.isfinite(w).all():
+                raise ValueError('finite walk[3] required')
+            # 体坐标指令 → 世界系速度：前进 = 机体 -y 方向
+            vxy = rz(self.body_yaw())[:2, :2] @ np.array([w[1], -w[0]])
+            speed = np.linalg.norm(vxy)
+            if speed > self.gait['speedMps']:
+                vxy *= self.gait['speedMps'] / speed
+            self.command = np.array([vxy[0], vxy[1],
+                                     float(np.clip(w[2], -self.gait['yawRps'], self.gait['yawRps']))])
         if targets is not None:
             t = np.asarray(targets, dtype=float)
             if t.shape != (3 * self.leg_count,) or not np.isfinite(t).all():
@@ -149,7 +243,7 @@ def serve():
                 if sid not in sessions:
                     raise ValueError('simulation session missing; reset required')
                 sim, _ = sessions[sid]
-                result = sim.step(request.get('seconds', .1), request.get('targets'))
+                result = sim.step(request.get('seconds', .1), request.get('targets'), request.get('walk'))
                 sessions[sid] = (sim, time.monotonic())
             print(json.dumps({'id': request.get('id'), 'state': result}), flush=True)
         except Exception as exc:
