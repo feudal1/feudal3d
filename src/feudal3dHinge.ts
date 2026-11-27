@@ -5,9 +5,10 @@ import * as THREE from "three";
 import { matrixToTransformSI, worldMatrix } from "./feudal3dNative";
 
 export const HINGE_MATE_TYPE = "feudal3dHINGE";
+export const SLIDER_MATE_TYPE = "feudal3dSLIDER";
 
 type V = { x: number; y: number };
-type Ent = { componentId: string; parametersSI?: number[]; parametersFrame?: string };
+type Ent = { componentId: string; parametersSI?: number[]; parametersFrame?: string; direction?: number[] };
 type Mate = { type: string; suppressed?: boolean; entities: Ent[] };
 type Comp = { id: string; fixed: boolean; transformSI?: number[] };
 
@@ -25,6 +26,19 @@ type Bar = {
   l2OnC: V; cOn2: V;
 };
 
+type SliderBar = {
+  ground: string;
+  crank: string;
+  coupler: string;
+  slider: string;
+  gOnCrank: V; crankOnG: V;
+  crankOnC: V; cOnCrank: V;
+  cOnS: V; sliderOnC: V;
+  railOrigin: V;
+  railDir: V;
+  sliderOnRail: V;
+};
+
 const sub = (a: V, b: V): V => ({ x: a.x - b.x, y: a.y - b.y });
 const add = (a: V, b: V): V => ({ x: a.x + b.x, y: a.y + b.y });
 const dist = (a: V, b: V) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -35,6 +49,16 @@ function localMm(e: Ent): V | null {
   if (e.parametersFrame !== "local" || !p || p.length < 2) return null;
   if (!Number.isFinite(p[0]) || !Number.isFinite(p[1])) return null;
   return { x: p[0] * 1000, y: p[1] * 1000 };
+}
+
+/** 滑轨配合的地面侧直线：parametersSI 是线上一点，direction 是零件局部 XY 里的方向（无量纲）。 */
+function localLineMm(e: Ent): { origin: V; dir: V } | null {
+  const origin = localMm(e);
+  const d = e.direction;
+  if (!origin || !d || d.length < 2) return null;
+  const len = Math.hypot(d[0], d[1]);
+  if (!Number.isFinite(len) || len < 1e-9) return null;
+  return { origin, dir: { x: d[0] / len, y: d[1] / len } };
 }
 
 type Plane = { n: THREE.Vector3; u: THREE.Vector3; v: THREE.Vector3; origin: THREE.Vector3 };
@@ -58,6 +82,15 @@ function world3(m: THREE.Matrix4, p: V): THREE.Vector3 {
 function to2(plane: Plane, p: THREE.Vector3): V {
   const d = p.clone().sub(plane.origin);
   return { x: d.dot(plane.u), y: d.dot(plane.v) };
+}
+
+/** 零件局部 XY 方向向量 → 机架平面坐标方向。 */
+function direction2(plane: Plane, m: THREE.Matrix4, dir: V): V {
+  const a = to2(plane, world3(m, { x: 0, y: 0 }));
+  const b = to2(plane, world3(m, { x: dir.x, y: dir.y }));
+  const out = sub(b, a);
+  const len = Math.hypot(out.x, out.y);
+  return len < 1e-9 ? { x: 1, y: 0 } : { x: out.x / len, y: out.y / len };
 }
 
 function findFourBar(s: HingeAssembly): Bar | null {
@@ -94,6 +127,54 @@ function findFourBar(s: HingeAssembly): Bar | null {
   };
 }
 
+/** 识别「机架-曲柄-连杆-滑块」：3 条铰链 + 1 条滑轨。滑轨方向取机架局部 XY。 */
+function findSliderCrank(s: HingeAssembly): SliderBar | null {
+  const joints: Joint[] = [];
+  const rails: { ground: string; slider: string; origin: V; dir: V; sliderPt: V }[] = [];
+  for (const m of s.mates) {
+    if (m.suppressed || m.entities.length !== 2) continue;
+    const [e0, e1] = m.entities;
+    if (m.type === HINGE_MATE_TYPE) {
+      const p0 = localMm(e0), p1 = localMm(e1);
+      if (!p0 || !p1 || !e0.componentId || !e1.componentId || e0.componentId === e1.componentId) continue;
+      joints.push({ a: e0.componentId, b: e1.componentId, aPt: p0, bPt: p1 });
+    } else if (m.type === SLIDER_MATE_TYPE) {
+      const rail = localLineMm(e0), pt = localMm(e1);
+      if (rail && pt && e0.componentId && e1.componentId && e0.componentId !== e1.componentId) {
+        rails.push({ ground: e0.componentId, slider: e1.componentId, origin: rail.origin, dir: rail.dir, sliderPt: pt });
+      }
+    }
+  }
+  if (rails.length !== 1 || joints.length !== 3) return null;
+  const rail = rails[0];
+  const ids = [...new Set(joints.flatMap(j => [j.a, j.b]))];
+  if (ids.length !== 4 || !ids.includes(rail.ground) || !ids.includes(rail.slider)) return null;
+  const comps = new Map(s.components.map(c => [c.id, c]));
+  if (ids.some(id => !comps.has(id)) || !comps.get(rail.ground)?.fixed) return null;
+  const touches = (j: Joint, id: string) => j.a === id || j.b === id;
+  const between = (x: string, y: string) => joints.find(j => touches(j, x) && touches(j, y));
+  const crankJoint = joints.find(j => touches(j, rail.ground));
+  if (!crankJoint || touches(crankJoint, rail.slider)) return null;
+  const crank = crankJoint.a === rail.ground ? crankJoint.b : crankJoint.a;
+  const coupler = ids.find(id => id !== rail.ground && id !== rail.slider && id !== crank);
+  if (!coupler) return null;
+  const jA = between(rail.ground, crank), jB = between(crank, coupler), jP = between(coupler, rail.slider);
+  if (!jA || !jB || !jP) return null;
+  const end = (j: Joint, id: string) => j.a === id ? j.aPt : j.bPt;
+  return {
+    ground: rail.ground,
+    crank,
+    coupler,
+    slider: rail.slider,
+    gOnCrank: end(jA, rail.ground), crankOnG: end(jA, crank),
+    crankOnC: end(jB, crank), cOnCrank: end(jB, coupler),
+    cOnS: end(jP, coupler), sliderOnC: end(jP, rail.slider),
+    railOrigin: rail.origin,
+    railDir: rail.dir,
+    sliderOnRail: rail.sliderPt,
+  };
+}
+
 function matrixOf(s: HingeAssembly, id: string): THREE.Matrix4 {
   return worldMatrix(s.components.find(c => c.id === id)?.transformSI);
 }
@@ -111,6 +192,18 @@ function pose(plane: Plane, localA: V, localB: V, worldA: V, worldB: V, current:
   const pin = new THREE.Vector3().setFromMatrixPosition(current).dot(plane.n);
   const wa = plane.origin.clone().addScaledVector(plane.u, worldA.x).addScaledVector(plane.v, worldA.y).addScaledVector(plane.n, pin);
   m.setPosition(wa.sub(la));
+  return m;
+}
+
+/** 滑块只平移不转：保留当前姿态，把零件上的滑轨点送到平面目标。 */
+function poseSliding(plane: Plane, localPoint: V, worldPoint: V, current: THREE.Matrix4): THREE.Matrix4 {
+  const m = current.clone();
+  const x = new THREE.Vector3(m.elements[0], m.elements[1], m.elements[2]);
+  const y = new THREE.Vector3(m.elements[4], m.elements[5], m.elements[6]);
+  const offset = x.multiplyScalar(localPoint.x).addScaledVector(y, localPoint.y);
+  const pin = new THREE.Vector3().setFromMatrixPosition(current).dot(plane.n);
+  const target = plane.origin.clone().addScaledVector(plane.u, worldPoint.x).addScaledVector(plane.v, worldPoint.y).addScaledVector(plane.n, pin);
+  m.setPosition(target.sub(offset));
   return m;
 }
 
@@ -133,7 +226,7 @@ function branchSign(b: V, c: V, d: V): number {
 
 type Asm = { b: V; c: V; j1: V; j2: V; poses: Map<string, THREE.Matrix4> };
 
-function assemble(s: HingeAssembly, bar: Bar, theta: number, branch: number): Asm | null {
+function assemble(s: HingeAssembly, bar: Bar, theta: number, branch: number, preferC?: V, parallelOpen = false): Asm | null {
   const gM = matrixOf(s, bar.ground);
   const plane = planeOf(gM);
   const j1 = to2(plane, world3(gM, bar.gOn1));
@@ -142,14 +235,27 @@ function assemble(s: HingeAssembly, bar: Bar, theta: number, branch: number): As
   const r2 = dist(bar.l2OnG, bar.l2OnC);
   const rc = dist(bar.cOn1, bar.cOn2);
   const b = add(j1, { x: Math.cos(theta) * r1, y: Math.sin(theta) * r1 });
-  const hits = circleHits(b, rc, j2, r2);
-  if (!hits.length) return null;
-  let c = hits[0];
-  if (hits.length > 1) {
-    let best = -Infinity;
-    for (const h of hits) {
-      const score = branchSign(b, h, j2) * (branch || 1);
-      if (score > best) { best = score; c = h; }
+  let c: V;
+  if (parallelOpen && Math.abs(r1 - r2) < 1e-6 && Math.abs(rc - dist(j1, j2)) < 1e-6) {
+    // 平行四边形在共线点两个圆交点重合，靠交点排序必然不稳；开口回路有解析解：连杆始终与机架平行。
+    c = add(b, sub(j2, j1));
+  } else {
+    const hits = circleHits(b, rc, j2, r2);
+    if (!hits.length) return null;
+    c = hits[0];
+    if (hits.length > 1 && preferC) {
+      // 电机/拖动都是连续输入：两个圆交点里优先取离当前 C 最近的那个。
+      let nearest = Infinity;
+      for (const h of hits) {
+        const score = d2(h, preferC);
+        if (score < nearest) { nearest = score; c = h; }
+      }
+    } else if (hits.length > 1) {
+      let best = -Infinity;
+      for (const h of hits) {
+        const score = branchSign(b, h, j2) * (branch || 1);
+        if (score > best) { best = score; c = h; }
+      }
     }
   }
   const poses = new Map<string, THREE.Matrix4>();
@@ -175,12 +281,142 @@ function drivenLocals(bar: Bar, id: string): { local: V; solved: (asm: Asm) => V
   return [];
 }
 
+type SliderAsm = { a: V; b: V; pin: V; rail: V; poses: Map<string, THREE.Matrix4> };
+type SliderRail2 = { origin: V; dir: V };
+
+function sliderRail2(plane: Plane, groundMatrix: THREE.Matrix4, bar: SliderBar): SliderRail2 {
+  return {
+    origin: to2(plane, world3(groundMatrix, bar.railOrigin)),
+    dir: direction2(plane, groundMatrix, bar.railDir),
+  };
+}
+
+/** 滑块上的铰点相对滑轨约束点的固定偏移（平面坐标）。常规模型两者都是 [0,0]，偏移就是零。 */
+function sliderPinOffset(s: HingeAssembly, plane: Plane, bar: SliderBar): V {
+  const sm = matrixOf(s, bar.slider);
+  const rail = to2(plane, world3(sm, bar.sliderOnRail));
+  const pin = to2(plane, world3(sm, bar.sliderOnC));
+  return sub(pin, rail);
+}
+
+/** 按曲柄角组装曲柄滑块。branch 选直线与连杆圆的前后两个交点，保持当前装配分支。 */
+function assembleSlider(s: HingeAssembly, bar: SliderBar, theta: number, branch: number, offset: V): SliderAsm | null {
+  const gM = matrixOf(s, bar.ground);
+  const plane = planeOf(gM);
+  const rail = sliderRail2(plane, gM, bar);
+  const a = to2(plane, world3(gM, bar.gOnCrank));
+  const r = dist(bar.crankOnG, bar.crankOnC);
+  const rod = dist(bar.cOnCrank, bar.cOnS);
+  const b = add(a, { x: Math.cos(theta) * r, y: Math.sin(theta) * r });
+  // pin = railPoint + offset；把圆心平移到滑轨约束点的等价中心后再求线圆交点。
+  const center = sub(b, offset);
+  const rel = sub(center, rail.origin);
+  const along = rel.x * rail.dir.x + rel.y * rail.dir.y;
+  const perp = { x: rel.x - rail.dir.x * along, y: rel.y - rail.dir.y * along };
+  const h2 = rod * rod - (perp.x * perp.x + perp.y * perp.y);
+  if (h2 < -0.05) return null;
+  const h = Math.sqrt(Math.max(0, h2));
+  const side = branch >= 0 ? 1 : -1;
+  const t = along + side * h;
+  const railPoint = add(rail.origin, { x: rail.dir.x * t, y: rail.dir.y * t });
+  const pin = add(railPoint, offset);
+  const poses = new Map<string, THREE.Matrix4>();
+  poses.set(bar.crank, pose(plane, bar.crankOnG, bar.crankOnC, a, b, matrixOf(s, bar.crank)));
+  poses.set(bar.coupler, pose(plane, bar.cOnCrank, bar.cOnS, b, pin, matrixOf(s, bar.coupler)));
+  poses.set(bar.slider, poseSliding(plane, bar.sliderOnRail, railPoint, matrixOf(s, bar.slider)));
+  return { a, b, pin, rail: railPoint, poses };
+}
+
+function sliderBranch(s: HingeAssembly, plane: Plane, bar: SliderBar, offset: V): number {
+  const gM = matrixOf(s, bar.ground);
+  const rail = sliderRail2(plane, gM, bar);
+  const crankM = matrixOf(s, bar.crank);
+  const sliderM = matrixOf(s, bar.slider);
+  const b = to2(plane, world3(crankM, bar.crankOnC));
+  const pm = to2(plane, world3(sliderM, bar.sliderOnRail));
+  const center = sub(b, offset);
+  const rel = sub(center, rail.origin);
+  const along = rel.x * rail.dir.x + rel.y * rail.dir.y;
+  const projection = add(rail.origin, { x: rail.dir.x * along, y: rail.dir.y * along });
+  const delta = sub(pm, projection);
+  const side = delta.x * rail.dir.x + delta.y * rail.dir.y;
+  return side >= 0 ? 1 : -1;
+}
+
+function drivenSliderLocals(bar: SliderBar, id: string): { local: V; solved: (asm: SliderAsm) => V }[] {
+  if (id === bar.crank) return [
+    { local: bar.crankOnG, solved: asm => asm.a },
+    { local: bar.crankOnC, solved: asm => asm.b },
+  ];
+  if (id === bar.coupler) return [
+    { local: bar.cOnCrank, solved: asm => asm.b },
+    { local: bar.cOnS, solved: asm => asm.pin },
+  ];
+  if (id === bar.slider) return [
+    { local: bar.sliderOnRail, solved: asm => asm.rail },
+    { local: bar.sliderOnC, solved: asm => asm.pin },
+  ];
+  return [];
+}
+
+/** 曲柄滑块版本的同一个投影求解：驱动件增量 → 曲柄角，滑块铰点留在导轨直线上。 */
+function solveSliderCrank<T extends HingeAssembly>(s: T, drivenId: string, delta: THREE.Matrix4): { snapshot: T; drivenDelta: THREE.Matrix4 } | null {
+  const bar = findSliderCrank(s);
+  if (!bar || (drivenId !== bar.crank && drivenId !== bar.coupler && drivenId !== bar.slider)) return null;
+  const locals = drivenSliderLocals(bar, drivenId);
+  const gM = matrixOf(s, bar.ground);
+  const plane = planeOf(gM);
+  const a = to2(plane, world3(gM, bar.gOnCrank));
+  const curB = to2(plane, world3(matrixOf(s, bar.crank), bar.crankOnC));
+  const theta0 = Math.atan2(curB.y - a.y, curB.x - a.x);
+  const offset = sliderPinOffset(s, plane, bar);
+  const branch = sliderBranch(s, plane, bar, offset);
+  const requested = delta.clone().multiply(matrixOf(s, drivenId));
+  const want = locals.map(slot => to2(plane, world3(requested, slot.local)));
+  const cost = (theta: number) => {
+    const asm = assembleSlider(s, bar, theta, branch, offset);
+    if (!asm) return Infinity;
+    let e = 0;
+    for (let i = 0; i < locals.length; i++) e += d2(want[i], locals[i].solved(asm));
+    return e;
+  };
+  let best = theta0, bestCost = cost(theta0);
+  const currentCost = bestCost;
+  for (let i = 0; i < 180; i++) {
+    const theta = theta0 + (i / 180) * Math.PI * 2;
+    const c = cost(theta);
+    if (c < bestCost) { bestCost = c; best = theta; }
+  }
+  let step = (2 * Math.PI) / 180;
+  for (let k = 0; k < 14; k++) {
+    step *= 0.5;
+    const left = cost(best - step), right = cost(best + step);
+    if (left < bestCost && left <= right) { best -= step; bestCost = left; }
+    else if (right < bestCost) { best += step; bestCost = right; }
+  }
+  if (!(bestCost < currentCost - 0.0025)) best = theta0;
+  const asm = assembleSlider(s, bar, best, branch, offset);
+  if (!asm) return { snapshot: s, drivenDelta: new THREE.Matrix4() };
+  const before = matrixOf(s, drivenId);
+  const after = asm.poses.get(drivenId) ?? before;
+  const drivenDelta = after.clone().multiply(before.clone().invert());
+  const components = s.components.map(c => {
+    const m = asm.poses.get(c.id);
+    return m ? { ...c, transformSI: matrixToTransformSI(m) } : c;
+  });
+  return { snapshot: { ...s, components }, drivenDelta };
+}
+
 /**
  * 把驱动件上的刚体增量投影到四杆的曲柄转角。
  * 不在这套铰链里的零件返回 null，调用方继续走原来的重合配合。
  * 自由移动开关不放开铰链：销钉必须留在孔里。
  */
 export function solvePlanarHinges<T extends HingeAssembly>(s: T, drivenId: string, delta: THREE.Matrix4): { snapshot: T; drivenDelta: THREE.Matrix4 } | null {
+  return solveFourBarHinges(s, drivenId, delta) ?? solveSliderCrank(s, drivenId, delta);
+}
+
+function solveFourBarHinges<T extends HingeAssembly>(s: T, drivenId: string, delta: THREE.Matrix4): { snapshot: T; drivenDelta: THREE.Matrix4 } | null {
   const bar = findFourBar(s);
   if (!bar || (drivenId !== bar.l1 && drivenId !== bar.l2 && drivenId !== bar.coupler)) return null;
   const locals = drivenLocals(bar, drivenId);
@@ -192,10 +428,18 @@ export function solvePlanarHinges<T extends HingeAssembly>(s: T, drivenId: strin
   const curC = to2(plane, world3(matrixOf(s, bar.coupler), bar.cOn2));
   const theta0 = Math.atan2(curB.y - j1.y, curB.x - j1.x);
   const branch = branchSign(curB, curC, j2);
+  const groundVec = sub(j2, j1);
+  const couplerVec = sub(curC, curB);
+  const groundLen = Math.hypot(groundVec.x, groundVec.y);
+  const couplerLen = Math.hypot(couplerVec.x, couplerVec.y);
+  const parallelOpen = groundLen > 1e-9 && couplerLen > 1e-9
+    && Math.abs(dist(bar.l1OnG, bar.l1OnC) - dist(bar.l2OnG, bar.l2OnC)) < 1e-6
+    && Math.abs(dist(bar.cOn1, bar.cOn2) - groundLen) < 1e-6
+    && ((groundVec.x * couplerVec.x + groundVec.y * couplerVec.y) / (groundLen * couplerLen)) > 0.9;
   const requested = delta.clone().multiply(matrixOf(s, drivenId));
   const want = locals.map(slot => to2(plane, world3(requested, slot.local)));
   const cost = (theta: number) => {
-    const asm = assemble(s, bar, theta, branch);
+    const asm = assemble(s, bar, theta, branch, curC, parallelOpen);
     if (!asm) return Infinity;
     let e = 0;
     for (let i = 0; i < locals.length; i++) e += d2(want[i], locals[i].solved(asm));
@@ -217,7 +461,7 @@ export function solvePlanarHinges<T extends HingeAssembly>(s: T, drivenId: strin
   }
   // 改善不到 0.05mm 就保持当前转角，避免拖动噪声把杆抖开。
   if (!(bestCost < currentCost - 0.0025)) best = theta0;
-  const asm = assemble(s, bar, best, branch);
+  const asm = assemble(s, bar, best, branch, curC, parallelOpen);
   if (!asm) return { snapshot: s, drivenDelta: new THREE.Matrix4() };
   const before = matrixOf(s, drivenId);
   const after = asm.poses.get(drivenId) ?? before;
@@ -258,8 +502,14 @@ export function rigidDeltaMoves(delta: THREE.Matrix4): boolean {
 /** 铰链销轴在世界坐标里的方向。平面铰链的局部点在零件 XY 上，销轴就是机架的局部 Z。 */
 export function hingePinAxis(s: HingeAssembly, drivenId: string): THREE.Vector3 | null {
   const bar = findFourBar(s);
-  if (!bar || (drivenId !== bar.l1 && drivenId !== bar.l2 && drivenId !== bar.coupler)) return null;
-  const m = matrixOf(s, bar.ground);
+  const slider = findSliderCrank(s);
+  const ground = bar && (drivenId === bar.l1 || drivenId === bar.l2 || drivenId === bar.coupler)
+    ? bar.ground
+    : slider && (drivenId === slider.crank || drivenId === slider.coupler || drivenId === slider.slider)
+      ? slider.ground
+      : null;
+  if (!ground) return null;
+  const m = matrixOf(s, ground);
   const axis = new THREE.Vector3(m.elements[8], m.elements[9], m.elements[10]);
   if (axis.lengthSq() < 1e-12) return new THREE.Vector3(0, 0, 1);
   return axis.normalize();
