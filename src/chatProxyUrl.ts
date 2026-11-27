@@ -128,10 +128,15 @@ function nativeGistOrigin(): string {
  */
 export async function fetchChatApi(path: string, init?: RequestInit): Promise<Response> {
   const candidates: string[] = [];
+  const manualTarget = getChatProxyTargetOrigin();
   const primary = getChatProxyOrigin();
-  if (pinnedOrigin) candidates.push(pinnedOrigin);
-  for (const o of [primary, isCapacitorNative() ? TAILNET_ORIGIN : "", nativeGistOrigin()]) {
-    if (o && !candidates.includes(o)) candidates.push(o);
+  if (manualTarget) {
+    candidates.push(manualTarget);
+  } else {
+    if (pinnedOrigin) candidates.push(pinnedOrigin);
+    for (const o of [primary, isCapacitorNative() ? TAILNET_ORIGIN : "", nativeGistOrigin()]) {
+      if (o && !candidates.includes(o)) candidates.push(o);
+    }
   }
   let lastErr: unknown = null;
   for (const origin of candidates) {

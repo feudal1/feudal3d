@@ -1,6 +1,7 @@
 import { fetchChatApi, getChatProxyDefaultOrigin, isCapacitorNative } from "./chatProxyUrl";
 import { notifyDocChanged } from "./docBus";
 import { getElectronApi, getFilePathFromDrag } from "./electronApi";
+import { activeComputerProjectFolder } from "./feudal3dComputerProfiles";
 import { getLocalProject, isLocalOnlyProjectPath, listLocalProjects, putLocalProject } from "./feudal3dLocalStore";
 import { readLegacyLocal, readOwnLocal, removeScopedLocal, writeScopedLocal } from "./instanceScope";
 
@@ -230,8 +231,9 @@ export async function loadFeudal3dProjectPicks(): Promise<Feudal3dProjectPick[]>
   const api = getElectronApi();
   let listedFromRecord = false;
   try {
+    const folder = activeComputerProjectFolder();
     const res = await fetchChatApi(
-      "/api/feudal3d-projects",
+      `/api/feudal3d-projects${folder ? `?dir=${encodeURIComponent(folder)}` : ""}`,
       isCapacitorNative() ? { signal: AbortSignal.timeout(2500) } : undefined,
     );
     const data = (await res.json()) as {
@@ -477,7 +479,7 @@ export async function savePastedFeudal3dProject(project: unknown, name: string, 
     const res = await fetchChatApi("/api/feudal3d-project-save", {
       method: "POST",
       headers: { "Content-Type": "application/json; charset=utf-8" },
-      body: JSON.stringify({ name: stem, document: project, thumbnailDataUrl: thumbDataUrl }),
+      body: JSON.stringify({ name: stem, document: project, thumbnailDataUrl: thumbDataUrl, dir: activeComputerProjectFolder() || undefined }),
       ...(isCapacitorNative() ? { signal: AbortSignal.timeout(4000) } : {}),
     });
     const data = (await res.json()) as { success?: boolean; path?: string; message?: string };

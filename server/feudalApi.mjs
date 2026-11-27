@@ -143,10 +143,29 @@ const FEUDAL3D_SKETCH_LOG_MAX = 200;
 /** SolidWorks 命令桥插件（cad-sw-plugin）本机端口；App/局域网页面经 8794 透传（原 vite 代理同款行为） */
 const SW_COMMAND_BRIDGE_TARGET = "http://127.0.0.1:8789";
 
-function feudal3dProjectDirs() {
+function normalizeFeudal3dProjectDir(raw) {
+  const text = String(raw ?? "").trim();
+  if (!text) return "";
+  const resolved = path.resolve(text);
+  if (!path.isAbsolute(resolved)) return null;
+  return resolved;
+}
+
+function feudal3dProjectDirs(extraDirs = []) {
   const local = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_projects");
-  const dirs = [...FEUDAL3D_PROJECT_DIRS, FEUDAL3D_MODELS_DIR, FEUDAL3D_REPO_EXAMPLES_DIR];
-  if (!dirs.some((dir) => path.resolve(dir).toLowerCase() === path.resolve(local).toLowerCase())) dirs.push(local);
+  const dirs = [];
+  const seen = new Set();
+  const push = (dir) => {
+    const text = String(dir ?? "").trim();
+    if (!text) return;
+    const resolved = path.resolve(text);
+    const key = resolved.toLowerCase();
+    if (!resolved || seen.has(key)) return;
+    seen.add(key);
+    dirs.push(resolved);
+  };
+  for (const dir of extraDirs) push(dir);
+  for (const dir of [...FEUDAL3D_PROJECT_DIRS, FEUDAL3D_MODELS_DIR, FEUDAL3D_REPO_EXAMPLES_DIR, local]) push(dir);
   return dirs;
 }
 
@@ -233,7 +252,7 @@ async function ensureFeudal3dRecentDoc() {
   await writeFeudal3dRecentDoc(seeded);
 }
 
-async function listFeudal3dProjects() {
+async function listFeudal3dProjects(extraDirs = []) {
   await ensureFeudal3dRecentDoc();
   const byKey = new Map();
   const put = (filePath, patch) => {
@@ -253,7 +272,7 @@ async function listFeudal3dProjects() {
     });
   };
   for (const row of await readFeudal3dRecentDoc()) put(row.path, { openedAt: row.openedAt });
-  for (const dir of feudal3dProjectDirs()) {
+  for (const dir of feudal3dProjectDirs(extraDirs)) {
     await collectFeudal3dProjectFiles(dir, async (filePath) => {
       try {
         const st = await fs.stat(filePath);
@@ -1053,9 +1072,29 @@ export async function handleFeudal3dApi(req, res) {
       }
       return true;
     }
+    if (feudal3dPath === "/api/feudal3d-server-info" && req.method === "GET") {
+      json(res, 200, {
+        success: true,
+        name: os.hostname(),
+        dataDir: FEUDAL3D_VIEW_DIR,
+        projectDirs: feudal3dProjectDirs(),
+      });
+      return true;
+    }
     if (feudal3dPath === "/api/feudal3d-projects" && req.method === "GET") {
       try {
-        const projects = await listFeudal3dProjects();
+        const extraDirs = [];
+        const rawDirs = [...feudal3dUrl.searchParams.getAll("dir"), ...feudal3dUrl.searchParams.getAll("folder")].slice(0, 4);
+        for (const raw of rawDirs) {
+          if (!String(raw ?? "").trim()) continue;
+          const dir = normalizeFeudal3dProjectDir(raw);
+          if (dir === null) {
+            json(res, 400, { success: false, message: "dir 须为电脑上的绝对文件夹路径", recordPath: FEUDAL3D_RECENT_JSON, projects: [] });
+            return true;
+          }
+          if (dir) extraDirs.push(dir);
+        }
+        const projects = await listFeudal3dProjects(extraDirs);
         json(res, 200, { success: true, recordPath: FEUDAL3D_RECENT_JSON, projects });
       } catch (err) {
         json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err), recordPath: FEUDAL3D_RECENT_JSON, projects: [] });
@@ -1089,7 +1128,12 @@ export async function handleFeudal3dApi(req, res) {
           return true;
         }
         const stem = feudal3dSafeStem(body?.name || document.name);
-        const dir = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_projects");
+        const requestedDir = normalizeFeudal3dProjectDir(body?.dir ?? body?.folder ?? "");
+        if (requestedDir === null) {
+          json(res, 400, { success: false, message: "dir 须为电脑上的绝对文件夹路径" });
+          return true;
+        }
+        const dir = requestedDir || path.join(FEUDAL3D_VIEW_DIR, "feudal3d_projects");
         await fs.mkdir(dir, { recursive: true });
         let filePath = path.join(dir, `${stem}.f3d.json`);
         for (let n = 2; n < 50; n++) {
