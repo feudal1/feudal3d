@@ -2861,6 +2861,7 @@ export default function Feudal3dPage() {
                             .catch((err) => setClipNote(`打不开项目文件夹：${err instanceof Error ? err.message : String(err)}`));
                         },
                       }),
+                      sharedLazyBrowserOverflowItem({}),
                       ...sharedWindowOverflowItems({
                         windows: listedWindows,
                         selfInstance,
@@ -2916,7 +2917,6 @@ export default function Feudal3dPage() {
                     styles={moreSharedStyles}
                     onDone={() => setTopMoreOpen(false)}
                     items={[
-                      sharedLazyBrowserOverflowItem({}),
                       sharedRefSitesOverflowItem({
                         active: refPanelOpen,
                         activeSiteId: refPanelOpen ? refSiteId : undefined,
