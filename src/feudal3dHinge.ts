@@ -24,6 +24,8 @@ type Bar = {
   gOn2: V; l2OnG: V;
   l1OnC: V; cOn1: V;
   l2OnC: V; cOn2: V;
+  /** 全部有效铰链（含主闭环外的被动滚子、平行副连杆等冗余件），主环解完后用它们把附加件带到位 */
+  joints: Joint[];
 };
 
 type SliderBar = {
@@ -103,7 +105,7 @@ function findFourBar(s: HingeAssembly): Bar | null {
     joints.push({ a: e0.componentId, b: e1.componentId, aPt: p0, bPt: p1 });
   }
   const ids = [...new Set(joints.flatMap(j => [j.a, j.b]))];
-  if (ids.length !== 4 || joints.length !== 4) return null;
+  if (ids.length < 4 || joints.length < 4) return null;
   const comps = new Map(s.components.map(c => [c.id, c]));
   if (ids.some(id => !comps.has(id))) return null;
   const fixed = ids.filter(id => comps.get(id)!.fixed);
@@ -111,20 +113,26 @@ function findFourBar(s: HingeAssembly): Bar | null {
   const ground = fixed[0];
   const touches = (j: Joint, id: string) => j.a === id || j.b === id;
   const between = (x: string, y: string) => joints.find(j => touches(j, x) && touches(j, y));
+  // 在铰链图里找「机架—两根接地杆—连杆—机架」主闭环。铰链数/零件数可以大于 4：
+  // 多出来的滚子、平行副连杆只是挂在主闭环上的被动件，不能因为它们存在就放弃求解。
   const grounded = ids.filter(id => id !== ground && between(ground, id));
-  if (grounded.length !== 2) return null;
-  const coupler = ids.find(id => id !== ground && !grounded.includes(id));
-  if (!coupler || !between(coupler, grounded[0]) || !between(coupler, grounded[1]) || between(coupler, ground)) return null;
-  const [l1, l2] = grounded;
-  const end = (j: Joint, id: string) => j.a === id ? j.aPt : j.bPt;
-  const j1 = between(ground, l1)!, j2 = between(ground, l2)!, c1 = between(l1, coupler)!, c2 = between(l2, coupler)!;
-  return {
-    ground, l1, l2, coupler,
-    gOn1: end(j1, ground), l1OnG: end(j1, l1),
-    gOn2: end(j2, ground), l2OnG: end(j2, l2),
-    l1OnC: end(c1, l1), cOn1: end(c1, coupler),
-    l2OnC: end(c2, l2), cOn2: end(c2, coupler),
-  };
+  for (let i = 0; i < grounded.length; i++) for (let j = i + 1; j < grounded.length; j++) {
+    const [l1, l2] = [grounded[i], grounded[j]];
+    const coupler = ids.find(id => id !== ground && id !== l1 && id !== l2
+      && between(id, l1) && between(id, l2) && !between(id, ground));
+    if (!coupler) continue;
+    const end = (jnt: Joint, id: string) => jnt.a === id ? jnt.aPt : jnt.bPt;
+    const j1 = between(ground, l1)!, j2 = between(ground, l2)!, c1 = between(l1, coupler)!, c2 = between(l2, coupler)!;
+    return {
+      ground, l1, l2, coupler,
+      gOn1: end(j1, ground), l1OnG: end(j1, l1),
+      gOn2: end(j2, ground), l2OnG: end(j2, l2),
+      l1OnC: end(c1, l1), cOn1: end(c1, coupler),
+      l2OnC: end(c2, l2), cOn2: end(c2, coupler),
+      joints,
+    };
+  }
+  return null;
 }
 
 /** 识别「机架-曲柄-连杆-滑块」：3 条铰链 + 1 条滑轨。滑轨方向取机架局部 XY。 */
@@ -205,6 +213,51 @@ function poseSliding(plane: Plane, localPoint: V, worldPoint: V, current: THREE.
   const target = plane.origin.clone().addScaledVector(plane.u, worldPoint.x).addScaledVector(plane.v, worldPoint.y).addScaledVector(plane.n, pin);
   m.setPosition(target.sub(offset));
   return m;
+}
+
+/**
+ * 主四杆闭环外的附加铰接件：滚子只有一个铰点（转动本身就是局部自由度，姿态任意），
+ * 平行副连杆有两个铰点（它的约束和主连杆重复，是虚约束）。主环解完后按当前铰点把它们带到位；
+ * 否则这些被动件会留在原地，应用内电机一走销钉就脱开。
+ */
+function solveAuxiliaryHinges(s: HingeAssembly, bar: Bar, core: Map<string, THREE.Matrix4>, plane: Plane): Map<string, THREE.Matrix4> {
+  const coreIds = new Set([bar.ground, bar.l1, bar.l2, bar.coupler]);
+  const matrices = new Map(s.components.map(c => [c.id, core.get(c.id) ?? matrixOf(s, c.id)]));
+  const solved = new Map<string, THREE.Matrix4>();
+  const end = (j: Joint, id: string) => j.a === id ? j.aPt : j.bPt;
+  const worldOf = (id: string, local: V) => to2(plane, world3(matrices.get(id)!, local));
+  for (let pass = 0; pass < 8; pass++) {
+    let changed = false;
+    for (const comp of s.components) {
+      if (coreIds.has(comp.id) || solved.has(comp.id) || comp.fixed) continue;
+      const links: { other: string; selfPt: V; otherPt: V }[] = [];
+      for (const j of bar.joints) {
+        const other = j.a === comp.id ? j.b : j.b === comp.id ? j.a : null;
+        if (!other || (!coreIds.has(other) && !solved.has(other))) continue;
+        links.push({ other, selfPt: end(j, comp.id), otherPt: end(j, other) });
+      }
+      const distinct: typeof links = [];
+      for (const link of links) {
+        if (!distinct.some(x => dist(x.selfPt, link.selfPt) < 0.01)) distinct.push(link);
+      }
+      let next: THREE.Matrix4 | null = null;
+      const current = matrices.get(comp.id)!;
+      if (distinct.length >= 2) {
+        const [p, q] = distinct;
+        next = pose(plane, p.selfPt, q.selfPt, worldOf(p.other, p.otherPt), worldOf(q.other, q.otherPt), current);
+      } else if (links.length) {
+        const p = links[0];
+        next = poseSliding(plane, p.selfPt, worldOf(p.other, p.otherPt), current);
+      }
+      if (next) {
+        solved.set(comp.id, next);
+        matrices.set(comp.id, next);
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+  return solved;
 }
 
 function circleHits(p: V, r1: number, q: V, r2: number): V[] {
@@ -466,8 +519,9 @@ function solveFourBarHinges<T extends HingeAssembly>(s: T, drivenId: string, del
   const before = matrixOf(s, drivenId);
   const after = asm.poses.get(drivenId) ?? before;
   const drivenDelta = after.clone().multiply(before.clone().invert());
+  const auxiliary = solveAuxiliaryHinges(s, bar, asm.poses, plane);
   const components = s.components.map(c => {
-    const m = asm.poses.get(c.id);
+    const m = asm.poses.get(c.id) ?? auxiliary.get(c.id);
     return m ? { ...c, transformSI: matrixToTransformSI(m) } : c;
   });
   return { snapshot: { ...s, components }, drivenDelta };
