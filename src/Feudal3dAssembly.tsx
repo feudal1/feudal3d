@@ -510,10 +510,11 @@ function ancestorsOf(s: AssemblySnapshot, id: string): Component[] {
   return chain;
 }
 
-/** 移动刚体：选中件在子装配内时，移动项目根下的那级子装配；本身已是顶层则移动自身 */
+/** 移动刚体：选中的本身就是装配体时整组移动这一级（嵌套子装配也只动它，不上溯）；选中零件在子装配内时，移动项目根下的那级子装配；本身已是顶层则移动自身 */
 export function assemblyMoveTarget(s: AssemblySnapshot, id: string): string {
   const chain = ancestorsOf(s, id);
   if (!chain.length) throw new Error("组件不存在");
+  if (chain[0].assembly) return chain[0].id;
   return chain[chain.length - 1].id;
 }
 
@@ -3327,7 +3328,7 @@ function lockedMoveChannels(s: AssemblySnapshot, selectedId: string, respectMate
   try { chain = ancestorsOf(s, targetId); }
   catch { return all; }
   const at = chain.findIndex(c => c.id === targetId);
-  if (chain.slice(Math.max(0, at)).some(c => c.fixed)) return all;
+  if ((at >= 0 ? chain[at] : chain[0]).fixed) return all;
   const hinge = hingeAxisMoves(s, targetId);
   if (hinge) {
     const locked = new Set<MoveChannel>();
@@ -5742,7 +5743,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     const delta = desired.multiply(current.clone().invert());
     await commitMoveMatrix(targetId, delta, "已设置绝对坐标", true);
   }
-  /** 移动模式下能否拖动该组件：这一级自己或其上级已固定则禁止。子件的固定不挡住上级整组。 */
+  /** 移动模式下能否拖动该组件：这一级自己已固定则禁止（固定只钉在所属装配内，嵌套子装配在固定上级内部仍可整体挪动）。子件的固定不挡住上级整组。 */
   function canMoveComponent(id: string): boolean {
     if (busy) { setMessage("正在处理，请稍候"); return false; }
     const cur = snapshotRef.current;
@@ -5751,8 +5752,8 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     try { chain = ancestorsOf(cur, id); } catch { return false; }
     if (!chain.length) return false;
     const at = chain.findIndex(c => c.id === id);
-    const grounded = chain.slice(Math.max(0, at)).find(c => c.fixed);
-    if (grounded) { setMessage(`「${grounded.name}」已固定，无法移动`); return false; }
+    const grounded = at >= 0 ? chain[at] : chain[0];
+    if (grounded.fixed) { setMessage(`「${grounded.name}」已固定，无法移动`); return false; }
     const node = at >= 0 ? chain[at] : chain[0];
     if (node.suppressed || node.hidden) { setMessage(`「${node.name}」已压缩或隐藏，无法移动`); return false; }
     return true;
@@ -6381,7 +6382,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
         {component && !mateDraft ? (
       <div style={{ ...cardStyle, padding: "6px 8px", fontSize: 12 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-          <span style={panelTagStyle}>零件栏</span>
+          <span style={panelTagStyle}>{component.assembly ? "子装配栏" : "零件栏"}</span>
           <div style={{ fontWeight: 700, fontSize: 12.5, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={`${component.name} · ${component.fixed ? "固定" : "浮动"}`}>{component.name} · {component.fixed ? "固定" : "浮动"}</div>
           <button type="button" style={component.fixed ? compactPrimaryBtn : compactBtn} title={component.fixed ? "改回浮动后，在所属装配里可以被配合带动" : "只在所属装配内钉住。上级子装配仍可整组被配合或拖动带走；它自己不会相对上级单独挪动"} disabled={busy} onClick={() => { void setComponentFixed(component.id, !component.fixed); }}>{component.fixed ? "设为浮动" : "设为固定"}</button>
         </div>
