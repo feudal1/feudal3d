@@ -314,7 +314,8 @@ function buildPartArray(s: AssemblySnapshot, componentIds: string[], axis: "x" |
 }
 
 function mateTypeLabel(type: string): string {
-  return MATE_TYPE_OPTIONS.find(o => o.type === type)?.label ?? (type === "feudal3dHINGE" ? "铰链" : type.replace(/^swMate/, ""));
+  return MATE_TYPE_OPTIONS.find(o => o.type === type)?.label
+    ?? (type === "feudal3dHINGE" ? "铰链" : type === "feudal3dSLIDER" ? "滑轨" : type === "feudal3dRATIO" ? "速比" : type.replace(/^swMate/, ""));
 }
 
 const MATE_TYPE_OPTIONS: { label: string; type: string; aliases: string[] }[] = [

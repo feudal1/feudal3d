@@ -6,10 +6,12 @@ import { matrixToTransformSI, worldMatrix } from "./feudal3dNative";
 
 export const HINGE_MATE_TYPE = "feudal3dHINGE";
 export const SLIDER_MATE_TYPE = "feudal3dSLIDER";
+/** 齿轮/带轮速比：entities[0]=参照件，entities[1]=从动件，ratio=θ从动变化量/θ参照变化量（外啮合为负） */
+export const RATIO_MATE_TYPE = "feudal3dRATIO";
 
 type V = { x: number; y: number };
 type Ent = { componentId: string; parametersSI?: number[]; parametersFrame?: string; direction?: number[] };
-type Mate = { type: string; suppressed?: boolean; entities: Ent[] };
+type Mate = { type: string; suppressed?: boolean; entities: Ent[]; ratio?: number; dimensionSI?: number };
 type Comp = { id: string; fixed: boolean; transformSI?: number[] };
 
 export type HingeAssembly = { components: Comp[]; mates: Mate[] };
@@ -93,6 +95,29 @@ function direction2(plane: Plane, m: THREE.Matrix4, dir: V): V {
   const out = sub(b, a);
   const len = Math.hypot(out.x, out.y);
   return len < 1e-9 ? { x: 1, y: 0 } : { x: out.x / len, y: out.y / len };
+}
+
+/** 零件局部 X 轴在机架平面坐标里的方向角（rad）。 */
+function compAngle(plane: Plane, m: THREE.Matrix4): number {
+  const e = m.elements;
+  const x = new THREE.Vector3(e[0], e[1], e[2]);
+  return Math.atan2(x.dot(plane.v), x.dot(plane.u));
+}
+
+const wrapPi = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+
+/** 收集速比配合（齿轮、带轮）：ref 转过 Δθ 时 driven 转 k·Δθ。 */
+type RatioMate = { ref: string; driven: string; k: number };
+function ratioMatesOf(s: HingeAssembly): RatioMate[] {
+  const out: RatioMate[] = [];
+  for (const m of s.mates) {
+    if (m.suppressed || m.type !== RATIO_MATE_TYPE || m.entities.length !== 2) continue;
+    const [e0, e1] = m.entities;
+    const k = Number(m.ratio ?? m.dimensionSI);
+    if (!e0.componentId || !e1.componentId || e0.componentId === e1.componentId || !Number.isFinite(k)) continue;
+    out.push({ ref: e0.componentId, driven: e1.componentId, k });
+  }
+  return out;
 }
 
 function findFourBar(s: HingeAssembly): Bar | null {
@@ -216,25 +241,38 @@ function poseSliding(plane: Plane, localPoint: V, worldPoint: V, current: THREE.
 }
 
 /**
- * 主四杆闭环外的附加铰接件：滚子只有一个铰点（转动本身就是局部自由度，姿态任意），
- * 平行副连杆有两个铰点（它的约束和主连杆重复，是虚约束）。主环解完后按当前铰点把它们带到位；
- * 否则这些被动件会留在原地，应用内电机一走销钉就脱开。
+ * 主闭环外/开链的被动件传播：seeded（已解出的）件按铰链图往外带其它零件。
+ * 只有一个铰点的件位置被钉住、姿态保持原样（自由滚子的局部自由度）；有两个不同铰点的件整体就位；
+ * 带速比配合（齿轮/带轮）的件，在位置被铰点钉住的同时，转角按参照件的转角增量 ×k 追上去。
  */
-function solveAuxiliaryHinges(s: HingeAssembly, bar: Bar, core: Map<string, THREE.Matrix4>, plane: Plane): Map<string, THREE.Matrix4> {
-  const coreIds = new Set([bar.ground, bar.l1, bar.l2, bar.coupler]);
-  const matrices = new Map(s.components.map(c => [c.id, core.get(c.id) ?? matrixOf(s, c.id)]));
+function propagateHinges(
+  s: HingeAssembly,
+  anchored: Set<string>,
+  joints: Joint[],
+  seed: Map<string, THREE.Matrix4>,
+  plane: Plane,
+): Map<string, THREE.Matrix4> {
+  const matrices = new Map(s.components.map(c => [c.id, seed.get(c.id) ?? matrixOf(s, c.id)]));
+  const angle0 = new Map(s.components.map(c => [c.id, compAngle(plane, matrixOf(s, c.id))]));
+  const ratios = ratioMatesOf(s);
   const solved = new Map<string, THREE.Matrix4>();
   const end = (j: Joint, id: string) => j.a === id ? j.aPt : j.bPt;
   const worldOf = (id: string, local: V) => to2(plane, world3(matrices.get(id)!, local));
-  for (let pass = 0; pass < 8; pass++) {
+  const ready = (id: string) => anchored.has(id) || solved.has(id);
+  for (let pass = 0; pass < 10; pass++) {
     let changed = false;
     for (const comp of s.components) {
-      if (coreIds.has(comp.id) || solved.has(comp.id) || comp.fixed) continue;
+      if (anchored.has(comp.id) || solved.has(comp.id) || comp.fixed) continue;
       const links: { other: string; selfPt: V; otherPt: V }[] = [];
-      for (const j of bar.joints) {
+      for (const j of joints) {
         const other = j.a === comp.id ? j.b : j.b === comp.id ? j.a : null;
-        if (!other || (!coreIds.has(other) && !solved.has(other))) continue;
+        if (!other || !ready(other)) continue;
         links.push({ other, selfPt: end(j, comp.id), otherPt: end(j, other) });
+      }
+      const drives: { other: string; k: number }[] = [];
+      for (const rm of ratios) {
+        if (rm.driven === comp.id && ready(rm.ref)) drives.push({ other: rm.ref, k: rm.k });
+        else if (rm.ref === comp.id && ready(rm.driven) && Math.abs(rm.k) > 1e-9) drives.push({ other: rm.driven, k: 1 / rm.k });
       }
       const distinct: typeof links = [];
       for (const link of links) {
@@ -245,9 +283,27 @@ function solveAuxiliaryHinges(s: HingeAssembly, bar: Bar, core: Map<string, THRE
       if (distinct.length >= 2) {
         const [p, q] = distinct;
         next = pose(plane, p.selfPt, q.selfPt, worldOf(p.other, p.otherPt), worldOf(q.other, q.otherPt), current);
-      } else if (links.length) {
-        const p = links[0];
-        next = poseSliding(plane, p.selfPt, worldOf(p.other, p.otherPt), current);
+      } else if (links.length || drives.length) {
+        // 位置锚点：有铰点用铰点世界位置，没有就保持原位（纯速比驱动）
+        const dAng = drives.length
+          ? drives[0].k * wrapPi(compAngle(plane, matrices.get(drives[0].other)!) - angle0.get(drives[0].other)!)
+          : 0;
+        let pivot: THREE.Vector3;
+        let translate = new THREE.Matrix4();
+        if (links.length) {
+          const p = links[0];
+          pivot = world3(matrices.get(p.other)!, p.otherPt);
+          const wCur = world3(current, p.selfPt);
+          translate.makeTranslation(pivot.x - wCur.x, pivot.y - wCur.y, pivot.z - wCur.z);
+        } else {
+          pivot = new THREE.Vector3().setFromMatrixPosition(current);
+        }
+        next = new THREE.Matrix4()
+          .makeTranslation(pivot.x, pivot.y, pivot.z)
+          .multiply(new THREE.Matrix4().makeRotationAxis(plane.n, dAng))
+          .multiply(new THREE.Matrix4().makeTranslation(-pivot.x, -pivot.y, -pivot.z))
+          .multiply(translate)
+          .multiply(current);
       }
       if (next) {
         solved.set(comp.id, next);
@@ -258,6 +314,16 @@ function solveAuxiliaryHinges(s: HingeAssembly, bar: Bar, core: Map<string, THRE
     if (!changed) break;
   }
   return solved;
+}
+
+/**
+ * 主四杆闭环外的附加铰接件：滚子只有一个铰点（转动本身就是局部自由度，姿态任意），
+ * 平行副连杆有两个铰点（它的约束和主连杆重复，是虚约束）。主环解完后按当前铰点把它们带到位；
+ * 否则这些被动件会留在原地，应用内电机一走销钉就脱开。
+ */
+function solveAuxiliaryHinges(s: HingeAssembly, bar: Bar, core: Map<string, THREE.Matrix4>, plane: Plane): Map<string, THREE.Matrix4> {
+  const coreIds = new Set([bar.ground, bar.l1, bar.l2, bar.coupler]);
+  return propagateHinges(s, coreIds, bar.joints, core, plane);
 }
 
 function circleHits(p: V, r1: number, q: V, r2: number): V[] {
@@ -460,13 +526,68 @@ function solveSliderCrank<T extends HingeAssembly>(s: T, drivenId: string, delta
   return { snapshot: { ...s, components }, drivenDelta };
 }
 
+function hingeJoints(s: HingeAssembly): Joint[] {
+  const joints: Joint[] = [];
+  for (const m of s.mates) {
+    if (m.suppressed || m.type !== HINGE_MATE_TYPE || m.entities.length !== 2) continue;
+    const [e0, e1] = m.entities;
+    const p0 = localMm(e0), p1 = localMm(e1);
+    if (!p0 || !p1 || !e0.componentId || !e1.componentId || e0.componentId === e1.componentId) continue;
+    joints.push({ a: e0.componentId, b: e1.componentId, aPt: p0, bPt: p1 });
+  }
+  return joints;
+}
+
+const endPt = (j: Joint, id: string) => (j.a === id ? j.aPt : j.bPt);
+
 /**
- * 把驱动件上的刚体增量投影到四杆的曲柄转角。
+ * 开链铰链机构（定轴轮系、行星轮系、带轮）：没有四杆闭环，驱动件铰在锚定件上绕销轴转，
+ * 增量投影成绕销轴的转角后，沿铰链图 + 速比配合往外传播。
+ * 驱动件没有任何铰链时返回 null，调用方按普通刚体移动处理。
+ */
+function solveOpenChain<T extends HingeAssembly>(s: T, drivenId: string, delta: THREE.Matrix4): { snapshot: T; drivenDelta: THREE.Matrix4 } | null {
+  const joints = hingeJoints(s);
+  if (!joints.length) return null;
+  const comp = s.components.find(c => c.id === drivenId);
+  if (!comp || comp.fixed) return null;
+  const pivotJoint = joints.find(j => j.a === drivenId || j.b === drivenId);
+  if (!pivotJoint) return null;
+  const otherId = pivotJoint.a === drivenId ? pivotJoint.b : pivotJoint.a;
+  const otherM = matrixOf(s, otherId);
+  const plane = planeOf(otherM);
+  const current = matrixOf(s, drivenId);
+  // 销轴世界位置：优先取对方件上的铰点（对方没动过就是当前位）
+  const pivotW = world3(otherM, endPt(pivotJoint, otherId));
+  const pivot2 = to2(plane, pivotW);
+  // 投影参考点：世界坐标里离销轴 10mm 的点换回零件局部系，和四杆一样把平移增量也投影成转角
+  const probe = new THREE.Vector3(pivotW.x + plane.u.x * 10, pivotW.y + plane.u.y * 10, pivotW.z + plane.u.z * 10);
+  const probeLocal3 = probe.clone().applyMatrix4(current.clone().invert());
+  const probeLocal: V = { x: probeLocal3.x, y: probeLocal3.y };
+  const requested = delta.clone().multiply(current);
+  const cur = to2(plane, world3(current, probeLocal));
+  const want = to2(plane, world3(requested, probeLocal));
+  const theta = Math.atan2(want.y - pivot2.y, want.x - pivot2.x) - Math.atan2(cur.y - pivot2.y, cur.x - pivot2.x);
+  const drivenDelta = new THREE.Matrix4()
+    .makeTranslation(pivotW.x, pivotW.y, pivotW.z)
+    .multiply(new THREE.Matrix4().makeRotationAxis(plane.n, theta))
+    .multiply(new THREE.Matrix4().makeTranslation(-pivotW.x, -pivotW.y, -pivotW.z));
+  const seed = new Map([[drivenId, drivenDelta.clone().multiply(current)]]);
+  const anchored = new Set([...s.components.filter(c => c.fixed).map(c => c.id), drivenId]);
+  const aux = propagateHinges(s, anchored, joints, seed, plane);
+  const components = s.components.map(c => {
+    const m = seed.get(c.id) ?? aux.get(c.id);
+    return m ? { ...c, transformSI: matrixToTransformSI(m) } : c;
+  });
+  return { snapshot: { ...s, components }, drivenDelta };
+}
+
+/**
+ * 把驱动件上的刚体增量投影到机构的广义坐标。
  * 不在这套铰链里的零件返回 null，调用方继续走原来的重合配合。
  * 自由移动开关不放开铰链：销钉必须留在孔里。
  */
 export function solvePlanarHinges<T extends HingeAssembly>(s: T, drivenId: string, delta: THREE.Matrix4): { snapshot: T; drivenDelta: THREE.Matrix4 } | null {
-  return solveFourBarHinges(s, drivenId, delta) ?? solveSliderCrank(s, drivenId, delta);
+  return solveFourBarHinges(s, drivenId, delta) ?? solveSliderCrank(s, drivenId, delta) ?? solveOpenChain(s, drivenId, delta);
 }
 
 function solveFourBarHinges<T extends HingeAssembly>(s: T, drivenId: string, delta: THREE.Matrix4): { snapshot: T; drivenDelta: THREE.Matrix4 } | null {
@@ -557,11 +678,19 @@ export function rigidDeltaMoves(delta: THREE.Matrix4): boolean {
 export function hingePinAxis(s: HingeAssembly, drivenId: string): THREE.Vector3 | null {
   const bar = findFourBar(s);
   const slider = findSliderCrank(s);
-  const ground = bar && (drivenId === bar.l1 || drivenId === bar.l2 || drivenId === bar.coupler)
+  let ground = bar && (drivenId === bar.l1 || drivenId === bar.l2 || drivenId === bar.coupler)
     ? bar.ground
     : slider && (drivenId === slider.crank || drivenId === slider.coupler || drivenId === slider.slider)
       ? slider.ground
       : null;
+  if (!ground) {
+    // 开链：驱动件铰在别的零件上（齿轮、行星架），销轴取对方件的局部 Z
+    for (const j of hingeJoints(s)) {
+      if (j.a !== drivenId && j.b !== drivenId) continue;
+      ground = j.a === drivenId ? j.b : j.a;
+      break;
+    }
+  }
   if (!ground) return null;
   const m = matrixOf(s, ground);
   const axis = new THREE.Vector3(m.elements[8], m.elements[9], m.elements[10]);
