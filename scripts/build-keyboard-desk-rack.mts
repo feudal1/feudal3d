@@ -1,5 +1,5 @@
-// 360×140mm 键盘桌面高架（两只独立桌夹支撑臂）→ Feudal3D 装配 + 打印 STL
-// 设计目标：键盘悬在桌面上方，下方留出平板操作空间；两只小支撑臂利用键盘自身刚度跨接，省料且稳固。
+// 360×140mm 键盘桌面低架（左右独立侧框）→ Feudal3D 装配 + 打印 STL
+// 设计目标：键盘低位放在桌面上方并能正常打字；平板可从键盘下方前向抽出，键盘固定不依赖平板。
 // 用法：npx tsx scripts/build-keyboard-desk-rack.mts <输出.f3d.json>
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -10,36 +10,23 @@ import type { NativeBody } from "../src/feudal3dNative.ts";
 import { evaluateNativeBody } from "../src/feudal3dSolidKernel.ts";
 
 // —— 尺寸（mm）——
-const TABLE_T = 16.5;             // 沿用上一套桌板厚
-const GAP_CLEAR = 0.8;            // 夹槽上下总间隙
-const TABLET_T = 10;              // 参照平板厚度；只影响高度换算，不参与结构
-const CLEAR_ABOVE_TABLET = 90;    // 平板顶面到键盘底面的净空
-const TABLE_TOP = TABLE_T;
-const KEYBOARD_BOTTOM_Z = TABLE_TOP + TABLET_T + CLEAR_ABOVE_TABLET; // 桌面上方 100mm
+const TABLE_T = 16.5;
+const TABLET_T = 10;              // 参照平板厚度
+const KEYBOARD_BOTTOM_Z = 20;     // 键盘底面距桌面；20mm 时薄平板上方约 10mm 抽拉净空
+const KEYBOARD_L = 360;
+const KEYBOARD_D = 140;
+const KEYBOARD_T = 25;
 
-const CLAMP_W = 60;               // 单只桌夹沿桌边宽度
-const CHEEK_T = 4.5;
-const TOP_T = 3.5;
-const LIP_T = 6;
-const LIP_TOP = -GAP_CLEAR / 2;
-const TOP_BOTTOM = TABLE_T + GAP_CLEAR / 2;
-const TOP_TOP = TOP_BOTTOM + TOP_T;
-const LIP_BOTTOM = LIP_TOP - LIP_T;
-const CLAMP_CHEEK_BOTTOM = LIP_BOTTOM;
-const TOP_DEPTH_IN = 60;
-const LIP_DEPTH_IN = 30;
-
-const RISER_W = 34;
-const RISER_TOP = KEYBOARD_BOTTOM_Z + 12; // 高出键盘底面，兼作后挡边
-const ARM_W = 34;                 // 托键盘的小悬臂宽
-const ARM_Y0 = 0;                 // 桌边/立板内侧
-const ARM_Y1 = 150;               // 外端，含前挡边厚度
-const ARM_Z1 = KEYBOARD_BOTTOM_Z;
-const ARM_Z0 = ARM_Z1 - 4;
-const FRONT_LIP_Z1 = ARM_Z1 + 13;
-const CLAMP_SCREW_X = 19;
-const CLAMP_SCREW_Y = 20;
-const MODULE_SPACING = 230;       // 两臂中心距，360 键盘两端各悬出约 65
+const FRAME_T = 12;               // 侧框厚度（x 向）
+const FRAME_Y0 = -4;
+const FRAME_Y1 = 144;             // 含前后薄挡边；侧框比键盘前后各多一点
+const FRAME_D = FRAME_Y1 - FRAME_Y0;
+const FOOT_T = 5;
+const TOP_T = 4;
+const POST_W = 12;
+const STOP_T = 4;
+const STOP_H = 6;
+const MODULE_SPACING = 330;       // 两侧框中心距；中间净宽约 318mm，260mm 宽平板可抽出
 
 const kernel = await (Module as unknown as () => Promise<ManifoldToplevel>)();
 kernel.setup();
@@ -50,29 +37,6 @@ function box(x0: number, y0: number, z0: number, x1: number, y1: number, z1: num
   const t = c.translate([x0, y0, z0]);
   c.delete();
   return t;
-}
-function cylAt(ox: number, oy: number, oz: number, axis: number[], depth: number, r: number, segs = 64): Manifold {
-  const c = M.cylinder(depth, r, r, segs);
-  const m = new THREE.Matrix4().makeRotationFromQuaternion(
-    new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3().fromArray(axis).normalize()));
-  m.setPosition(new THREE.Vector3(ox, oy, oz));
-  const t = c.transform(m.elements as Mat4);
-  c.delete();
-  return t;
-}
-/** y-z 截面三角/多边形薄板，沿 x 挤出（用于省料的三角加强筋）。loop 必须逆时针。 */
-function prismYZ(loop: number[][], xCenter: number, thickness: number): Manifold {
-  const cs = new kernel.CrossSection([loop] as never);
-  const raw = cs.extrude(thickness);
-  cs.delete();
-  const basis = new THREE.Matrix4().makeBasis(
-    new THREE.Vector3(0, 1, 0),
-    new THREE.Vector3(0, 0, 1),
-    new THREE.Vector3(1, 0, 0));
-  basis.setPosition(new THREE.Vector3(xCenter - thickness / 2, 0, 0));
-  const out = raw.transform(basis.elements as Mat4);
-  raw.delete();
-  return out;
 }
 function unionAll(parts: Manifold[]): Manifold {
   let acc = parts[0];
@@ -101,56 +65,59 @@ function meshOf(solid: Manifold): { positions: number[]; indices: number[]; volu
   };
 }
 
-// ========== 单只桌夹支撑臂（打印两件；沿桌边间距 230mm）==========
-function buildRackArm(): Manifold {
-  const x0 = -CLAMP_W / 2, x1 = CLAMP_W / 2;
+// ========== 单侧低位侧框（打印两件；中心距 330mm）==========
+function buildLowSideFrame(): Manifold {
+  const x0 = -FRAME_T / 2, x1 = FRAME_T / 2;
+  const railZ0 = KEYBOARD_BOTTOM_Z - TOP_T;
+  const postZ0 = FOOT_T;
+  const postZ1 = railZ0;
+  const frontPostY1 = FRAME_Y0 + POST_W;
+  const rearPostY0 = FRAME_Y1 - POST_W;
+  const centerPostY0 = 62;
+  const centerPostY1 = 76;
   const adds: Manifold[] = [
-    // U 型桌夹：外侧立板、顶板、底唇。顶板开大窗省料，四周一圈仍保持完整受力。
-    box(x0, -CHEEK_T, CLAMP_CHEEK_BOTTOM, x1, 0, TOP_TOP),
-    box(x0, -CHEEK_T, TOP_BOTTOM, x1, TOP_DEPTH_IN, TOP_TOP),
-    box(x0, -CHEEK_T, LIP_BOTTOM, x1, LIP_DEPTH_IN, LIP_TOP),
-    // 上部收窄的立板：保住强度但不沿用整宽，省料。
-    box(-RISER_W / 2, -CHEEK_T, TOP_TOP, RISER_W / 2, 0, RISER_TOP),
-    // 高位键盘托臂：不是整块托盘，只是一条 34mm 宽悬臂；两只支撑臂让键盘自己当横梁。
-    box(-ARM_W / 2, ARM_Y0, ARM_Z0, ARM_W / 2, ARM_Y1, ARM_Z1),
-    // 前挡边，防止键盘向外滑出。
-    box(-ARM_W / 2, ARM_Y1 - 6, ARM_Z1, ARM_W / 2, ARM_Y1, FRONT_LIP_Z1),
-    // 三角形根部加强筋：材料集中在受力最大的根部，向前逐渐收窄。
-    prismYZ([[0, TOP_TOP], [82, ARM_Z0], [0, ARM_Z0]], 0, 5),
+    // 底脚和顶梁形成闭合矩形侧框，低矮但抗弯/抗扭都比单独悬臂好。
+    box(x0, FRAME_Y0, 0, x1, FRAME_Y1, FOOT_T),
+    box(x0, FRAME_Y0, railZ0, x1, FRAME_Y1, KEYBOARD_BOTTOM_Z),
+    // 前/中/后三根短立柱：中柱显著减小顶梁跨度，打字按压不容易弹。
+    box(x0, FRAME_Y0, postZ0, x1, frontPostY1, postZ1),
+    box(x0, centerPostY0, postZ0, x1, centerPostY1, postZ1),
+    box(x0, rearPostY0, postZ0, x1, FRAME_Y1, postZ1),
+    // 前后挡边都在键盘 footprint 外，不把平板当挡位；平板拿走后键盘仍被侧框独立限位。
+    box(x0, FRAME_Y0, KEYBOARD_BOTTOM_Z, x1, FRAME_Y0 + STOP_T, KEYBOARD_BOTTOM_Z + STOP_H),
+    box(x0, FRAME_Y1 - STOP_T, KEYBOARD_BOTTOM_Z, x1, FRAME_Y1, KEYBOARD_BOTTOM_Z + STOP_H),
   ];
-  const cuts: Manifold[] = [];
-  // 顶板减重窗（保留周边框架；避开桌夹喉部）。
-  cuts.push(box(-16, 15, TOP_BOTTOM - 1, 16, 50, TOP_TOP + 1));
-  // 每臂两颗 M4 顶丝：Ø4.4 通孔 + M4 螺母六角沉袋。
-  for (const x of [-CLAMP_SCREW_X, CLAMP_SCREW_X]) {
-    cuts.push(cylAt(x, CLAMP_SCREW_Y, LIP_BOTTOM - 0.5, [0, 0, 1], LIP_T + 1.5, 2.2));
-    cuts.push(cylAt(x, CLAMP_SCREW_Y, LIP_BOTTOM - 0.1, [0, 0, 1], 3.7, 4.3, 6));
-  }
+  const cuts: Manifold[] = [
+    // 底脚橡胶垫浅袋；没有橡胶垫时也可以贴双面胶/防滑垫。
+    box(-4, 12, -0.1, 4, 48, 1.2),
+    box(-4, 96, -0.1, 4, 132, 1.2),
+  ];
   return subtractAll(unionAll(adds), cuts);
 }
 
-// ========== 生成网格 ==========
-const armSolid = buildRackArm();
-const keyboardRefSolid = box(-180, 3, ARM_Z1, 180, 143, ARM_Z1 + 25); // 360×140×25 透明参照，前后共留 4mm 装配余量
-const tabletRefSolid = box(-130, 155, TABLE_TOP, 130, 335, TABLE_TOP + TABLET_T); // 260×180×10 透明参照；放在键盘前方，顶视不被键盘遮挡
-const tableRefSolid = box(-190, 0, 0, 190, 380, TABLE_T);
+// ========== 生成网格与参照件 ==========
+const frameSolid = buildLowSideFrame();
+// 键盘 y 0..140；平板后缘 y50，键盘后部 50mm 低位跨过平板后缘，平板可向前抽出。
+const keyboardRefSolid = box(-KEYBOARD_L / 2, 0, KEYBOARD_BOTTOM_Z, KEYBOARD_L / 2, KEYBOARD_D, KEYBOARD_BOTTOM_Z + KEYBOARD_T);
+const tabletRefSolid = box(-130, -130, 0, 130, 50, TABLET_T); // 260×180×10 透明参照
+const tableRefSolid = box(-200, -170, -TABLE_T, 200, 140, 0); // 桌板顶面 z=0，桌边 y=140；平板后缘到桌边正好 90mm
 
-// 装配位干涉检查：两臂分别平移到 ±115mm，和桌板/平板/键盘参照件都不得有体积重叠。
+// 装配位干涉检查：两侧框分别平移到 ±165mm，和桌板/平板/键盘参照件都不得有体积重叠。
 for (const side of [-1, 1]) {
-  const placed = armSolid.translate([side * MODULE_SPACING / 2, 0, 0]);
+  const placed = frameSolid.translate([side * MODULE_SPACING / 2, 0, 0]);
   for (const [label, ref] of [["桌板", tableRefSolid], ["平板", tabletRefSolid], ["键盘", keyboardRefSolid]] as const) {
     const hit = placed.intersect(ref);
     const v = hit.volume();
     hit.delete();
-    if (v > 0.01) throw new Error(`${side < 0 ? "左" : "右"}支撑臂与${label}参照件干涉 ${v.toFixed(2)}mm³`);
+    if (v > 0.01) throw new Error(`${side < 0 ? "左" : "右"}侧框与${label}参照件干涉 ${v.toFixed(2)}mm³`);
   }
   placed.delete();
 }
-console.log("干涉检查：支撑臂×桌板/平板/键盘 均为 0");
+console.log("干涉检查：侧框×桌板/平板/键盘 均为 0");
 
 const meshes = new Map<string, { positions: number[]; indices: number[]; volumeMm3: number }>();
 for (const [name, solid] of [
-  ["键盘高架臂", armSolid],
+  ["键盘低架侧框", frameSolid],
   ["键盘参照360x140", keyboardRefSolid],
   ["平板参照260x180", tabletRefSolid],
   ["桌板参照16.5", tableRefSolid],
@@ -166,14 +133,14 @@ const configuration = "默认";
 const tId = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1];
 const tAtX = (xmm: number) => [1, 0, 0, 0, 1, 0, 0, 0, 1, xmm / 1000, 0, 0, 1];
 const components = [
-  { id: "键盘高架臂-左", parentId: "", name: "键盘高架臂·左", path: "feudal3d:键盘高架臂", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAtX(-MODULE_SPACING / 2) },
-  { id: "键盘高架臂-右", parentId: "", name: "键盘高架臂·右", path: "feudal3d:键盘高架臂", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAtX(MODULE_SPACING / 2) },
+  { id: "键盘低架侧框-左", parentId: "", name: "键盘低架侧框·左", path: "feudal3d:键盘低架侧框", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAtX(-MODULE_SPACING / 2) },
+  { id: "键盘低架侧框-右", parentId: "", name: "键盘低架侧框·右", path: "feudal3d:键盘低架侧框", configuration, assembly: false, suppressed: false, hidden: false, fixed: false, transformSI: tAtX(MODULE_SPACING / 2) },
   { id: "键盘参照-1", parentId: "", name: "键盘参照360x140（不打印）", path: "feudal3d:键盘参照360x140", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
   { id: "平板参照-1", parentId: "", name: "平板参照260x180（不打印）", path: "feudal3d:平板参照260x180", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
   { id: "桌板参照-1", parentId: "", name: "桌板参照16.5（不打印）", path: "feudal3d:桌板参照16.5", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
 ];
 const colors: Record<string, { color: string; opacity?: number }> = {
-  键盘高架臂: { color: "#3d6ea5" },
+  键盘低架侧框: { color: "#3d6ea5" },
   键盘参照360x140: { color: "#8fbf6f", opacity: 0.32 },
   平板参照260x180: { color: "#c78bd9", opacity: 0.30 },
   "桌板参照16.5": { color: "#b8b8b8", opacity: 0.24 },
@@ -187,7 +154,7 @@ for (const [name, rc] of Object.entries(colors)) {
 }
 const snapshot = {
   format: "feudal3d-assembly-2",
-  name: "键盘桌面高架·360x140·平板上方90净空",
+  name: "键盘桌面低架·360x140·平板可抽离",
   sourcePath: "feudal3d://local",
   configuration,
   capturedAt: new Date().toISOString(),
@@ -195,10 +162,10 @@ const snapshot = {
   mates: [],
   warnings: [],
   parts,
-  notes: "键盘悬在桌面上方；按 10mm 厚平板计算，平板顶面到键盘底面净空 90mm。两只相同桌夹支撑臂中心距 230mm。",
+  notes: "键盘低位放在桌面上方，底面高 20mm；薄平板可从键盘下方前向抽出。左右侧框独立限位，不把平板当挡位。",
 };
 
-const out = process.argv[2] || "E:\\my_data\\feudal3d_projects\\键盘桌面高架-360x140-平板上方90.f3d.json";
+const out = process.argv[2] || "E:\\my_data\\feudal3d_projects\\键盘桌面低架-360x140-平板可抽离.f3d.json";
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, JSON.stringify(snapshot));
 console.log(`已写出 ${out}`);
@@ -244,44 +211,36 @@ function writeBinarySTL(path: string, positions: number[], indices: number[]) {
   writeFileSync(path, Buffer.from(buffer));
 }
 
-const printDir = join(dirname(out), "键盘桌面高架-打印");
+const printDir = join(dirname(out), "键盘桌面低架-打印");
 mkdirSync(printDir, { recursive: true });
-// 外侧立板放床：托臂/三角筋变成竖壁，层向比平放悬空打印更结实。
-const flatOnBackMap = (x: number, y: number, z: number): [number, number, number] => [x, -z, y];
-writeBinarySTL(join(printDir, "键盘高架臂-打印2只.stl"), dropToBed(meshes.get("键盘高架臂")!.positions, flatOnBackMap), meshes.get("键盘高架臂")!.indices);
-// 备用平放向：高度低但高位托臂会悬空，适合愿意用 slicer 支撑的人。
-writeBinarySTL(join(printDir, "键盘高架臂-平放需支撑-打印2只.stl"), dropToBed(meshes.get("键盘高架臂")!.positions), meshes.get("键盘高架臂")!.indices);
+// 侧框宽面躺平打印：约 148×26×12mm，层高方向穿过 12mm 厚度，结实且免支撑。
+const flatSideMap = (x: number, y: number, z: number): [number, number, number] => [y, z, x];
+writeBinarySTL(join(printDir, "键盘低架侧框-打印2只.stl"), dropToBed(meshes.get("键盘低架侧框")!.positions, flatSideMap), meshes.get("键盘低架侧框")!.indices);
 
-const note = `360×140 键盘桌面高架（两只桌夹支撑臂）打印与安装
+const note = `360×140 键盘桌面低架（左右独立侧框）打印与安装
 
 设计口径：
-- 键盘放在桌面上方，不是桌下挂架。
-- 键盘底面在桌面上方 100mm；参照平板按 10mm 厚计算，平板顶面到键盘底面净空 90mm。
-- 不做整块托板：两只 34mm 宽小托臂撑住键盘，键盘本体充当横梁，省料且受力直接。
-- 适配 360×140mm 键盘；透明绿色参照件按 25mm 厚画，实际薄厚都能放。
-- 紫色平板参照件按 260×180×10mm 画；默认放在键盘前方，顶视不被键盘遮挡。支架尺寸不依赖平板宽度。
-- 平板如果临时往后推入键盘下方，平板顶面到键盘底面仍有 90mm 净空。
-- 桌板厚沿用 16.5mm，夹槽上下共留 0.8mm 间隙。
+- 这是桌面上方低架，不是桌下挂架，也不是高架收纳架。
+- 键盘底面距桌面 20mm；参照平板按 10mm 厚计算，平板顶面到键盘底面约 10mm 抽拉净空。
+- 键盘和平板在前后方向会有约 50mm 重叠，因为平板后方只剩 90mm 而键盘深 140mm；平板需要向前抽出再拿起。
+- 键盘前后限位完全由打印侧框承担，不把平板当挡位；平板拿走后键盘仍然固定。
+- 透明紫色平板参照件为 260×180×10mm。侧框中间净宽约 318mm，平板从中间抽出，不碰侧框。
 
 打印：
-- 键盘高架臂-打印2只.stl 同一个零件打印 2 次；这是推荐的免支撑高立式摆放，零件较高，强烈建议开 8~10mm brim 防倒。
-- 键盘高架臂-平放需支撑-打印2只.stl 是备用矮高度摆放，适合打印机高度不够；高位托臂悬空区需要 slicer 支撑，拆支撑后检查贴合面。
+- 键盘低架侧框-打印2只.stl 同一个零件打印 2 次。
+- STL 已按侧框宽面躺平方向摆正，约 148×26×12mm，免支撑。
 - 建议 PETG/ASA/PLA+，0.4 喷嘴，4 圈墙、30% 以上填充。
-- 顶板大减重窗和三角根筋是有意设计，不是破损。
-
-五金：
-- 每只支撑臂用 M4×16 顶丝/手拧螺丝 + M4 螺母 ×2；两只共 4 套。
-- 螺母压进底唇六角袋，顶丝向上顶桌底。建议垫一小片橡胶/热熔胶垫保护桌面。
+- 底脚两个浅袋是贴防滑垫/橡胶垫的位置，不是破损。
 
 安装：
-1. 两只支撑臂中心距按 230mm 装（模型即此间距；可在 210~250mm 内微调）。
-2. 两只支撑臂要保持同一高度、前端平齐，否则键盘会歪。
-3. 键盘从高位托臂上方放入，后沿贴近立板、前沿被前挡边挡住。
-4. 平板日常放在键盘前方桌面使用，避免被键盘遮挡；临时往后推入键盘下方时，90mm 是触控/手写笔操作净空。
-5. 这是轻便高架，正常放键盘和平板没问题；不要在键盘上猛烈敲击或放很重的东西。
+1. 两只侧框中心距按 330mm 放；中间净宽约 318mm。
+2. 键盘从上方放入两侧框之间，前后挡边限制滑动。
+3. 侧框底部建议贴橡胶垫；如果桌面光滑，也可以用少量可移除双面胶固定。
+4. 平板放在键盘前下方区域，需要用时向前抽出再拿起。
+5. 这个高度按正常打字设计；不要再叠厚垫，否则手腕会明显抬高。
 
 改高度：
-- 脚本顶部 TABLET_T 是参照平板厚度，CLEAR_ABOVE_TABLET 是平板顶面到键盘底面的净空；改完重新运行脚本即可。
+- 脚本顶部 KEYBOARD_BOTTOM_Z 是键盘底面距桌面高度；觉得 20mm 还高可以改到 16~18mm，但平板抽拉净空会变小。
 `;
 writeFileSync(join(printDir, "打印说明.txt"), note, "utf8");
-console.log(`STL ${printDir}\\键盘高架臂-打印2只.stl + 打印说明.txt`);
+console.log(`STL ${printDir}\\键盘低架侧框-打印2只.stl + 打印说明.txt`);
