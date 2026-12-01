@@ -13,6 +13,7 @@ import type { Feudal3dLoadSpec } from "./feudal3dEngine";
 import { bodyGeometry, copyNativeBody, decodeMesh, inside, kindName, matrixToTransformSI, reconstructBody, worldMatrix, type NativeBody, type NativeOperation, type SourceMesh } from "./feudal3dNative";
 import { feudal3dBodyTexture } from "./feudal3dTextures";
 import { Feudal3dSolidClient } from "./feudal3dSolidClient";
+import { loadManifoldKernel, manifoldKernelSync, unionGeometries } from "./feudal3dCsg";
 import { groupCoplanarFaces, mateFacesOf, prepareCadDisplay, type CadSurface } from "./feudal3dFaces";
 import { refFacesOf, worldRefSurface } from "./feudal3dReferenceMeasure";
 import { FEUDAL3D_REFERENCE_OPEN_EVENT, feudal3dReferenceState, onFeudal3dReferenceState } from "./feudal3dReference";
@@ -1992,10 +1993,41 @@ function buildPartGroup(fitted: FittedPart): THREE.Group {
   g.userData.isPartInstance = true;
   if(fitted.sheet){g.add(cadMesh(buildSheetGeometry(sheetSpecToSheetPart(fitted.sheet)).geometry, bodyMat));return g;}
   if(fitted.nativeBodies){
+    // 先收集几何：同件共面的分体要布尔并成一个实体画棱线，否则交界处各自描边留下接缝。
+    const geos:(THREE.BufferGeometry|undefined)[]=[];
+    const opaqueIdx:number[]=[];
     fitted.nativeBodies.forEach((body,bodyIndex)=>{
       try{
-        // body.opacity < 1 时按半透明壳画，看内部机构（泵体/水箱这类）
         const seeThrough = typeof body.opacity === "number" && body.opacity < 1;
+        const geo = bodyGeometry(body);
+        geos[bodyIndex]=geo;
+        if(!seeThrough)opaqueIdx.push(bodyIndex);
+      }catch(e){console.warn("零件实体绘制失败",body.name,e);}
+    });
+    // 并集棱线：内核在就只画并集轮廓；失败退回分体描边
+    const mergedBodies=new Set<number>();
+    let unionLines:THREE.LineSegments|null=null;
+    const kernel=manifoldKernelSync();
+    if(kernel&&opaqueIdx.length>=2){
+      try{
+        const totalTris=opaqueIdx.reduce((n,i)=>{const geo=geos[i]!;return n+(geo.index?geo.index.count/3:geo.getAttribute("position").count/3);},0);
+        if(totalTris<=200000){
+          const u=unionGeometries(kernel,opaqueIdx.map(i=>geos[i]!));
+          if(u){
+            unionLines=new THREE.LineSegments(new THREE.EdgesGeometry(u.geometry,24),edgeMat);
+            unionLines.raycast=()=>{};
+            u.geometry.dispose();
+            u.merged.forEach(k=>mergedBodies.add(opaqueIdx[k]));
+          }
+        }
+      }catch{/* 并集失败退回分体描边 */}
+    }
+    let unionHost:THREE.Mesh|null=null;
+    fitted.nativeBodies.forEach((body,bodyIndex)=>{
+      try{
+        const geo=geos[bodyIndex];if(!geo)return;
+        // body.opacity < 1 时按半透明壳画，看内部机构（泵体/水箱这类）
+        const seeThrough=typeof body.opacity === "number" && body.opacity < 1;
         const textured = body.type === "importedBody" && !!body.texture && !!body.uvs?.length;
         const vertexColored = !textured && body.type === "importedBody" && !!body.colors?.length;
         const mat = textured
@@ -2003,9 +2035,12 @@ function buildPartGroup(fitted: FittedPart): THREE.Group {
           : seeThrough
           ? new THREE.MeshStandardMaterial({ color: "#b9c6d4", roughness: 0.55, metalness: 0.15, side: THREE.DoubleSide, transparent: true, opacity: Math.max(0.05, body.opacity!), depthWrite: false })
           : bodyMat;
-        const mesh=cadMesh(bodyGeometry(body),mat,textured||vertexColored?"#ffffff":body.color,seeThrough);mesh.userData.bodyIndex=bodyIndex;g.add(mesh);
+        const mesh=cadMesh(geo,mat,textured||vertexColored?"#ffffff":body.color,seeThrough||mergedBodies.has(bodyIndex));
+        mesh.userData.bodyIndex=bodyIndex;g.add(mesh);
+        if(mergedBodies.has(bodyIndex)&&!unionHost)unionHost=mesh;
       }catch(e){console.warn("零件实体绘制失败",body.name,e);}
     });
+    if(unionLines)(unionHost??g).add(unionLines);
     return g;
   }
   for (const f of fitted.features) {
@@ -3701,6 +3736,11 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
             fittedCache.current.set(key, { features: [], cuts: [], report: null, error: String(e) });
           }
           fittedSourceCache.current.set(key, row);
+        }
+        if (cancelled) return;
+        // 有分体的零件要画并集棱线（共面不留接缝），提前把 manifold 内核载进来
+        if ([...fittedCache.current.values()].some(f => (f.nativeBodies ?? []).filter(b => !(typeof b.opacity === "number" && b.opacity < 1)).length >= 2)) {
+          try { await loadManifoldKernel(); } catch { /* 加载失败退回分体描边 */ }
         }
         if (cancelled) return;
         const activePartKeys = new Set(Object.keys(snapshot.parts));
