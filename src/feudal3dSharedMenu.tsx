@@ -133,8 +133,8 @@ export function sharedLazyBrowserOverflowItem(o: { section?: string }): SharedIt
   return {
     id: "lazy-browser",
     section: o.section,
-    label: "懒石模型库",
-    title: "直接浏览懒石网项目列表，点项目把查看器网格提取成 GLB 并打开为 Feudal3D 新项目（保留装配层级与零件颜色，非可编辑零件）",
+    label: "整机参考库",
+    title: "直接浏览嘉立创机电工坊/懒石网项目列表，点项目把查看器网格提取成 GLB 并打开为 Feudal3D 新项目（三角网格零件，非可编辑参数化实体）",
     run: () => window.dispatchEvent(new Event(FEUDAL3D_LAZY_BROWSER_EVENT)),
   };
 }

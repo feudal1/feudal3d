@@ -13,6 +13,21 @@ export const FEUDAL3D_LAZY_BROWSER_EVENT = "feudal3d-lazy-browser";
 
 type LazyItem = { id: string; title: string; thumb: string; gold: number; soft: string; date: string };
 type Job = { state: string; message?: string; name?: string; bytes?: number; tooBig?: boolean; fileUrl?: string };
+type SourceId = "lazystones" | "jlc";
+
+const SOURCES: [SourceId, string][] = [
+  ["jlc", "嘉立创机电工坊"],
+  ["lazystones", "懒石网"],
+];
+
+const JLC_CATS: [string, string][] = [
+  ["2", "设备图纸"],
+  ["", "全部图纸"],
+  ["7", "型材DIY"],
+  ["3", "外壳图纸"],
+  ["5", "CNC图纸"],
+  ["6", "钣金图纸"],
+];
 
 const CATS: [string, string][] = [
   ["", "全部分类"],
@@ -31,7 +46,8 @@ const CATS: [string, string][] = [
 /** 模型超过参考模型 64MB 上限时交给 Feudal3dPage：拉 GLB 下来存成新项目再打开装配。 */
 export default function Feudal3dLazyBrowser({ onBigModel }: { onBigModel?: (name: string, url: string) => void | Promise<void> }) {
   const [open, setOpen] = useState(false);
-  const [cat, setCat] = useState("mechanical_equipment");
+  const [source, setSource] = useState<SourceId>("jlc");
+  const [cat, setCat] = useState("2");
   const [q, setQ] = useState("");
   const [page, setPage] = useState(1);
   const [items, setItems] = useState<LazyItem[]>([]);
@@ -45,12 +61,12 @@ export default function Feudal3dLazyBrowser({ onBigModel }: { onBigModel?: (name
     return () => window.removeEventListener(FEUDAL3D_LAZY_BROWSER_EVENT, on);
   }, []);
 
-  const load = useCallback(async (nextPage: number, append: boolean, catId: string, query: string) => {
+  const load = useCallback(async (nextPage: number, append: boolean, catId: string, query: string, sourceId: SourceId = source) => {
     setStatus("加载列表…");
     try {
       const origin = getChatProxyOrigin();
       const res = await fetch(
-        `${origin}/api/lazystones-list?cat=${encodeURIComponent(catId)}&search=${encodeURIComponent(query)}&page=${nextPage}`,
+        `${origin}/api/lazystones-list?source=${sourceId}&cat=${encodeURIComponent(catId)}&search=${encodeURIComponent(query)}&page=${nextPage}`,
         { signal: AbortSignal.timeout(30_000) },
       );
       const data = (await res.json()) as { items?: LazyItem[]; error?: string };
@@ -61,7 +77,7 @@ export default function Feudal3dLazyBrowser({ onBigModel }: { onBigModel?: (name
     } catch (err) {
       setStatus(`加载失败：${err instanceof Error ? err.message : String(err)}`);
     }
-  }, []);
+  }, [source]);
 
   useEffect(() => {
     if (open && !items.length) void load(1, false, cat, q);
@@ -83,7 +99,7 @@ export default function Feudal3dLazyBrowser({ onBigModel }: { onBigModel?: (name
       const res = await fetch(`${origin}/api/lazy3d-reference`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: it.id }),
+        body: JSON.stringify({ id: it.id, source }),
         signal: AbortSignal.timeout(15_000),
       });
       const d = (await res.json()) as { ok?: boolean; job?: string; message?: string };
@@ -121,14 +137,28 @@ export default function Feudal3dLazyBrowser({ onBigModel }: { onBigModel?: (name
     }
   };
 
+  const switchSource = (next: SourceId) => {
+    if (next === source) return;
+    const nextCat = next === "jlc" ? "2" : "mechanical_equipment";
+    setSource(next);
+    setCat(nextCat);
+    setPage(1);
+    setItems([]);
+    void load(1, false, nextCat, q, next);
+  };
+
   if (!open) return null;
+  const catOptions = source === "jlc" ? JLC_CATS : CATS;
   return (
-    <div role="dialog" aria-label="懒石模型库" style={backdropStyle} onClick={() => setOpen(false)}>
+    <div role="dialog" aria-label="整机参考库" style={backdropStyle} onClick={() => setOpen(false)}>
       <div style={sheetStyle} onClick={(e) => e.stopPropagation()}>
         <div style={headStyle}>
-          <strong style={{ whiteSpace: "nowrap" }}>懒石模型库</strong>
+          <strong style={{ whiteSpace: "nowrap" }}>整机参考库</strong>
+          <select value={source} style={inputStyle} title="切换模型来源" onChange={(e) => switchSource(e.target.value as SourceId)}>
+            {SOURCES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+          </select>
           <select value={cat} style={inputStyle} onChange={(e) => { setCat(e.target.value); setPage(1); void load(1, false, e.target.value, q); }}>
-            {CATS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+            {catOptions.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
           </select>
           <input
             value={q}

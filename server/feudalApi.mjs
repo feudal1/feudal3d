@@ -12,6 +12,7 @@ import { handleFeudal3dAiChat } from "./feudal3dAiChat.mjs";
 import { handleFeudal3dDevinChat } from "./feudal3dDevinChat.mjs";
 import { handleFeudalAiPublic } from "./feudalAiPublic.mjs";
 import {
+  fetchJlcList,
   fetchLazyList,
   getLazy3dReferenceGlb,
   getLazy3dReferenceJob,
@@ -1561,11 +1562,14 @@ export async function handleFeudal3dApi(req, res) {
     // 懒石模型库：列表 / 提取查看器网格转 GLB（异步任务；GLB 留在任务里给前端拉去开新项目）
     if (feudal3dPath === "/api/lazystones-list" && req.method === "GET") {
       try {
-        json(res, 200, await fetchLazyList({
-          cat: feudal3dUrl.searchParams.get("cat") || "",
+        const source = feudal3dUrl.searchParams.get("source") === "jlc" ? "jlc" : "lazystones";
+        const catParam = feudal3dUrl.searchParams.get("cat");
+        const args = {
+          cat: catParam ?? (source === "jlc" ? "2" : ""),
           search: feudal3dUrl.searchParams.get("search") || "",
           page: feudal3dUrl.searchParams.get("page") || "1",
-        }));
+        };
+        json(res, 200, source === "jlc" ? await fetchJlcList(args) : await fetchLazyList(args));
       } catch (err) {
         json(res, 500, { error: err instanceof Error ? err.message : String(err) });
       }
@@ -1575,10 +1579,11 @@ export async function handleFeudal3dApi(req, res) {
       try {
         const body = JSON.parse((await readRawBody(req)).toString("utf8") || "{}");
         const pid = String(body?.id ?? "").trim();
+        const source = body?.source === "jlc" ? "jlc" : "lazystones";
         if (!/^\d+$/.test(pid)) {
-          json(res, 400, { ok: false, message: "要懒石项目的数字 id" });
+          json(res, 400, { ok: false, message: "要模型项目的数字 id" });
         } else {
-          json(res, 200, { ok: true, job: startLazy3dReferenceJob(pid) });
+          json(res, 200, { ok: true, job: startLazy3dReferenceJob(pid, source) });
         }
       } catch (err) {
         json(res, 500, { ok: false, message: err instanceof Error ? err.message : String(err) });

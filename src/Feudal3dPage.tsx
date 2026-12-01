@@ -2481,7 +2481,7 @@ export default function Feudal3dPage() {
       if (!res.ok) throw new Error(`下载失败 HTTP ${res.status}`);
       const buf = await res.arrayBuffer();
       setClipNote("正在打包成项目…");
-      const stem = name.replace(/\.glb$/i, "").trim() || "懒石模型";
+      const stem = name.replace(/\.glb$/i, "").trim() || "参考模型";
       const project = await projectFromModelFile(new File([buf], name, { type: "model/gltf-binary" }), stem);
       setNativePart(null);
       setPendingPart(null);
@@ -2496,12 +2496,12 @@ export default function Feudal3dPage() {
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         setClipNote(`项目已打开但保存失败：${message}`);
-        appendFeudal3dLog("error", "懒石模型项目保存失败", message);
+        appendFeudal3dLog("error", "整机参考项目保存失败", message);
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      setClipNote(`打开懒石模型失败：${message}`);
-      appendFeudal3dLog("error", "懒石模型开新项目失败", message);
+      setClipNote(`打开整机参考模型失败：${message}`);
+      appendFeudal3dLog("error", "整机参考模型开新项目失败", message);
     }
   };
 
