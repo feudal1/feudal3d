@@ -94,9 +94,10 @@ function buildFrame(): Manifold {
     const x1 = s < 0 ? -PED_X + LIP_T : PED_X;
     adds.push(box(x0, 0, PAD_BOTTOM_Z, x1, 80, LIP_TOP));
   }
-  // 端头挡块随窄台宽（x±20）：靠人侧（下坡）18mm、靠桌侧 12mm，兜手柄端面底沿
-  adds.push(box(-PED_X, FRAME_Y1 - STOP_T, RAIL_Z0, PED_X, FRAME_Y1, PAD_BOTTOM_Z + 26));
-  adds.push(box(-PED_X, FRAME_Y0, RAIL_Z0, PED_X, FRAME_Y0 + STOP_T, PAD_BOTTOM_Z + 12));
+  // 端头挡块随窄台宽（x±20）：只做低位小坎，顶面比手柄身底沿（唇顶 z30）高 6/4mm，
+  // 兜手柄端面底沿即可，不再起高墙——放取不用垂直提到很高，视觉也不挡
+  adds.push(box(-PED_X, FRAME_Y1 - STOP_T, RAIL_Z0, PED_X, FRAME_Y1, PAD_BOTTOM_Z + 22));
+  adds.push(box(-PED_X, FRAME_Y0, RAIL_Z0, PED_X, FRAME_Y0 + STOP_T, PAD_BOTTOM_Z + 20));
   // 夹持座加宽到 x±40（夹距 80）：C 形钩槽咬桌边，抗整架侧滚
   adds.push(box(-CLAMP_X, EDGE_Y, CLAMP_LIP_BOTTOM, CLAMP_X, EDGE_Y + CLAMP_CHEEK_T, FOOT_T));
   adds.push(box(-CLAMP_X, CLAMP_LIP_Y0, CLAMP_LIP_BOTTOM, CLAMP_X, EDGE_Y + CLAMP_CHEEK_T, CLAMP_LIP_TOP));
@@ -199,7 +200,7 @@ const snapshot = {
   mates: [],
   warnings: [],
   parts,
-  notes: `按键盘桌边低架缩短缩小，但左右侧框由窄台纵梁、槽唇和端头挡块连成一体，打印不分离。适配山弯 Q34B 手柄（官方包络 155.3×103.9×65mm）；中间窄台（40mm 宽槽钢截面纵梁）：手柄肚皮骑双唇/嵌槽，握把悬空两侧，前后端头挡块（26/12mm）兜底沿，前倾 10° 以上的桌子滑不出去；夹持座加宽到 80mm 夹距抗侧翻；前 79mm 在桌面上、后 26mm 悬出 16.5mm 桌边，C 形钩槽带 0.8mm 总间隙。外廓约 80×115×62.5mm，打印体积约 ${(frameMesh.volumeMm3 / 1000).toFixed(1)}cm³。`,
+  notes: `按键盘桌边低架缩短缩小，但左右侧框由窄台纵梁、槽唇和端头挡块连成一体，打印不分离。适配山弯 Q34B 手柄（官方包络 155.3×103.9×65mm）；中间窄台（40mm 宽槽钢截面纵梁）：手柄肚皮骑双唇/嵌槽，握把悬空两侧，前后端头低位挡坎（高出底沿 6/4mm）兜端面底部，前倾 10° 以上的桌子滑不出去；夹持座加宽到 80mm 夹距抗侧翻；前 79mm 在桌面上、后 26mm 悬出 16.5mm 桌边，C 形钩槽带 0.8mm 总间隙。外廓约 80×115×62.5mm，打印体积约 ${(frameMesh.volumeMm3 / 1000).toFixed(1)}cm³。`,
 };
 
 const out = process.argv[2] || "E:\\my_data\\feudal3d_projects\\手柄桌边低架-Q34B-一体打印.f3d.json";
@@ -257,7 +258,7 @@ const note = `Q34B 手柄桌边低架（一体打印·中间窄台版）打印�
 设计口径：
 - 适配山弯 Q34B 手柄（官方包络 155.3×103.9×65mm）。
 - 中间窄台：整架是一根 40mm 宽（x±20）的纵梁，没有左右侧框。台面做成槽钢截面——两侧各 4mm 厚、16mm 高的矮唇，手柄肚皮骑在两条唇上（双轨）或嵌进槽里，侧滚被唇边兜住；两只握把悬空垂在窄台两侧。
-- 前后端头挡块随窄台宽：靠人侧（下坡）高 26mm、靠桌侧 12mm，手柄端面底沿被兜住，前倾 10°+ 的桌子也滑不出去。
+- 前后端头挡块随窄台宽，只做低位小坎：顶面只比手柄身底沿高 6mm（靠人侧/下坡）和 4mm（靠桌侧），兜住端面底沿防滑出，不起高墙、不挡视线，放取也不用提很高。
 - 夹持座在桌边局部加宽到 x±40（夹距 80mm）：C 形钩槽按 16.5mm 桌板厚 + 0.8mm 总间隙，4 套 M4 顶丝咬住桌板，抗整架侧翻。
 - 手柄中段在桌面上、尾部悬出桌边，充电线可以从窄台两侧走。
 
