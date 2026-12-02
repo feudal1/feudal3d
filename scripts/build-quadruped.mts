@@ -430,23 +430,30 @@ const upperOutline: Loop = [[-30,-10],[-14,-24],[155,-24],[164,-14],[164,18],[11
 // 减重槽右端同收91：r17.5孔边到92.5，槽端正切会退化。
 // 膝端顶角抬到18：端面栓孔part系横平竖直(z±12)后高位栓头Ø10顶到17，原顶边x158处仅15兜不住头。
 // 85H前后端面安装孔（猜测值待实测）：24×24阵单侧+x、近轴边孔离轴24——每关节每面4孔(u+{24,48},z±12)穿板拧端面。
-// 实测螺纹M2.6×5但用户只有M3×10：板开Ø3.4过孔，伺服孔实测时攻M3。85H机身随大腿pitch——孔阵part系横平竖直，不用逆旋转。
+// 实测螺丝M2.5×5（头Ø4）：板开Ø3.0过孔；丝杆只有5长，全部锁螺丝孔外侧开Ø4.5沉孔，栓层只留1.5——丝杆探进舵机端面3.5(>3)。
+// 85H机身随大腿pitch——孔阵part系横平竖直，不用逆旋转。
 const toPartXZ = (u:number,z:number,pitch:number):[number,number]=>[u*Math.cos(pitch)+z*Math.sin(pitch), -u*Math.sin(pitch)+z*Math.cos(pitch)];
-const upperFaceHoles = [0,upperLen].flatMap(j=>[24,48].flatMap(x=>[-12,12].map(z=>circle(1.7,j+x,z))));
+const upperFrontBoltXZ = [0,upperLen].flatMap(j=>[24,48].flatMap(x=>[-12,12].map(z=>[j+x,z] as [number,number])));
+const upperRearBoltXZ = [0,upperLen].flatMap(j=>[[37,-12],[37,12],[50,0]].map(([x,z])=>[j+x,z] as [number,number]));
+const upperBoltHoles = (pts:[number,number][],r:number)=>pts.map(([x,z])=>circle(r,x,z));
+const upperFaceHoles = upperBoltHoles(upperFrontBoltXZ,1.5);
+const upperFaceCounterbores = upperBoltHoles(upperFrontBoltXZ,2.25);
+const upperRearHoles = upperBoltHoles(upperRearBoltXZ,1.5);
+const upperRearCounterbores = upperBoltHoles(upperRearBoltXZ,2.25);
 const upperHoles = [circle(17.5),circle(17.5,upperLen),[[55,-6],[91,-6],[91,7],[55,7]]];
 // -t座孔r17.5：耳板/小腿板的后盘栓（±12圈）穿此孔探后盘——孔内留0.53穿栓缝；该侧无栓圈。
 // 减重槽右端收91：r17.5孔边到92.5，槽端留1.5不切。
-// 85H后端面安装孔实测3孔：u37一对±12 + u50居中——-t板髋/膝端各开3孔；
-// 膝端孔留而不画栓：板外1mm缝外是小腿-t板法兰头放不下，要拧用M4沉头(头Ø8埋进6mm板不凸外)。
-// 减重槽起点收到x57：后栓孔(50,0)Ø10栓头右边到55，槽起点再往前头缘就压到槽口。
-const upperHolesRear = [circle(17.5),circle(17.5,upperLen),[[57,-6],[91,-6],[91,7],[57,7]],
-  ...[0,upperLen].flatMap(j=>[[37,-12],[37,12],[50,0]].map(([x,z])=>circle(1.7,j+x,z)))];
+// 85H后端面安装孔实测3孔：u37一对±12 + u50居中——-t板髋/膝端各开3孔；沉孔后栓头不凸板面，膝端不再被小腿-t板挡住。
+// 减重槽起点收到x57：后栓孔(50,0)Ø4.5沉孔右边到52.25，槽起点再往前孔缘就压到槽口。
+const upperRearBaseHoles = [circle(17.5),circle(17.5,upperLen),[[57,-6],[91,-6],[91,7],[57,7]]];
 // 大腿板按舵机端面贴装：两板内面贴壳体两端面（壳体偏+12.5t→端面-11.75/36.75，内档48.5=壳体实测48.5）；
-// +t板4mm占36.75..40.75（端面栓孔穿板拧舵机面；舵盘背41.5离板外面0.75不再贴）、
-// -t板6mm占-17.75..-11.75（两端Ø30盘嵌进r17孔内：后盘-17.5..-13.5嵌4mm，前盘41.5起在板外）。
+// +t板4mm占36.75..40.75，拆2.5沉孔层+1.5栓层；-t板6mm占-17.75..-11.75，拆4.5沉孔层+1.5栓层。
+// 两端Ø30盘嵌进r17孔内：后盘-17.5..-13.5嵌4mm，前盘41.5起在板外。
 define("大腿双侧连杆",[
-  plate("镂空大腿侧板（舵机端面栓侧）",[upperOutline,...upperHoles,...upperFaceHoles],4,[0,40.75,0],C.shell,[1,0,0],[0,0,1],[0,-1,0]),
-  plate("镂空大腿侧板",[upperOutline,...upperHolesRear],6,[0,-11.75,0],C.shell,[1,0,0],[0,0,1],[0,-1,0]),
+  plate("镂空大腿侧板（舵机端面栓侧）·沉孔层",[upperOutline,...upperHoles,...upperFaceCounterbores],2.5,[0,40.75,0],C.shell,[1,0,0],[0,0,1],[0,-1,0]),
+  plate("镂空大腿侧板（舵机端面栓侧）·栓层",[upperOutline,...upperHoles,...upperFaceHoles],1.5,[0,38.25,0],C.shell,[1,0,0],[0,0,1],[0,-1,0]),
+  plate("镂空大腿侧板·栓层",[upperOutline,...upperRearBaseHoles,...upperRearHoles],1.5,[0,-11.75,0],C.shell,[1,0,0],[0,0,1],[0,-1,0]),
+  plate("镂空大腿侧板·沉孔层",[upperOutline,...upperRearBaseHoles,...upperRearCounterbores],4.5,[0,-13.25,0],C.shell,[1,0,0],[0,0,1],[0,-1,0]),
   // 撑块避开两端舵机包络：壳体x-12..53→髋占-12..53、膝占98..163，中间53..98留空放撑块。
   // 撑块下延到侧板底边-24从床面生根（block的at为中心），两端各嵌板2mm（内面-11.75/36.75嵌到-13.75/38.75）。
   ...[62,82].map(x=>block("大腿横向撑块",[10,52.5,34],[x,12.5,-7],C.frame,2)),
@@ -506,12 +513,14 @@ define("髋桥螺丝",[
     tube("M3法兰头Ø10",5,2.5,[x,-43.5,z],C.metal,[0,1,0],0,6),tube("M3丝杆",1.5,11.2,[x,-36.65,z],C.metal,[0,1,0])]),
 ],false);
 define("大腿螺丝",[
-  // 85H端面栓11×M3×10/腿（实测螺纹M2.6×5，用户只有M3×10攻M3）：+t板8颗（髋/膝机前端面各4）头Ø10法兰在板外面(40.75)丝杆探面36.75留0.15；
-  // -t板3颗仅髋机后端面（实测三角阵u37±12/u50,0）——膝端板外1mm缝外是小腿-t板栓头无处放；孔位同板孔part系横平竖直。
-  ...[0,upperLen].flatMap(j=>[24,48].flatMap(x=>[-12,12].flatMap(z=>[
-    tube("M3法兰头Ø10",5,2.5,[j+x,42,z],C.metal,[0,-1,0],0,6),tube("M3丝杆",1.5,3.85,[j+x,38.825,z],C.metal,[0,-1,0])]))),
-  ...[[37,-12],[37,12],[50,0]].flatMap(([x,z]):NativeBody[]=>[
-    tube("M3法兰头Ø10",5,2.5,[x,-19,z],C.metal,[0,1,0],0,6),tube("M3丝杆",1.5,3.85,[x,-13.825,z],C.metal,[0,1,0])]),
+  // 85H端面栓14×M2.5×5/腿：+t板8颗（髋/膝机前端面各4）、-t板6颗（髋/膝机后端面三角阵各3）。
+  // 头Ø4全沉进Ø4.5沉孔；栓层厚1.5，5mm丝杆探进舵机端面3.5(>3)。螺纹段藏进端面不画，可见丝杆画到离端面0.15。
+  ...upperFrontBoltXZ.flatMap(([x,z]):NativeBody[]=>[
+    tube("M2.5×5杯头Ø4（沉孔）",2,2.4,[x,39.45,z],C.metal,[0,-1,0]),
+    tube("M2.5丝杆",1.25,1.35,[x,37.575,z],C.metal,[0,-1,0])]),
+  ...upperRearBoltXZ.flatMap(([x,z]):NativeBody[]=>[
+    tube("M2.5×5杯头Ø4（沉孔）",2,2.4,[x,-14.45,z],C.metal,[0,1,0]),
+    tube("M2.5丝杆",1.25,1.35,[x,-12.575,z],C.metal,[0,1,0])]),
 ],false);
 define("小腿螺丝",[
   // 膝盘栓4×M3×10/侧：+t栓输出盘(面44.5)、-t栓后轴承盘(面-17.5，丝杆穿大腿板r17孔探盘)；
