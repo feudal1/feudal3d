@@ -120,7 +120,7 @@ function ratioMatesOf(s: HingeAssembly): RatioMate[] {
   return out;
 }
 
-function findFourBar(s: HingeAssembly): Bar | null {
+function findFourBar(s: HingeAssembly, preferId?: string): Bar | null {
   const joints: Joint[] = [];
   for (const m of s.mates) {
     if (m.suppressed || m.type !== HINGE_MATE_TYPE || m.entities.length !== 2) continue;
@@ -140,7 +140,9 @@ function findFourBar(s: HingeAssembly): Bar | null {
   const between = (x: string, y: string) => joints.find(j => touches(j, x) && touches(j, y));
   // 在铰链图里找「机架—两根接地杆—连杆—机架」主闭环。铰链数/零件数可以大于 4：
   // 多出来的滚子、平行副连杆只是挂在主闭环上的被动件，不能因为它们存在就放弃求解。
+  // 复合机构里会有多个四杆环：优先选包含被拖动/被电机驱动件的那个环作主闭环。
   const grounded = ids.filter(id => id !== ground && between(ground, id));
+  let fallback: Bar | null = null;
   for (let i = 0; i < grounded.length; i++) for (let j = i + 1; j < grounded.length; j++) {
     const [l1, l2] = [grounded[i], grounded[j]];
     const coupler = ids.find(id => id !== ground && id !== l1 && id !== l2
@@ -148,7 +150,7 @@ function findFourBar(s: HingeAssembly): Bar | null {
     if (!coupler) continue;
     const end = (jnt: Joint, id: string) => jnt.a === id ? jnt.aPt : jnt.bPt;
     const j1 = between(ground, l1)!, j2 = between(ground, l2)!, c1 = between(l1, coupler)!, c2 = between(l2, coupler)!;
-    return {
+    const out = {
       ground, l1, l2, coupler,
       gOn1: end(j1, ground), l1OnG: end(j1, l1),
       gOn2: end(j2, ground), l2OnG: end(j2, l2),
@@ -156,8 +158,10 @@ function findFourBar(s: HingeAssembly): Bar | null {
       l2OnC: end(c2, l2), cOn2: end(c2, coupler),
       joints,
     };
+    if (!preferId || preferId === l1 || preferId === l2 || preferId === coupler) return out;
+    fallback ??= out;
   }
-  return null;
+  return fallback;
 }
 
 /** 识别「机架-曲柄-连杆-滑块」：3 条铰链 + 1 条滑轨。滑轨方向取机架局部 XY。 */
@@ -240,10 +244,14 @@ function poseSliding(plane: Plane, localPoint: V, worldPoint: V, current: THREE.
   return m;
 }
 
+type PropagatedHinges = { poses: Map<string, THREE.Matrix4>; failed: boolean };
+
 /**
  * 主闭环外/开链的被动件传播：seeded（已解出的）件按铰链图往外带其它零件。
  * 只有一个铰点的件位置被钉住、姿态保持原样（自由滚子的局部自由度）；有两个不同铰点的件整体就位；
  * 带速比配合（齿轮/带轮）的件，在位置被铰点钉住的同时，转角按参照件的转角增量 ×k 追上去。
+ * 两个未解件互相铰接、另一端分别铰在已解件上时是二杆三副杆组：先把中间铰点按两圆交点闭合成二级杆组，
+ * 不能把其中一端先按单铰点开链拖走，否则第二级四杆/六杆复合机构的销钉会脱开。
  */
 function propagateHinges(
   s: HingeAssembly,
@@ -251,7 +259,7 @@ function propagateHinges(
   joints: Joint[],
   seed: Map<string, THREE.Matrix4>,
   plane: Plane,
-): Map<string, THREE.Matrix4> {
+): PropagatedHinges {
   const matrices = new Map(s.components.map(c => [c.id, seed.get(c.id) ?? matrixOf(s, c.id)]));
   const angle0 = new Map(s.components.map(c => [c.id, compAngle(plane, matrixOf(s, c.id))]));
   const ratios = ratioMatesOf(s);
@@ -259,16 +267,41 @@ function propagateHinges(
   const end = (j: Joint, id: string) => j.a === id ? j.aPt : j.bPt;
   const worldOf = (id: string, local: V) => to2(plane, world3(matrices.get(id)!, local));
   const ready = (id: string) => anchored.has(id) || solved.has(id);
-  for (let pass = 0; pass < 10; pass++) {
+  const compOf = (id: string) => s.components.find(c => c.id === id);
+  let failed = false;
+
+  const readyLinks = (id: string, exclude?: string) => {
+    const links: { other: string; selfPt: V; otherPt: V }[] = [];
+    for (const j of joints) {
+      const other = j.a === id ? j.b : j.b === id ? j.a : null;
+      if (!other || other === exclude || !ready(other)) continue;
+      links.push({ other, selfPt: end(j, id), otherPt: end(j, other) });
+    }
+    return links;
+  };
+  const selfPoints = (id: string) => {
+    const pts: V[] = [];
+    for (const j of joints) {
+      if (j.a !== id && j.b !== id) continue;
+      const p = end(j, id);
+      if (!pts.some(q => dist(p, q) < 0.01)) pts.push(p);
+    }
+    return pts;
+  };
+  const waitingDyad = (id: string) => {
+    for (const j of joints) {
+      const other = j.a === id ? j.b : j.b === id ? j.a : null;
+      if (!other || ready(other) || compOf(other)?.fixed) continue;
+      if (readyLinks(id, other).length && readyLinks(other, id).length) return true;
+    }
+    return false;
+  };
+
+  for (let pass = 0; pass < 10 && !failed; pass++) {
     let changed = false;
     for (const comp of s.components) {
       if (anchored.has(comp.id) || solved.has(comp.id) || comp.fixed) continue;
-      const links: { other: string; selfPt: V; otherPt: V }[] = [];
-      for (const j of joints) {
-        const other = j.a === comp.id ? j.b : j.b === comp.id ? j.a : null;
-        if (!other || !ready(other)) continue;
-        links.push({ other, selfPt: end(j, comp.id), otherPt: end(j, other) });
-      }
+      const links = readyLinks(comp.id);
       const drives: { other: string; k: number }[] = [];
       for (const rm of ratios) {
         if (rm.driven === comp.id && ready(rm.ref)) drives.push({ other: rm.ref, k: rm.k });
@@ -283,7 +316,7 @@ function propagateHinges(
       if (distinct.length >= 2) {
         const [p, q] = distinct;
         next = pose(plane, p.selfPt, q.selfPt, worldOf(p.other, p.otherPt), worldOf(q.other, q.otherPt), current);
-      } else if (links.length || drives.length) {
+      } else if ((links.length && (selfPoints(comp.id).length < 2 || !waitingDyad(comp.id))) || drives.length) {
         // 位置锚点：有铰点用铰点世界位置，没有就保持原位（纯速比驱动）
         const dAng = drives.length
           ? drives[0].k * wrapPi(compAngle(plane, matrices.get(drives[0].other)!) - angle0.get(drives[0].other)!)
@@ -311,9 +344,49 @@ function propagateHinges(
         changed = true;
       }
     }
+
+    // 二杆三副组：x/y 互相铰接，x 的另一端挂在已解点 X0、y 的另一端挂在已解点 Y0。
+    // 中间铰点既在以 X0 为圆心 rx 为半径的圆上，也在以 Y0 为圆心 ry 为半径的圆上。
+    const pending = s.components.filter(c => !anchored.has(c.id) && !solved.has(c.id) && !c.fixed);
+    let dyadSolved = false;
+    for (let xi = 0; xi < pending.length && !dyadSolved; xi++) {
+      for (let yi = xi + 1; yi < pending.length && !dyadSolved; yi++) {
+        const x = pending[xi].id, y = pending[yi].id;
+        const mutual = joints.find(j => (j.a === x && j.b === y) || (j.a === y && j.b === x));
+        if (!mutual) continue;
+        const xInt = end(mutual, x), yInt = end(mutual, y);
+        const xa = readyLinks(x, y).find(l => dist(l.selfPt, xInt) >= 0.01);
+        const ya = readyLinks(y, x).find(l => dist(l.selfPt, yInt) >= 0.01);
+        if (!xa || !ya) continue;
+        const x0 = worldOf(xa.other, xa.otherPt);
+        const y0 = worldOf(ya.other, ya.otherPt);
+        const rx = dist(xa.selfPt, xInt);
+        const ry = dist(ya.selfPt, yInt);
+        const hits = circleHits(x0, rx, y0, ry);
+        if (!hits.length) {
+          failed = true;
+          break;
+        }
+        const curX = to2(plane, world3(matrices.get(x)!, xInt));
+        const curY = to2(plane, world3(matrices.get(y)!, yInt));
+        let pin = hits[0], nearest = Infinity;
+        for (const h of hits) {
+          const score = d2(h, curX) + d2(h, curY);
+          if (score < nearest) { nearest = score; pin = h; }
+        }
+        const nx = pose(plane, xa.selfPt, xInt, x0, pin, matrices.get(x)!);
+        const ny = pose(plane, ya.selfPt, yInt, y0, pin, matrices.get(y)!);
+        solved.set(x, nx);
+        solved.set(y, ny);
+        matrices.set(x, nx);
+        matrices.set(y, ny);
+        changed = true;
+        dyadSolved = true;
+      }
+    }
     if (!changed) break;
   }
-  return solved;
+  return { poses: solved, failed };
 }
 
 /**
@@ -321,7 +394,7 @@ function propagateHinges(
  * 平行副连杆有两个铰点（它的约束和主连杆重复，是虚约束）。主环解完后按当前铰点把它们带到位；
  * 否则这些被动件会留在原地，应用内电机一走销钉就脱开。
  */
-function solveAuxiliaryHinges(s: HingeAssembly, bar: Bar, core: Map<string, THREE.Matrix4>, plane: Plane): Map<string, THREE.Matrix4> {
+function solveAuxiliaryHinges(s: HingeAssembly, bar: Bar, core: Map<string, THREE.Matrix4>, plane: Plane): PropagatedHinges {
   const coreIds = new Set([bar.ground, bar.l1, bar.l2, bar.coupler]);
   return propagateHinges(s, coreIds, bar.joints, core, plane);
 }
@@ -575,7 +648,7 @@ function solveOpenChain<T extends HingeAssembly>(s: T, drivenId: string, delta: 
   const anchored = new Set([...s.components.filter(c => c.fixed).map(c => c.id), drivenId]);
   const aux = propagateHinges(s, anchored, joints, seed, plane);
   const components = s.components.map(c => {
-    const m = seed.get(c.id) ?? aux.get(c.id);
+    const m = seed.get(c.id) ?? aux.poses.get(c.id);
     return m ? { ...c, transformSI: matrixToTransformSI(m) } : c;
   });
   return { snapshot: { ...s, components }, drivenDelta };
@@ -591,7 +664,7 @@ export function solvePlanarHinges<T extends HingeAssembly>(s: T, drivenId: strin
 }
 
 function solveFourBarHinges<T extends HingeAssembly>(s: T, drivenId: string, delta: THREE.Matrix4): { snapshot: T; drivenDelta: THREE.Matrix4 } | null {
-  const bar = findFourBar(s);
+  const bar = findFourBar(s, drivenId);
   if (!bar || (drivenId !== bar.l1 && drivenId !== bar.l2 && drivenId !== bar.coupler)) return null;
   const locals = drivenLocals(bar, drivenId);
   const gM = matrixOf(s, bar.ground);
@@ -641,8 +714,9 @@ function solveFourBarHinges<T extends HingeAssembly>(s: T, drivenId: string, del
   const after = asm.poses.get(drivenId) ?? before;
   const drivenDelta = after.clone().multiply(before.clone().invert());
   const auxiliary = solveAuxiliaryHinges(s, bar, asm.poses, plane);
+  if (auxiliary.failed) return { snapshot: s, drivenDelta: new THREE.Matrix4() };
   const components = s.components.map(c => {
-    const m = asm.poses.get(c.id) ?? auxiliary.get(c.id);
+    const m = asm.poses.get(c.id) ?? auxiliary.poses.get(c.id);
     return m ? { ...c, transformSI: matrixToTransformSI(m) } : c;
   });
   return { snapshot: { ...s, components }, drivenDelta };
@@ -676,7 +750,7 @@ export function rigidDeltaMoves(delta: THREE.Matrix4): boolean {
 
 /** 铰链销轴在世界坐标里的方向。平面铰链的局部点在零件 XY 上，销轴就是机架的局部 Z。 */
 export function hingePinAxis(s: HingeAssembly, drivenId: string): THREE.Vector3 | null {
-  const bar = findFourBar(s);
+  const bar = findFourBar(s, drivenId);
   const slider = findSliderCrank(s);
   let ground = bar && (drivenId === bar.l1 || drivenId === bar.l2 || drivenId === bar.coupler)
     ? bar.ground
