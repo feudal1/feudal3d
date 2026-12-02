@@ -7,19 +7,20 @@ import type { NativeBody } from "../src/feudal3dNative.ts";
 import { evaluateNativeBody } from "../src/feudal3dSolidKernel.ts";
 
 const TABLE_T = 16.5;
-const PAD_W = 160;
-const PAD_D = 110;
-const PAD_H = 60;
+// 山弯 Q34B 官方包络 155.3×103.9×65mm，宽/深各留约 1mm 放入间隙
+const PAD_W = 156;
+const PAD_D = 105;
+const PAD_H = 65;
 const PAD_BOTTOM_Z = 14;
 const PAD_Y0 = 1;
 const PAD_Y1 = PAD_Y0 + PAD_D;
 
 const FRAME_T = 12;
-const INNER_W = 166;
+const INNER_W = 162;
 const INNER_X = INNER_W / 2;
 const OUTER_X = INNER_X + FRAME_T;
 const FRAME_Y0 = -4;
-const FRAME_Y1 = 116;
+const FRAME_Y1 = 111;
 const FOOT_T = 4;
 const TOP_T = 4;
 const RAIL_Z0 = PAD_BOTTOM_Z - TOP_T;
@@ -126,7 +127,7 @@ console.log("干涉检查：一体架×桌板/手柄 均为 0；连通体数量 
 const meshes = new Map<string, { positions: number[]; indices: number[]; volumeMm3: number }>();
 for (const [name, solid] of [
   ["手柄一体桌边低架", frameSolid],
-  ["手柄参照160x110", padRefSolid],
+  ["手柄参照Q34B", padRefSolid],
   ["桌板参照16.5", tableRefSolid],
 ] as const) {
   const mesh = meshOf(solid);
@@ -139,12 +140,12 @@ const configuration = "默认";
 const tId = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1];
 const components = [
   { id: "手柄一体桌边低架-1", parentId: "", name: "手柄一体桌边低架（打印 1 件）", path: "feudal3d:手柄一体桌边低架", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
-  { id: "手柄参照-1", parentId: "", name: "手柄参照160x110（不打印）", path: "feudal3d:手柄参照160x110", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
+  { id: "手柄参照-1", parentId: "", name: "手柄参照Q34B（不打印）", path: "feudal3d:手柄参照Q34B", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
   { id: "桌板参照-1", parentId: "", name: "桌板参照16.5（不打印）", path: "feudal3d:桌板参照16.5", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
 ];
 const colors: Record<string, { color: string; opacity?: number }> = {
   手柄一体桌边低架: { color: "#3d6ea5" },
-  手柄参照160x110: { color: "#8fbf6f", opacity: 0.34 },
+  手柄参照Q34B: { color: "#8fbf6f", opacity: 0.34 },
   "桌板参照16.5": { color: "#b8b8b8", opacity: 0.24 },
 };
 const parts: Record<string, { nativeBodies: NativeBody[] }> = {};
@@ -157,7 +158,7 @@ for (const [name, rc] of Object.entries(colors)) {
 const frameMesh = meshes.get("手柄一体桌边低架")!;
 const snapshot = {
   format: "feudal3d-assembly-2",
-  name: "手柄桌边低架·160x110·一体打印",
+  name: "手柄桌边低架·Q34B·一体打印",
   sourcePath: "feudal3d://local",
   configuration,
   capturedAt: new Date().toISOString(),
@@ -165,10 +166,10 @@ const snapshot = {
   mates: [],
   warnings: [],
   parts,
-  notes: `按键盘桌边低架缩短缩小，但左右侧框由三根上托条、三根下横撑和中间加强肋连成一体，打印不分离。适配约 160×110×60mm 手柄；手柄底面抬高 14mm，前 79mm 在桌面上、后 31mm 悬出 16.5mm 桌边，C 形钩槽带 0.8mm 总间隙。外廓约 190×120×42.5mm，打印体积约 ${(frameMesh.volumeMm3 / 1000).toFixed(1)}cm³。`,
+  notes: `按键盘桌边低架缩短缩小，但左右侧框由三根上托条、三根下横撑和中间加强肋连成一体，打印不分离。适配山弯 Q34B 手柄（官方包络 155.3×103.9×65mm）；手柄底面抬高 14mm，前 79mm 在桌面上、后 26mm 悬出 16.5mm 桌边，C 形钩槽带 0.8mm 总间隙。外廓约 186×115×42.5mm，打印体积约 ${(frameMesh.volumeMm3 / 1000).toFixed(1)}cm³。`,
 };
 
-const out = process.argv[2] || "E:\\my_data\\feudal3d_projects\\手柄桌边低架-160x110-一体打印.f3d.json";
+const out = process.argv[2] || "E:\\my_data\\feudal3d_projects\\手柄桌边低架-Q34B-一体打印.f3d.json";
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, JSON.stringify(snapshot));
 console.log(`已写出 ${out}`);
@@ -218,18 +219,18 @@ mkdirSync(printDir, { recursive: true });
 const flatSideMap = (x: number, y: number, z: number): [number, number, number] => [y, z, x];
 writeBinarySTL(join(printDir, "手柄一体桌边低架-打印1件.stl"), dropToBed(frameMesh.positions, flatSideMap), frameMesh.indices);
 
-const note = `160×110 手柄桌边低架（一体打印版）打印与安装
+const note = `Q34B 手柄桌边低架（一体打印版）打印与安装
 
 设计口径：
-- 适配手柄包络约 160×110×60mm；左右内侧净宽 166mm。
+- 适配山弯 Q34B 手柄（官方包络 155.3×103.9×65mm），四周留约 1~3mm 放入间隙；左右内侧净宽 162mm。
 - 手柄底面距桌面 14mm，前后有 6mm 高薄挡边。
-- 桌边按 y=80mm：手柄前 79mm 在桌面上，后 31mm 悬出桌边。
+- 桌边按 y=80mm：手柄前 79mm 在桌面上，后 26mm 悬出桌边。
 - C 形钩槽按 16.5mm 桌板厚 + 0.8mm 总间隙设计，防止按压/取放时后翻或外滑。
 - 左右侧框已由三根上托条、三根下横撑和中间加强肋连成一体，只打印 1 件，不再分左右。
 
 打印：
 - 手柄一体桌边低架-打印1件.stl 已按侧框宽面躺平方向摆正；横向连接条在这个方向会变成竖墙。
-- 打印高度约 190mm，先确认打印空间 Z 向至少 195mm。
+- 打印高度约 186mm，先确认打印空间 Z 向至少 190mm。
 - 建议 PETG/ASA/PLA+，0.4 喷嘴，4 圈墙、30% 以上填充，底边加 6~8mm brim 防高细件倾倒。
 - 上层侧框跨过竖墙间距约 45~50mm，多数机器可直接桥接；拉丝或下垂明显时让切片软件只给上层侧框加支撑。
 
