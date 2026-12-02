@@ -12,18 +12,12 @@ const PAD_D = 105;
 const PAD_BOTTOM_Z = 14;
 const PAD_Y0 = 1;
 
-const FRAME_T = 12;
-const INNER_W = 162;
-const INNER_X = INNER_W / 2;
-const OUTER_X = INNER_X + FRAME_T;
 const FRAME_Y0 = -4;
 const FRAME_Y1 = 111;
 const FOOT_T = 4;
 const TOP_T = 4;
 const RAIL_Z0 = PAD_BOTTOM_Z - TOP_T;
-const POST_W = 12;
 const STOP_T = 4;
-const STOP_H = 6;
 
 const EDGE_Y = 80;
 const CLAMP_GAP = 0.8;
@@ -79,35 +73,36 @@ function meshOf(solid: Manifold): { positions: number[]; indices: number[]; volu
   };
 }
 
+// 中间窄台方案：整架 = 一根 40mm 宽（x±20）的纵梁，不要左右侧框。
+// 台面做成槽钢截面（两侧 16mm 矮唇），手柄肚皮嵌槽防侧滚；肚子宽就骑两道唇成双轨也稳。
+// 夹持座在桌边局部加宽到 x±40（夹距 80mm），抗整架侧翻。打印高度从 186 降到 80mm。
+const PED_X = 20;
+const CLAMP_X = 40;
+
 function buildFrame(): Manifold {
   const adds: Manifold[] = [];
-  for (const side of [-1, 1]) {
-    const x0 = side < 0 ? -OUTER_X : INNER_X;
-    const x1 = side < 0 ? -INNER_X : OUTER_X;
-    adds.push(box(x0, FRAME_Y0, 0, x1, FRAME_Y1, FOOT_T));
-    adds.push(box(x0, FRAME_Y0, RAIL_Z0, x1, FRAME_Y1, PAD_BOTTOM_Z));
-    for (const [y0, y1] of [[FRAME_Y0, 8], [25, 39], [60, 74], [FRAME_Y1 - POST_W, FRAME_Y1]] as const)
-      adds.push(box(x0, y0, FOOT_T, x1, y1, RAIL_Z0));
-    adds.push(box(x0, EDGE_Y, CLAMP_LIP_BOTTOM, x1, EDGE_Y + CLAMP_CHEEK_T, FOOT_T));
-    adds.push(box(x0, CLAMP_LIP_Y0, CLAMP_LIP_BOTTOM, x1, EDGE_Y + CLAMP_CHEEK_T, CLAMP_LIP_TOP));
+  // 窄台梁：底脚 z0..4 通长 + 台面 z11..14 通长，几段竖肋连接（中间留镂空省料）
+  adds.push(box(-PED_X, FRAME_Y0, 0, PED_X, FRAME_Y1, FOOT_T));
+  adds.push(box(-PED_X, FRAME_Y0, RAIL_Z0 + 1, PED_X, FRAME_Y1, PAD_BOTTOM_Z));
+  for (const [y0, y1] of [[FRAME_Y0, 18], [36, 58], [76, 96], [100, FRAME_Y1]] as const)
+    adds.push(box(-PED_X, y0, FOOT_T, PED_X, y1, RAIL_Z0 + 1));
+  // 槽钢唇边：x 两侧 4mm 厚矮墙，顶到 z30（台面上 16mm）；只铺 y0..80 中段，躲开肩键横梁
+  const LIP_T = 4;
+  const LIP_TOP = PAD_BOTTOM_Z + 16;
+  for (const s of [-1, 1]) {
+    const x0 = s < 0 ? -PED_X : PED_X - LIP_T;
+    const x1 = s < 0 ? -PED_X + LIP_T : PED_X;
+    adds.push(box(x0, 0, PAD_BOTTOM_Z, x1, 80, LIP_TOP));
   }
-  // 小槽钢思路：中段一块宽托板（y25..85）承住握把区——全手柄只有两只握把能够到
-  // 支撑面(z14)，托板盖住握把前后跨度即可，其余部位底下悬空也无所谓；
-  // 两端各一条细托条防翘头。前后不做高墙，只留矮端墙挡滑，省料不满包。
-  adds.push(box(-OUTER_X, 25, RAIL_Z0 + 1, OUTER_X, 85, PAD_BOTTOM_Z));
-  // 端头细托条一直长到端头挡块底下，把中间挡块接进主体（不然挡块悬空成分离体）
-  adds.push(box(-OUTER_X, FRAME_Y0, RAIL_Z0 + 1, OUTER_X, 9, PAD_BOTTOM_Z));
-  adds.push(box(-OUTER_X, 99, RAIL_Z0 + 1, OUTER_X, FRAME_Y1, PAD_BOTTOM_Z));
-  for (const x of [-45, 0, 45]) adds.push(box(x - 3, 25, FOOT_T, x + 3, 85, RAIL_Z0 + 1));
-  for (const y of [8, 40, 72, 100]) adds.push(box(-OUTER_X, y - 3, 0, OUTER_X, y + 3, FOOT_T));
-  // 矮挡块只留中间一段（x±40）：手柄居中放，端面中部必然是实体，滑动时中间被兜住即可，
-  // 两端不做挡墙省料不挡手。靠人侧（下坡）18mm、靠桌侧 12mm，只兜手柄底沿。
-  const BLOCK_X = 40;
-  adds.push(box(-BLOCK_X, FRAME_Y1 - STOP_T, RAIL_Z0, BLOCK_X, FRAME_Y1, PAD_BOTTOM_Z + 18));
-  adds.push(box(-BLOCK_X, FRAME_Y0, RAIL_Z0, BLOCK_X, FRAME_Y0 + STOP_T, PAD_BOTTOM_Z + 12));
+  // 端头挡块随窄台宽（x±20）：靠人侧（下坡）18mm、靠桌侧 12mm，兜手柄端面底沿
+  adds.push(box(-PED_X, FRAME_Y1 - STOP_T, RAIL_Z0, PED_X, FRAME_Y1, PAD_BOTTOM_Z + 26));
+  adds.push(box(-PED_X, FRAME_Y0, RAIL_Z0, PED_X, FRAME_Y0 + STOP_T, PAD_BOTTOM_Z + 12));
+  // 夹持座加宽到 x±40（夹距 80）：C 形钩槽咬桌边，抗整架侧滚
+  adds.push(box(-CLAMP_X, EDGE_Y, CLAMP_LIP_BOTTOM, CLAMP_X, EDGE_Y + CLAMP_CHEEK_T, FOOT_T));
+  adds.push(box(-CLAMP_X, CLAMP_LIP_Y0, CLAMP_LIP_BOTTOM, CLAMP_X, EDGE_Y + CLAMP_CHEEK_T, CLAMP_LIP_TOP));
 
   const cuts: Manifold[] = [];
-  for (const x of [-89, 89]) for (const y of [60, 74]) {
+  for (const x of [-32, 32]) for (const y of [60, 74]) {
     cuts.push(cylAt(x, y, CLAMP_LIP_BOTTOM - 0.1, [0, 0, 1], CLAMP_LIP_T + 0.8, 2.2));
     cuts.push(cylAt(x, y, CLAMP_LIP_BOTTOM - 0.1, [0, 0, 1], 3.7, 4.3, 6));
   }
@@ -125,8 +120,9 @@ function sphereAt(x: number, y: number, z: number, r: number): Manifold {
 // 在手柄局部坐标建（底面 z=0、宽方向 x 居中、纵深 y 0..103.9），最后平移到槽位。
 function buildPadRef(): Manifold {
   const parts: Manifold[] = [];
-  parts.push(box(-60, 18, 8, 60, 90, 34));                       // 主身板
-  parts.push(box(-68, 80, 18, 68, 102, 42));                     // 肩键/扳机横梁（前侧高肩）
+  parts.push(box(-60, 18, 20, 60, 90, 34));                      // 主身板（上部宽体）
+  parts.push(box(-13, 25, 8, 13, 85, 20));                       // 中腹凸起（嵌进窄台槽内的部分）
+  parts.push(box(-68, 80, 24, 68, 102, 42));                     // 肩键/扳机横梁（底部抬高躲开槽唇）
   for (const s of [-1, 1]) {                                     // 左右握把（胶囊）
     const ax = s * 44, ay = 76, az = 24;                         // 上端（接主身板）
     const bx = s * 62, by = 40, bz = 14;                         // 下端（外张下垂）
@@ -141,7 +137,8 @@ function buildPadRef(): Manifold {
     parts.push(sphereAt(sx, sy, 47, 9));
   }
   const local = unionAll(parts);
-  const placed = local.translate([0, PAD_Y0 + (PAD_D - 103.9) / 2, PAD_BOTTOM_Z]);
+  // 窄台承托姿态：宽体底面（局部 z20）骑在两条槽唇顶（z30）上成双轨，中腹悬在槽里，握把垂在窄台两侧
+  const placed = local.translate([0, PAD_Y0 + (PAD_D - 103.9) / 2, PAD_BOTTOM_Z - 4]);
   local.delete();
   return placed;
 }
@@ -202,7 +199,7 @@ const snapshot = {
   mates: [],
   warnings: [],
   parts,
-  notes: `按键盘桌边低架缩短缩小，但左右侧框由中段宽托板、底撑和中间矮挡块连成一体，打印不分离。适配山弯 Q34B 手柄（官方包络 155.3×103.9×65mm）；手柄底面抬高 14mm，小槽钢式：中段宽托板承握把 + 前后中间矮挡块（18/12mm）兜底沿，前倾 10° 以上的桌子滑不出去；前 79mm 在桌面上、后 26mm 悬出 16.5mm 桌边，C 形钩槽带 0.8mm 总间隙。外廓约 186×115×42.5mm，打印体积约 ${(frameMesh.volumeMm3 / 1000).toFixed(1)}cm³。`,
+  notes: `按键盘桌边低架缩短缩小，但左右侧框由窄台纵梁、槽唇和端头挡块连成一体，打印不分离。适配山弯 Q34B 手柄（官方包络 155.3×103.9×65mm）；中间窄台（40mm 宽槽钢截面纵梁）：手柄肚皮骑双唇/嵌槽，握把悬空两侧，前后端头挡块（26/12mm）兜底沿，前倾 10° 以上的桌子滑不出去；夹持座加宽到 80mm 夹距抗侧翻；前 79mm 在桌面上、后 26mm 悬出 16.5mm 桌边，C 形钩槽带 0.8mm 总间隙。外廓约 80×115×62.5mm，打印体积约 ${(frameMesh.volumeMm3 / 1000).toFixed(1)}cm³。`,
 };
 
 const out = process.argv[2] || "E:\\my_data\\feudal3d_projects\\手柄桌边低架-Q34B-一体打印.f3d.json";
@@ -255,30 +252,28 @@ mkdirSync(printDir, { recursive: true });
 const flatSideMap = (x: number, y: number, z: number): [number, number, number] => [y, z, x];
 writeBinarySTL(join(printDir, "手柄一体桌边低架-打印1件.stl"), dropToBed(frameMesh.positions, flatSideMap), frameMesh.indices);
 
-const note = `Q34B 手柄桌边低架（一体打印版）打印与安装
+const note = `Q34B 手柄桌边低架（一体打印·中间窄台版）打印与安装
 
 设计口径：
-- 适配山弯 Q34B 手柄（官方包络 155.3×103.9×65mm），四周留约 1~3mm 放入间隙；左右内侧净宽 162mm。
-- 小槽钢式：中段一块 60mm 宽整宽托板承住两只握把（全手柄只有握把能够到支撑面），两端细托条防翘头；前后只在中间留矮挡块（x±40mm，靠人侧高 18mm、靠桌侧 12mm）兜住手柄底沿，两端通透不挡手——桌面前倾 10°+ 手柄往人这边滑，底沿被矮墙兜住骑不上去，也不满包挡手。
-- 桌边按 y=80mm：手柄前 79mm 在桌面上，后 26mm 悬出桌边。
-- C 形钩槽按 16.5mm 桌板厚 + 0.8mm 总间隙设计，防止按压/取放时后翻或外滑。
-- 左右侧框已由中段宽托板、底撑和中间矮挡块连成一体，只打印 1 件，不再分左右。
+- 适配山弯 Q34B 手柄（官方包络 155.3×103.9×65mm）。
+- 中间窄台：整架是一根 40mm 宽（x±20）的纵梁，没有左右侧框。台面做成槽钢截面——两侧各 4mm 厚、16mm 高的矮唇，手柄肚皮骑在两条唇上（双轨）或嵌进槽里，侧滚被唇边兜住；两只握把悬空垂在窄台两侧。
+- 前后端头挡块随窄台宽：靠人侧（下坡）高 26mm、靠桌侧 12mm，手柄端面底沿被兜住，前倾 10°+ 的桌子也滑不出去。
+- 夹持座在桌边局部加宽到 x±40（夹距 80mm）：C 形钩槽按 16.5mm 桌板厚 + 0.8mm 总间隙，4 套 M4 顶丝咬住桌板，抗整架侧翻。
+- 手柄中段在桌面上、尾部悬出桌边，充电线可以从窄台两侧走。
 
 打印：
-- 手柄一体桌边低架-打印1件.stl 已按侧框宽面躺平方向摆正；横向连接条在这个方向会变成竖墙。
-- 打印高度约 186mm，先确认打印空间 Z 向至少 190mm。
-- 建议 PETG/ASA/PLA+，0.4 喷嘴，4 圈墙、30% 以上填充，底边加 6~8mm brim 防高细件倾倒。
-- 打印体积约 110cm³（薄板切片后基本是实墙），估计 PETG 110~140g、6 小时上下。
+- STL 已按躺平方向摆正，打印高度只有约 80mm，床面占地约 115×63mm，普通机器随便打。
+- 建议 PETG/ASA/PLA+，0.4 喷嘴，4 圈墙、30% 以上填充。体积约 92cm³，估 PETG 90~110g、3~4 小时。
+- 窄台竖肋之间的镂空在躺平方向是竖墙开孔，正常桥接即可，一般不用支撑。
 
 五金：
-- 左右底唇各 2 个 M4 顶丝位，共 4 套 M4×16 顶丝/手拧螺丝 + M4 螺母。
-- 螺母压进底唇六角袋，顶丝向上顶桌底；顶丝端建议垫橡胶片/热熔胶垫保护桌板。
+- 4 套 M4×16 顶丝/手拧螺丝 + M4 螺母。螺母压进底唇六角袋，顶丝向上顶桌底；顶丝端建议垫橡胶片/热熔胶垫保护桌板。
 - 孔位按使用方向竖直设计；躺平打印后如有少量垂料，用 4mm 钻头轻轻清理即可。
 
 安装：
 1. 把 C 形钩槽从桌边外侧滑到 16.5mm 桌板上，确认底唇进入桌底。
-2. 装入 4 套 M4 螺母和顶丝，均匀拧紧。
-3. 手柄从上方放入，会自然滑靠到靠人侧矮墙；拿的时候向上提即可。中段托板两侧的大镂空可以走充电线。
-`;
+2. 装入 4 套 M4 螺母和顶丝，均匀拧紧——夹距 80mm，拧紧后架子不会左右晃。
+3. 手柄对准窄台从上方放下去，肚皮骑在槽唇上、握把垂在两侧；会自然滑靠到靠人侧挡块。拿的时候向上提即可。
+`
 writeFileSync(join(printDir, "打印说明.txt"), note, "utf8");
 console.log(`STL ${printDir}\\手柄一体桌边低架-打印1件.stl + 打印说明.txt`);
