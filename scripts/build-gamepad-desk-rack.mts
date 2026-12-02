@@ -88,19 +88,24 @@ function buildFrame(): Manifold {
     adds.push(box(x0, FRAME_Y0, RAIL_Z0, x1, FRAME_Y1, PAD_BOTTOM_Z));
     for (const [y0, y1] of [[FRAME_Y0, 8], [25, 39], [60, 74], [FRAME_Y1 - POST_W, FRAME_Y1]] as const)
       adds.push(box(x0, y0, FOOT_T, x1, y1, RAIL_Z0));
-    adds.push(box(x0, FRAME_Y0, PAD_BOTTOM_Z, x1, FRAME_Y0 + STOP_T, PAD_BOTTOM_Z + STOP_H));
     adds.push(box(x0, EDGE_Y, CLAMP_LIP_BOTTOM, x1, EDGE_Y + CLAMP_CHEEK_T, FOOT_T));
     adds.push(box(x0, CLAMP_LIP_Y0, CLAMP_LIP_BOTTOM, x1, EDGE_Y + CLAMP_CHEEK_T, CLAMP_LIP_TOP));
   }
-  for (const y of [8, 55, 104]) {
-    adds.push(box(-OUTER_X, y - 3.5, RAIL_Z0, OUTER_X, y + 3.5, PAD_BOTTOM_Z));
+  // 托盘底板：四条 20mm 宽整宽托板，缝 12mm——Q34B 握把端直径约 27mm 塞不进缝，
+  // 斜坡上圆握把也不会滚进镂空里卡住。原来 7mm 细条 + 40mm 大洞的托法在斜桌上必滑。
+  const PLANK_W = 20;
+  const PLANK_YS = [8, 40, 72, 100];
+  for (const y of PLANK_YS) {
+    adds.push(box(-OUTER_X, y - PLANK_W / 2, RAIL_Z0, OUTER_X, y + PLANK_W / 2, PAD_BOTTOM_Z));
     for (const x of [-45, 0, 45]) adds.push(box(x - 3, y - 3, FOOT_T, x + 3, y + 3, RAIL_Z0));
   }
-  for (const y of [8, 55, 104]) adds.push(box(-OUTER_X, y - 3, 0, OUTER_X, y + 3, FOOT_T));
-  // 靠人一侧整宽挡墙：桌面前倾 10°+ 时手柄会往人这边滑，25mm 高墙把它兜在槽里。
-  // 挡墙从底脚(z=4)起到 PAD_BOTTOM_Z+25，兼作整宽横梁加强一体刚性。
+  for (const y of PLANK_YS) adds.push(box(-OUTER_X, y - 3, 0, OUTER_X, y + 3, FOOT_T));
+  // 前后两端都做整宽挡墙，手柄彻底关在托盘里：靠人侧 25mm（下坡主挡），
+  // 靠桌侧 20mm（装反/震动回滑也出不来）。墙从底脚(z=4)起，兼作整宽横梁加强一体刚性。
   const WALL_H = 25;
+  const FRONT_WALL_H = 20;
   adds.push(box(-OUTER_X, FRAME_Y1 - STOP_T, FOOT_T, OUTER_X, FRAME_Y1, PAD_BOTTOM_Z + WALL_H));
+  adds.push(box(-OUTER_X, FRAME_Y0, FOOT_T, OUTER_X, FRAME_Y0 + STOP_T, PAD_BOTTOM_Z + FRONT_WALL_H));
 
   const cuts: Manifold[] = [];
   for (const x of [-89, 89]) for (const y of [60, 74]) {
@@ -198,7 +203,7 @@ const snapshot = {
   mates: [],
   warnings: [],
   parts,
-  notes: `按键盘桌边低架缩短缩小，但左右侧框由三根上托条、三根下横撑和中间加强肋连成一体，打印不分离。适配山弯 Q34B 手柄（官方包络 155.3×103.9×65mm）；手柄底面抬高 14mm，靠人一侧有 25mm 高整宽挡墙防前滑（桌面前倾 10° 以上也兜得住），前 79mm 在桌面上、后 26mm 悬出 16.5mm 桌边，C 形钩槽带 0.8mm 总间隙。外廓约 186×115×42.5mm，打印体积约 ${(frameMesh.volumeMm3 / 1000).toFixed(1)}cm³。`,
+  notes: `按键盘桌边低架缩短缩小，但左右侧框由四条整宽托板、底撑和前后挡墙连成一体，打印不分离。适配山弯 Q34B 手柄（官方包络 155.3×103.9×65mm）；手柄底面抬高 14mm，托盘式：前后整宽挡墙（25/20mm）+ 底板缝仅 12mm，前倾 10° 以上的桌子也滑不出去；前 79mm 在桌面上、后 26mm 悬出 16.5mm 桌边，C 形钩槽带 0.8mm 总间隙。外廓约 186×115×42.5mm，打印体积约 ${(frameMesh.volumeMm3 / 1000).toFixed(1)}cm³。`,
 };
 
 const out = process.argv[2] || "E:\\my_data\\feudal3d_projects\\手柄桌边低架-Q34B-一体打印.f3d.json";
@@ -255,16 +260,16 @@ const note = `Q34B 手柄桌边低架（一体打印版）打印与安装
 
 设计口径：
 - 适配山弯 Q34B 手柄（官方包络 155.3×103.9×65mm），四周留约 1~3mm 放入间隙；左右内侧净宽 162mm。
-- 手柄底面距桌面 14mm；靠人一侧是 25mm 高整宽挡墙——桌面前倾 10°+ 手柄也只会斜靠在墙里，滑不出去。
+- 托盘式：手柄底面距桌面 14mm，前后两端都是整宽挡墙（靠人侧 25mm、靠桌侧 20mm），底板是四条 20mm 宽整宽托板、缝隙仅 12mm——握把（端部约 27mm）塞不进缝，桌面前倾 10°+ 手柄也只能斜靠在墙里，前后都滑不出去。
 - 桌边按 y=80mm：手柄前 79mm 在桌面上，后 26mm 悬出桌边。
 - C 形钩槽按 16.5mm 桌板厚 + 0.8mm 总间隙设计，防止按压/取放时后翻或外滑。
-- 左右侧框已由三根上托条、三根下横撑和中间加强肋连成一体，只打印 1 件，不再分左右。
+- 左右侧框已由四条整宽托板、底撑和前后挡墙连成一体，只打印 1 件，不再分左右。
 
 打印：
 - 手柄一体桌边低架-打印1件.stl 已按侧框宽面躺平方向摆正；横向连接条在这个方向会变成竖墙。
 - 打印高度约 186mm，先确认打印空间 Z 向至少 190mm。
 - 建议 PETG/ASA/PLA+，0.4 喷嘴，4 圈墙、30% 以上填充，底边加 6~8mm brim 防高细件倾倒。
-- 上层侧框跨过竖墙间距约 45~50mm，多数机器可直接桥接；拉丝或下垂明显时让切片软件只给上层侧框加支撑。
+- 整机是蛋格形竖板结构，打印体积约 149cm³，时间和用料比普通小件多（估计 8 小时上下，PETG 约 150~180g），这是斜坡托盘结构的代价；想省料可以找我出瘦身版。
 
 五金：
 - 左右底唇各 2 个 M4 顶丝位，共 4 套 M4×16 顶丝/手拧螺丝 + M4 螺母。
@@ -274,7 +279,7 @@ const note = `Q34B 手柄桌边低架（一体打印版）打印与安装
 安装：
 1. 把 C 形钩槽从桌边外侧滑到 16.5mm 桌板上，确认底唇进入桌底。
 2. 装入 4 套 M4 螺母和顶丝，均匀拧紧。
-3. 手柄从上方斜着放入，会自然靠向高挡墙一侧；拿的时候垂直向上提即可。中间下方仍保留低矮空隙，可放扁平小物或走线。
+3. 手柄从上方垂直放入托盘，会自然靠向高挡墙一侧；拿的时候向上提即可。底板 12mm 细缝可以走充电线。
 `;
 writeFileSync(join(printDir, "打印说明.txt"), note, "utf8");
 console.log(`STL ${printDir}\\手柄一体桌边低架-打印1件.stl + 打印说明.txt`);
