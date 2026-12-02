@@ -93,6 +93,24 @@ function chamferCutBox(sgn: number): Manifold {
   return t;
 }
 
+// 前端顶边斜切（y-z 面内顺梁长）：斜线从 (y80,z20) 降到 (y111,z10)，
+// 斜线以上材料在 y80 桌边外悬出段全部削掉——前端顶面成斜坡，悬臂楔形。
+function frontTaperCut(): Manifold {
+  const tang = new THREE.Vector3(0, 31, -10).normalize();   // 斜线方向（向端头降）
+  const nrml = new THREE.Vector3(0, 10, 31).normalize();    // 指向斜线以上（被削侧）
+  const cut = M.cube([70, 90, 70]);
+  const m = new THREE.Matrix4().makeBasis(tang, new THREE.Vector3(1, 0, 0), nrml);
+  const p0 = new THREE.Vector3(-45, 80, 20).addScaledVector(tang, -20);
+  m.setPosition(p0);
+  const half = cut.transform(m.elements as Mat4);
+  cut.delete();
+  // 只切 y80 桌边外悬出段（y80 以内的槽唇/承托严格不动）
+  const band = box(-45, 79.9, -25, 45, FRAME_Y1 + 1, 60);
+  const w = half.intersect(band);
+  half.delete(); band.delete();
+  return w;
+}
+
 // 侧面斜切（省料+外观，跟承托无关）：梁体 z0..14 侧条的上外侧沿长度方向整条削成斜坡面。
 // 右侧平面 x+z=26（外立面 x20 处 z6 以上开削，斜升到 x13 处 z13）；左侧镜像 -x+z=26。
 // 唇根以下全是斜坡，槽唇 z14 以上不受影响。
@@ -112,7 +130,7 @@ function sideBevelWedge(sgn: number): Manifold {
   return w;
 }
 
-function buildFrame(): Manifold {
+function buildFrame(withTaper = true): Manifold {
   const adds: Manifold[] = [];
   // 窄台梁：底脚 z0..4 通长 + 台面 z11..14 通长，几段竖肋连接（中间留镂空省料）
   adds.push(box(-PED_X, FRAME_Y0, 0, PED_X, FRAME_Y1, FOOT_T));
@@ -137,6 +155,7 @@ function buildFrame(): Manifold {
 
   const cuts: Manifold[] = [];
   for (const sgn of [1, -1]) cuts.push(chamferCutBox(sgn));
+  if (withTaper) cuts.push(frontTaperCut());   // 前端顶边斜切
   // 中段大镂空：手柄只骑两条唇边，台面中心永远不接触手柄，x±13 从底脚到台面整层切穿。
   // 留 y42..56 一根横梁连接两侧（端头挡块段和夹持颊板段本身也是横梁），抗扭防筷子腿。
   cuts.push(box(-13, 20, -0.1, 13, 42, PAD_BOTTOM_Z + 0.1));
@@ -182,7 +201,15 @@ function buildPadRef(): Manifold {
   return placed;
 }
 
-const frameSolid = buildFrame();
+const frameSolid = buildFrame(true);
+// 前端斜切切痕参照 = 无斜切的架体 − 有斜切的架体，正是被削掉的材料
+const taperRefSolid = (() => {
+  const noTaper = buildFrame(false);
+  const withTaper = buildFrame(true);
+  const w = noTaper.subtract(withTaper);
+  noTaper.delete(); withTaper.delete();
+  return w;
+})();
 // 斜口切痕参照：唇原矩形（x±16..20, y0..80, z26..30）与斜切半空间的交集，正是被削掉的三角棱柱
 function chamferWedgeRef(): Manifold {
   const parts: Manifold[] = [];
@@ -225,40 +252,12 @@ function taperPrismMesh(y0: number, y1: number, zRise: number) {
   const volumeMm3 = 0.5 * (y1 - y0) * zRise * 40;
   return { positions, indices, volumeMm3 };
 }
-// 四边候选矩阵：梁两端（靠人 y111 / 靠桌 y-4）× 两缘（底边 z0 / 顶边 z30）各画一块楔形参照，
-// 楔形厚端 10mm 都在端头、向梁内收 31mm 到 0——用户指哪块切哪块。
-function edgeWedgeMesh(yTip: number, zBase: number, up: boolean) {
-  const len = 31, thick = 10;
-  const yIn = yTip + (yTip > 50 ? -len : len);   // 靠人端往 -y 收，靠桌端往 +y 收
-  const z0 = zBase, z1 = zBase + (up ? thick : -thick);
-  const xs = [-20, 20];
-  const positions: number[] = [];
-  for (const x of xs) positions.push(x, yIn, z0, x, yTip, z0, x, yTip, z1);
-  let indices = [
-    0, 2, 1, 3, 4, 5,
-    0, 1, 4, 0, 4, 3,
-    1, 2, 5, 1, 5, 4,
-    0, 3, 5, 0, 5, 2,
-  ];
-  // 楔形在 y/z 两个方向都可能镜像（后端 y 反、顶边 z 反），镜像奇数次绕向翻转。
-  // 乘积为负 = 镜像奇数次 = 需要逐三角形换边保持外法线朝外、体积为正。
-  if ((yTip - yIn) * (z1 - z0) < 0) {
-    const flipped: number[] = [];
-    for (let i = 0; i < indices.length; i += 3) flipped.push(indices[i], indices[i + 2], indices[i + 1]);
-    indices = flipped;
-  }
-  return { positions, indices, volumeMm3: 0.5 * len * thick * 40 };
-}
 const meshes = new Map<string, { positions: number[]; indices: number[]; volumeMm3: number }>();
-// 底边楔形：zBase=0 往上厚（削底边）；顶边楔形：zBase=30 往下厚（削顶边/唇顶）
-meshes.set("斜切候选·前端底边", edgeWedgeMesh(111, 0, true));
-meshes.set("斜切候选·后端底边", edgeWedgeMesh(-4, 0, true));
-meshes.set("斜切候选·前端顶边", edgeWedgeMesh(111, 30, false));
-meshes.set("斜切候选·后端顶边", edgeWedgeMesh(-4, 30, false));
 for (const [name, solid] of [
   ["手柄一体桌边低架", frameSolid],
   ["手柄参照Q34B", padRefSolid],
   ["斜口切痕参照", chamferRefSolid],
+  ["前端斜切切痕参照", taperRefSolid],
   ["桌板参照16.5", tableRefSolid],
 ] as const) {
   const mesh = meshOf(solid);
@@ -274,20 +273,14 @@ const components = [
   { id: "手柄参照-1", parentId: "", name: "手柄参照Q34B（不打印）", path: "feudal3d:手柄参照Q34B", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
   { id: "桌板参照-1", parentId: "", name: "桌板参照16.5（不打印）", path: "feudal3d:桌板参照16.5", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
   { id: "斜口切痕参照-1", parentId: "", name: "斜口切痕参照（不打印·被削掉的两条三角棱柱）", path: "feudal3d:斜口切痕参照", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
-  { id: "斜切候选-前端底边", parentId: "", name: "斜切候选·前端底边（靠人端削底）", path: "feudal3d:斜切候选·前端底边", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
-  { id: "斜切候选-后端底边", parentId: "", name: "斜切候选·后端底边（靠桌端削底）", path: "feudal3d:斜切候选·后端底边", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
-  { id: "斜切候选-前端顶边", parentId: "", name: "斜切候选·前端顶边（靠人端削顶）", path: "feudal3d:斜切候选·前端顶边", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
-  { id: "斜切候选-后端顶边", parentId: "", name: "斜切候选·后端顶边（靠桌端削顶）", path: "feudal3d:斜切候选·后端顶边", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
+  { id: "前端斜切切痕参照-1", parentId: "", name: "前端斜切切痕参照（不打印·前端顶边被削掉的材料）", path: "feudal3d:前端斜切切痕参照", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
 ];
 const colors: Record<string, { color: string; opacity?: number }> = {
   手柄一体桌边低架: { color: "#3d6ea5" },
   手柄参照Q34B: { color: "#8fbf6f", opacity: 0.34 },
   "桌板参照16.5": { color: "#b8b8b8", opacity: 0.24 },
   "斜口切痕参照": { color: "#e6550d", opacity: 0.75 },
-  "斜切候选·前端底边": { color: "#c51f5d", opacity: 0.55 },
-  "斜切候选·后端底边": { color: "#0da8e6", opacity: 0.55 },
-  "斜切候选·前端顶边": { color: "#f2a33c", opacity: 0.55 },
-  "斜切候选·后端顶边": { color: "#7c3aed", opacity: 0.55 },
+  "前端斜切切痕参照": { color: "#f2a33c", opacity: 0.6 },
 };
 const parts: Record<string, { nativeBodies: NativeBody[] }> = {};
 for (const [name, rc] of Object.entries(colors)) {
@@ -371,7 +364,7 @@ const note = `Q34B 手柄桌边低架（一体打印·中间窄台版）打印�
 
 打印：
 - STL 已按躺平方向摆正，打印高度只有约 80mm，床面占地约 115×63mm，普通机器随便打。
-- 建议 PETG/ASA/PLA+，0.4 喷嘴，4 圈墙、30% 以上填充。体积约 74cm³（中段大镂空 + 唇顶斜口 + 侧面斜切），估 PETG 70~90g、3 小时上下。
+- 建议 PETG/ASA/PLA+，0.4 喷嘴，4 圈墙、30% 以上填充。体积约 76cm³（中段大镂空 + 唇顶斜口 + 前端顶边斜切），估 PETG 75~95g、3 小时上下。
 - 窄台竖肋之间的镂空在躺平方向是竖墙开孔，正常桥接即可，一般不用支撑。
 
 五金：
