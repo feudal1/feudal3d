@@ -93,23 +93,35 @@ function chamferCutBox(sgn: number): Manifold {
   return t;
 }
 
-// 前端顶边斜切（y-z 面内顺梁长）：斜线从 (y60,z24) 降到 (y100,z8)，斜线以上材料削掉。
-// 手柄肚皮在 y60 以后的承托随斜面走低，手柄前倾滑向端头；y100..111 不切——
-// 端头挡墙保持全高（z36），滑下来的手柄端面被它兜住，这就是"最下面才是挡的"。
+// 前端雪橇形斜切（y-z 面内顺梁长）：主斜线 (y60,z24) 一路降到 (y100,z4) 割到底，
+// 末端 y100..111 反向斜削成上勾唇 (y100,z4)→(y111,z14)——手柄顺斜面滑到底，
+// 端面底沿被勾起的唇兜住，不用高挡墙，上面完全不挡。
 function frontTaperCut(): Manifold {
-  const tang = new THREE.Vector3(0, 40, -16).normalize();   // 斜线方向（向端头降）
-  const nrml = new THREE.Vector3(0, 16, 40).normalize();    // 指向斜线以上（被削侧）
+  // 主斜面：割掉斜线以上
+  const tang = new THREE.Vector3(0, 40, -20).normalize();   // 斜线方向（向端头降到底）
+  const nrml = new THREE.Vector3(0, 20, 40).normalize();    // 指向斜线以上（被削侧）
   const cut = M.cube([90, 90, 90]);
   const m = new THREE.Matrix4().makeBasis(tang, new THREE.Vector3(1, 0, 0), nrml);
   const p0 = new THREE.Vector3(-45, 60, 24).addScaledVector(tang, -25);
   m.setPosition(p0);
   const half = cut.transform(m.elements as Mat4);
   cut.delete();
-  // 切到 y100 为止，端头挡墙段 y100..111 严格不动
   const band = box(-45, 59.9, -25, 45, 100.1, 60);
-  const w = half.intersect(band);
+  const main = half.intersect(band);
   half.delete(); band.delete();
-  return w;
+  // 末端反向勾唇：割掉上勾斜线以上，唇尖 z14、唇根 z4
+  const tang2 = new THREE.Vector3(0, 11, 10).normalize();
+  const nrml2 = new THREE.Vector3(0, -10, 11).normalize();
+  const cut2 = M.cube([70, 90, 70]);
+  const m2 = new THREE.Matrix4().makeBasis(tang2, new THREE.Vector3(1, 0, 0), nrml2);
+  const p2 = new THREE.Vector3(-45, 100, 4).addScaledVector(tang2, -20);
+  m2.setPosition(p2);
+  const half2 = cut2.transform(m2.elements as Mat4);
+  cut2.delete();
+  const band2 = box(-45, 100, -25, 45, FRAME_Y1 + 1, 60);
+  const hook = half2.intersect(band2);
+  half2.delete(); band2.delete();
+  return unionAll([main, hook]);
 }
 
 // 侧面斜切（省料+外观，跟承托无关）：梁体 z0..14 侧条的上外侧沿长度方向整条削成斜坡面。
@@ -156,7 +168,7 @@ function buildFrame(withTaper = true): Manifold {
 
   const cuts: Manifold[] = [];
   for (const sgn of [1, -1]) cuts.push(chamferCutBox(sgn));
-  if (withTaper) cuts.push(frontTaperCut());   // 前端顶边斜切
+  if (withTaper) cuts.push(frontTaperCut());   // 前端雪橇形斜切
   // 中段大镂空：手柄只骑两条唇边，台面中心永远不接触手柄，x±13 从底脚到台面整层切穿。
   // 留 y42..56 一根横梁连接两侧（端头挡块段和夹持颊板段本身也是横梁），抗扭防筷子腿。
   cuts.push(box(-13, 20, -0.1, 13, 42, PAD_BOTTOM_Z + 0.1));
@@ -365,7 +377,7 @@ const note = `Q34B 手柄桌边低架（一体打印·中间窄台版）打印�
 
 打印：
 - STL 已按躺平方向摆正，打印高度只有约 80mm，床面占地约 115×63mm，普通机器随便打。
-- 建议 PETG/ASA/PLA+，0.4 喷嘴，4 圈墙、30% 以上填充。体积约 78cm³（中段大镂空 + 唇顶斜口 + 前端长斜面+端头挡墙），估 PETG 75~95g、3 小时上下。
+- 建议 PETG/ASA/PLA+，0.4 喷嘴，4 圈墙、30% 以上填充。体积约 70cm³（中段大镂空 + 唇顶斜口 + 雪橇形斜面），估 PETG 70~85g、3 小时内。
 - 窄台竖肋之间的镂空在躺平方向是竖墙开孔，正常桥接即可，一般不用支撑。
 
 五金：
