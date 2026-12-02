@@ -93,19 +93,20 @@ function chamferCutBox(sgn: number): Manifold {
   return t;
 }
 
-// 前端顶边斜切（y-z 面内顺梁长）：斜线从 (y80,z20) 降到 (y111,z10)，
-// 斜线以上材料在 y80 桌边外悬出段全部削掉——前端顶面成斜坡，悬臂楔形。
+// 前端顶边斜切（y-z 面内顺梁长）：斜线从 (y60,z24) 降到 (y100,z8)，斜线以上材料削掉。
+// 手柄肚皮在 y60 以后的承托随斜面走低，手柄前倾滑向端头；y100..111 不切——
+// 端头挡墙保持全高（z36），滑下来的手柄端面被它兜住，这就是"最下面才是挡的"。
 function frontTaperCut(): Manifold {
-  const tang = new THREE.Vector3(0, 31, -10).normalize();   // 斜线方向（向端头降）
-  const nrml = new THREE.Vector3(0, 10, 31).normalize();    // 指向斜线以上（被削侧）
-  const cut = M.cube([70, 90, 70]);
+  const tang = new THREE.Vector3(0, 40, -16).normalize();   // 斜线方向（向端头降）
+  const nrml = new THREE.Vector3(0, 16, 40).normalize();    // 指向斜线以上（被削侧）
+  const cut = M.cube([90, 90, 90]);
   const m = new THREE.Matrix4().makeBasis(tang, new THREE.Vector3(1, 0, 0), nrml);
-  const p0 = new THREE.Vector3(-45, 80, 20).addScaledVector(tang, -20);
+  const p0 = new THREE.Vector3(-45, 60, 24).addScaledVector(tang, -25);
   m.setPosition(p0);
   const half = cut.transform(m.elements as Mat4);
   cut.delete();
-  // 只切 y80 桌边外悬出段（y80 以内的槽唇/承托严格不动）
-  const band = box(-45, 79.9, -25, 45, FRAME_Y1 + 1, 60);
+  // 切到 y100 为止，端头挡墙段 y100..111 严格不动
+  const band = box(-45, 59.9, -25, 45, 100.1, 60);
   const w = half.intersect(band);
   half.delete(); band.delete();
   return w;
@@ -364,7 +365,7 @@ const note = `Q34B 手柄桌边低架（一体打印·中间窄台版）打印�
 
 打印：
 - STL 已按躺平方向摆正，打印高度只有约 80mm，床面占地约 115×63mm，普通机器随便打。
-- 建议 PETG/ASA/PLA+，0.4 喷嘴，4 圈墙、30% 以上填充。体积约 76cm³（中段大镂空 + 唇顶斜口 + 前端顶边斜切），估 PETG 75~95g、3 小时上下。
+- 建议 PETG/ASA/PLA+，0.4 喷嘴，4 圈墙、30% 以上填充。体积约 78cm³（中段大镂空 + 唇顶斜口 + 前端长斜面+端头挡墙），估 PETG 75~95g、3 小时上下。
 - 窄台竖肋之间的镂空在躺平方向是竖墙开孔，正常桥接即可，一般不用支撑。
 
 五金：
