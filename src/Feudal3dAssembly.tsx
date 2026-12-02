@@ -6147,7 +6147,8 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
               { id: "open", section: "项目", label: "打开项目", disabled: busy, run: () => { void openProjectFromDisk(); } },
               sharedRecentOverflowItem({ section: "项目", disabled: busy, onRecent: () => setRecentOpen(true) }),
               sharedRevealFolderOverflowItem({ section: "项目", filePath: projectFilePath, disabled: busy, onReveal: revealProjectFolder }),
-              sharedLazyBrowserOverflowItem({ section: "项目" }),
+              sharedLazyBrowserOverflowItem({ section: "项目", source: "lazystones" }),
+              sharedLazyBrowserOverflowItem({ section: "项目", source: "jlc" }),
               ...sharedWindowOverflowItems({
                 windows: otherWindows,
                 selfInstance,

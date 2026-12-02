@@ -10,7 +10,7 @@ import { anotherFeudal3dWindowUrl } from "./instanceScope";
 import { isLocalOnlyProjectPath } from "./feudal3dLocalStore";
 import { feudal3dWindowMenuLabel, type Feudal3dLiveWindow } from "./feudal3dOpenSession";
 import { MODEL_REF_SITES, type ModelRefSite } from "./Feudal3dReferencePanel";
-import { FEUDAL3D_LAZY_BROWSER_EVENT } from "./Feudal3dLazyBrowser";
+import { FEUDAL3D_JLC_BROWSER_EVENT, FEUDAL3D_LAZY_BROWSER_EVENT, type ModelLibrarySource } from "./Feudal3dLazyBrowser";
 import { FEUDAL3D_OPEN_VIEWS } from "./Feudal3dViewOrientation";
 
 type SharedItem = Feudal3dOverflowItem & {
@@ -128,14 +128,16 @@ export function sharedRefSitesOverflowItem(o: {
   };
 }
 
-/** 懒石模型库：两页同一个入口，弹层挂在 Feudal3dPage（Feudal3dLazyBrowser 听事件开）。 */
-export function sharedLazyBrowserOverflowItem(o: { section?: string }): SharedItem {
+/** 懒石/嘉立创模型库：两页同一对入口，弹层挂在 Feudal3dPage（Feudal3dLazyBrowser 听各自事件开）。 */
+export function sharedLazyBrowserOverflowItem(o: { section?: string; source?: ModelLibrarySource }): SharedItem {
+  const source = o.source ?? "lazystones";
+  const jlc = source === "jlc";
   return {
-    id: "lazy-browser",
+    id: jlc ? "jlc-browser" : "lazy-browser",
     section: o.section,
-    label: "整机参考库",
-    title: "直接浏览嘉立创机电工坊/懒石网项目列表，点项目把查看器网格提取成 GLB 并打开为 Feudal3D 新项目（三角网格零件，非可编辑参数化实体）",
-    run: () => window.dispatchEvent(new Event(FEUDAL3D_LAZY_BROWSER_EVENT)),
+    label: jlc ? "嘉立创机电工坊" : "懒石模型库",
+    title: `直接浏览${jlc ? "嘉立创机电工坊" : "懒石网"}项目列表，点项目把查看器网格提取成 GLB 并打开为 Feudal3D 新项目（三角网格零件，非可编辑参数化实体）`,
+    run: () => window.dispatchEvent(new Event(jlc ? FEUDAL3D_JLC_BROWSER_EVENT : FEUDAL3D_LAZY_BROWSER_EVENT)),
   };
 }
 

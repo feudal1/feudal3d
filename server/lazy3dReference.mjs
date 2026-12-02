@@ -53,11 +53,14 @@ export function getLazy3dReferenceGlb(id) {
 // ---------- 列表（移植 python-tools/lazy3d/serve.py 的 parse_list） ----------
 
 export async function fetchLazyList({ cat = "", search = "", page = "1" } = {}) {
-  let url = `${WWW}/project?x=1`;
-  if (cat) url += `&category_type=${encodeURIComponent(cat)}`;
-  if (search) url += `&search=${encodeURIComponent(search)}`;
-  if (page && page !== "1") url += `&page=${encodeURIComponent(page)}`;
+  const query = new URLSearchParams();
+  if (cat) query.set("category_type", cat);
+  if (search) query.set("search", search);
+  if (page && page !== "1") query.set("page", page);
+  const qs = query.toString();
+  const url = `${WWW}/project${qs ? `?${qs}` : ""}`;
   const res = await fetch(url, { headers: FETCH_HEADERS, signal: AbortSignal.timeout(30_000) });
+  if (!res.ok) throw new Error(`懒石列表 HTTP ${res.status}`);
   const html = await res.text();
   const items = [];
   const pat = /href="https:\/\/www\.lazystones\.com\/project\/(\d+)"[^>]*>\s*<img class="img" src="([^"]+)"[^>]*alt="([^"]*)"/gs;

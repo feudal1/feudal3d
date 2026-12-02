@@ -1,24 +1,20 @@
 /**
- * 懒石模型库：在 Feudal3D 里直接浏览懒石网项目列表，
+ * 懒石/嘉立创模型库：在 Feudal3D 里直接浏览项目列表，
  * 点项目 → 服务端无头浏览器抓查看器网格转 GLB → 前端拉回来打成
  * importedBody 新项目直接开装配（不超 64MB 的顺手也进参考模型库）。
- * 懒石只给三角网格，产物是网格零件不是可编辑参数化实体。
- * 「更多」菜单项派 FEUDAL3D_LAZY_BROWSER_EVENT 打开，挂在 Feudal3dPage。
+ * 两个站只给三角网格，产物是网格零件不是可编辑参数化实体。
+ * 「更多」菜单按来源分别派事件打开，弹层挂在 Feudal3dPage。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { getChatProxyOrigin } from "./chatProxyUrl";
 
 export const FEUDAL3D_LAZY_BROWSER_EVENT = "feudal3d-lazy-browser";
+export const FEUDAL3D_JLC_BROWSER_EVENT = "feudal3d-jlc-browser";
 
 type LazyItem = { id: string; title: string; thumb: string; gold: number; soft: string; date: string };
 type Job = { state: string; message?: string; name?: string; bytes?: number; tooBig?: boolean; fileUrl?: string };
-type SourceId = "lazystones" | "jlc";
-
-const SOURCES: [SourceId, string][] = [
-  ["jlc", "嘉立创机电工坊"],
-  ["lazystones", "懒石网"],
-];
+export type ModelLibrarySource = "lazystones" | "jlc";
 
 const JLC_CATS: [string, string][] = [
   ["2", "设备图纸"],
@@ -43,11 +39,16 @@ const CATS: [string, string][] = [
   ["creative_design", "创意设计"],
 ];
 
+const SOURCE_META: Record<ModelLibrarySource, { label: string; event: string; defaultCat: string; cats: [string, string][] }> = {
+  lazystones: { label: "懒石模型库", event: FEUDAL3D_LAZY_BROWSER_EVENT, defaultCat: "mechanical_equipment", cats: CATS },
+  jlc: { label: "嘉立创机电工坊", event: FEUDAL3D_JLC_BROWSER_EVENT, defaultCat: "2", cats: JLC_CATS },
+};
+
 /** 模型超过参考模型 64MB 上限时交给 Feudal3dPage：拉 GLB 下来存成新项目再打开装配。 */
-export default function Feudal3dLazyBrowser({ onBigModel }: { onBigModel?: (name: string, url: string) => void | Promise<void> }) {
+export default function Feudal3dLazyBrowser({ source, onBigModel }: { source: ModelLibrarySource; onBigModel?: (name: string, url: string) => void | Promise<void> }) {
+  const meta = SOURCE_META[source];
   const [open, setOpen] = useState(false);
-  const [source, setSource] = useState<SourceId>("jlc");
-  const [cat, setCat] = useState("2");
+  const [cat, setCat] = useState(meta.defaultCat);
   const [q, setQ] = useState("");
   const [page, setPage] = useState(1);
   const [items, setItems] = useState<LazyItem[]>([]);
@@ -57,16 +58,16 @@ export default function Feudal3dLazyBrowser({ onBigModel }: { onBigModel?: (name
 
   useEffect(() => {
     const on = () => setOpen(true);
-    window.addEventListener(FEUDAL3D_LAZY_BROWSER_EVENT, on);
-    return () => window.removeEventListener(FEUDAL3D_LAZY_BROWSER_EVENT, on);
-  }, []);
+    window.addEventListener(meta.event, on);
+    return () => window.removeEventListener(meta.event, on);
+  }, [meta.event]);
 
-  const load = useCallback(async (nextPage: number, append: boolean, catId: string, query: string, sourceId: SourceId = source) => {
+  const load = useCallback(async (nextPage: number, append: boolean, catId: string, query: string) => {
     setStatus("加载列表…");
     try {
       const origin = getChatProxyOrigin();
       const res = await fetch(
-        `${origin}/api/lazystones-list?source=${sourceId}&cat=${encodeURIComponent(catId)}&search=${encodeURIComponent(query)}&page=${nextPage}`,
+        `${origin}/api/lazystones-list?source=${source}&cat=${encodeURIComponent(catId)}&search=${encodeURIComponent(query)}&page=${nextPage}`,
         { signal: AbortSignal.timeout(30_000) },
       );
       const data = (await res.json()) as { items?: LazyItem[]; error?: string };
@@ -137,26 +138,13 @@ export default function Feudal3dLazyBrowser({ onBigModel }: { onBigModel?: (name
     }
   };
 
-  const switchSource = (next: SourceId) => {
-    if (next === source) return;
-    const nextCat = next === "jlc" ? "2" : "mechanical_equipment";
-    setSource(next);
-    setCat(nextCat);
-    setPage(1);
-    setItems([]);
-    void load(1, false, nextCat, q, next);
-  };
-
   if (!open) return null;
-  const catOptions = source === "jlc" ? JLC_CATS : CATS;
+  const catOptions = meta.cats;
   return (
-    <div role="dialog" aria-label="整机参考库" style={backdropStyle} onClick={() => setOpen(false)}>
+    <div role="dialog" aria-label={meta.label} style={backdropStyle} onClick={() => setOpen(false)}>
       <div style={sheetStyle} onClick={(e) => e.stopPropagation()}>
         <div style={headStyle}>
-          <strong style={{ whiteSpace: "nowrap" }}>整机参考库</strong>
-          <select value={source} style={inputStyle} title="切换模型来源" onChange={(e) => switchSource(e.target.value as SourceId)}>
-            {SOURCES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
-          </select>
+          <strong style={{ whiteSpace: "nowrap" }}>{meta.label}</strong>
           <select value={cat} style={inputStyle} onChange={(e) => { setCat(e.target.value); setPage(1); void load(1, false, e.target.value, q); }}>
             {catOptions.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
           </select>

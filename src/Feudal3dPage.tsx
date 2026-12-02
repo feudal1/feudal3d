@@ -2861,7 +2861,8 @@ export default function Feudal3dPage() {
                             .catch((err) => setClipNote(`打不开项目文件夹：${err instanceof Error ? err.message : String(err)}`));
                         },
                       }),
-                      sharedLazyBrowserOverflowItem({}),
+                      sharedLazyBrowserOverflowItem({ source: "lazystones" }),
+                      sharedLazyBrowserOverflowItem({ source: "jlc" }),
                       ...sharedWindowOverflowItems({
                         windows: listedWindows,
                         selfInstance,
@@ -3593,7 +3594,8 @@ export default function Feudal3dPage() {
         />
       ) : null}
       <Feudal3dHarnessReference suppressThumb={assemblyOpen} />
-      <Feudal3dLazyBrowser onBigModel={openLazyProject} />
+      <Feudal3dLazyBrowser source="lazystones" onBigModel={openLazyProject} />
+      <Feudal3dLazyBrowser source="jlc" onBigModel={openLazyProject} />
     </div>
     {refPanelOpen ? <Feudal3dReferencePanel siteId={refSiteId} onSiteIdChange={setRefSiteId} onClose={() => setRefPanelOpen(false)} /> : null}
     {practiceOpen ? (
