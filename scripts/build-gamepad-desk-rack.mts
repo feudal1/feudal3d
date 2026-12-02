@@ -225,14 +225,36 @@ function taperPrismMesh(y0: number, y1: number, zRise: number) {
   const volumeMm3 = 0.5 * (y1 - y0) * zRise * 40;
   return { positions, indices, volumeMm3 };
 }
-// 候选A（品红）：悬出端局部斜削 y80..111 底边斜升 z0→z10，悬臂梁楔形，不影响桌面接触段
-// 候选B（橙色）：全长浅斜 y-4..111 底边斜升 z0→z10，侧看整条长斜线（桌面接触会变近桌边单线支撑）
-const taperAMesh = taperPrismMesh(80, 111, 10);
-const taperBMesh = taperPrismMesh(-4, 111, 10);
-
+// 四边候选矩阵：梁两端（靠人 y111 / 靠桌 y-4）× 两缘（底边 z0 / 顶边 z30）各画一块楔形参照，
+// 楔形厚端 10mm 都在端头、向梁内收 31mm 到 0——用户指哪块切哪块。
+function edgeWedgeMesh(yTip: number, zBase: number, up: boolean) {
+  const len = 31, thick = 10;
+  const yIn = yTip + (yTip > 50 ? -len : len);   // 靠人端往 -y 收，靠桌端往 +y 收
+  const z0 = zBase, z1 = zBase + (up ? thick : -thick);
+  const xs = [-20, 20];
+  const positions: number[] = [];
+  for (const x of xs) positions.push(x, yIn, z0, x, yTip, z0, x, yTip, z1);
+  let indices = [
+    0, 2, 1, 3, 4, 5,
+    0, 1, 4, 0, 4, 3,
+    1, 2, 5, 1, 5, 4,
+    0, 3, 5, 0, 5, 2,
+  ];
+  // 楔形在 y/z 两个方向都可能镜像（后端 y 反、顶边 z 反），镜像奇数次绕向翻转。
+  // 乘积为负 = 镜像奇数次 = 需要逐三角形换边保持外法线朝外、体积为正。
+  if ((yTip - yIn) * (z1 - z0) < 0) {
+    const flipped: number[] = [];
+    for (let i = 0; i < indices.length; i += 3) flipped.push(indices[i], indices[i + 2], indices[i + 1]);
+    indices = flipped;
+  }
+  return { positions, indices, volumeMm3: 0.5 * len * thick * 40 };
+}
 const meshes = new Map<string, { positions: number[]; indices: number[]; volumeMm3: number }>();
-meshes.set("斜切候选A悬臂楔形", taperAMesh);
-meshes.set("斜切候选B全长斜底", taperBMesh);
+// 底边楔形：zBase=0 往上厚（削底边）；顶边楔形：zBase=30 往下厚（削顶边/唇顶）
+meshes.set("斜切候选·前端底边", edgeWedgeMesh(111, 0, true));
+meshes.set("斜切候选·后端底边", edgeWedgeMesh(-4, 0, true));
+meshes.set("斜切候选·前端顶边", edgeWedgeMesh(111, 30, false));
+meshes.set("斜切候选·后端顶边", edgeWedgeMesh(-4, 30, false));
 for (const [name, solid] of [
   ["手柄一体桌边低架", frameSolid],
   ["手柄参照Q34B", padRefSolid],
@@ -252,16 +274,20 @@ const components = [
   { id: "手柄参照-1", parentId: "", name: "手柄参照Q34B（不打印）", path: "feudal3d:手柄参照Q34B", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
   { id: "桌板参照-1", parentId: "", name: "桌板参照16.5（不打印）", path: "feudal3d:桌板参照16.5", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
   { id: "斜口切痕参照-1", parentId: "", name: "斜口切痕参照（不打印·被削掉的两条三角棱柱）", path: "feudal3d:斜口切痕参照", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
-  { id: "斜切候选A-1", parentId: "", name: "斜切候选A参照（不打印·悬出端楔形 y80-111 底斜升10）", path: "feudal3d:斜切候选A悬臂楔形", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
-  { id: "斜切候选B-1", parentId: "", name: "斜切候选B参照（不打印·全长斜底 z0斜升10）", path: "feudal3d:斜切候选B全长斜底", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
+  { id: "斜切候选-前端底边", parentId: "", name: "斜切候选·前端底边（靠人端削底）", path: "feudal3d:斜切候选·前端底边", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
+  { id: "斜切候选-后端底边", parentId: "", name: "斜切候选·后端底边（靠桌端削底）", path: "feudal3d:斜切候选·后端底边", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
+  { id: "斜切候选-前端顶边", parentId: "", name: "斜切候选·前端顶边（靠人端削顶）", path: "feudal3d:斜切候选·前端顶边", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
+  { id: "斜切候选-后端顶边", parentId: "", name: "斜切候选·后端顶边（靠桌端削顶）", path: "feudal3d:斜切候选·后端顶边", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
 ];
 const colors: Record<string, { color: string; opacity?: number }> = {
   手柄一体桌边低架: { color: "#3d6ea5" },
   手柄参照Q34B: { color: "#8fbf6f", opacity: 0.34 },
   "桌板参照16.5": { color: "#b8b8b8", opacity: 0.24 },
   "斜口切痕参照": { color: "#e6550d", opacity: 0.75 },
-  "斜切候选A悬臂楔形": { color: "#c51f5d", opacity: 0.6 },
-  "斜切候选B全长斜底": { color: "#f2a33c", opacity: 0.4 },
+  "斜切候选·前端底边": { color: "#c51f5d", opacity: 0.55 },
+  "斜切候选·后端底边": { color: "#0da8e6", opacity: 0.55 },
+  "斜切候选·前端顶边": { color: "#f2a33c", opacity: 0.55 },
+  "斜切候选·后端顶边": { color: "#7c3aed", opacity: 0.55 },
 };
 const parts: Record<string, { nativeBodies: NativeBody[] }> = {};
 for (const [name, rc] of Object.entries(colors)) {
