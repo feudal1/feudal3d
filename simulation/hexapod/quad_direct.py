@@ -1,9 +1,10 @@
 """Direct joint-target MuJoCo bridge for the real quadruped (FeudalWorld stair gym).
 
 stdin/stdout JSONL protocol, one request per line:
-  {"op":"reset","session":"s","terrain":[{min,max}...],"start":[x,y,z]} -> state
+  {"op":"reset","session":"s","terrain":[{min,max}...],"start":[x,y,z],
+   "gait":"baseline|crawl"}                                          -> state
   {"op":"step","session":"s","seconds":0.1,"targets":[12 rad],
-   "walk":[vFwd,vLat,yawRate]}                                       -> state
+   "walk":[vFwd,vLat,yawRate],"gait":"baseline|crawl"}               -> state
   {"op":"close","session":"s"}                                          -> closed
 
 Two control modes per step:
@@ -28,7 +29,30 @@ import numpy as np
 from locomotion import xml_model, model_hash, ik, fk, rz
 
 ROOT = Path(__file__).resolve().parent
-CONTROLLER_REVISION = 'quad-direct-v1'
+CONTROLLER_REVISION = 'quad-direct-v1.1-crawl-select'
+
+# Selectable gait profiles. `crawl` is the flat-ground champion tuned in
+# quadruped-stairs/seeds/flat-creep-walk.json (8 s: 0.733 m forward,
+# 0.005 m lateral drift, no flight samples in deterministic MuJoCo).
+GAIT_PROFILES = {
+    'baseline': {},
+    'crawl': {
+        'periodS': 1.2006177221488374,
+        'duty': 0.7421994967269733,
+        'liftM': 0.042767915842484815,
+        'speedMps': 0.10742145032877813,
+        'spread': 0.914403323103561,
+        'heightM': 0.1901238924864697,
+    },
+}
+DEFAULT_GAIT_MODE = 'baseline'
+
+
+def gait_profile(mode):
+    mode = str(mode or DEFAULT_GAIT_MODE)
+    if mode not in GAIT_PROFILES:
+        raise ValueError(f'unknown gait mode {mode!r}; expected one of {sorted(GAIT_PROFILES)}')
+    return mode, GAIT_PROFILES[mode]
 
 
 def load_robot():
@@ -36,7 +60,7 @@ def load_robot():
 
 
 class QuadSim:
-    def __init__(self, robot=None, terrain=(), start=(0, 0, 0)):
+    def __init__(self, robot=None, terrain=(), start=(0, 0, 0), gait_mode=DEFAULT_GAIT_MODE):
         self.robot = robot or load_robot()
         self.model = mj.MjModel.from_xml_string(xml_model(self.robot, terrain))
         self.data = mj.MjData(self.model)
@@ -67,10 +91,23 @@ class QuadSim:
         g = {'heightM': self.robot['body']['heightM'], 'spread': 1., 'periodS': 1.1,
              'duty': .75, 'liftM': .045, 'speedMps': .12, 'yawRps': .6,
              'order': [2, 0, 3, 1][:n] if n <= 4 else list(range(n))}
-        self.gait = {**g, **self.robot.get('gait', {})}
-        self.home = np.array([fk(self.robot, i, [0, 0, 0]) for i in range(n)])
-        self.home[:, :2] *= self.gait['spread']
-        self.home[:, 2] = -self.gait['heightM'] + self.robot['links']['footRadiusM']
+        self.base_gait = {**g, **self.robot.get('gait', {})}
+        self.gait_mode, profile = gait_profile(gait_mode)
+        self.gait = {**self.base_gait, **profile}
+        self.home = self.home_positions()
+        # Match the initial joint pose to the requested crawl height instead of
+        # dropping the torso onto a zero-joint pose that is only correct for the
+        # CAD nominal height.
+        initial = []
+        self.data.qpos[2] = start[2] + self.gait['heightM']
+        for i in range(n):
+            q, _ = ik(self.robot, i, self.home[i])
+            self.data.qpos[self.qidx[3*i:3*i+3]] = q
+            initial.extend(q)
+        mj.mj_forward(self.model, self.data)
+        self.targets = np.array(initial)
+        self.desired = self.targets.copy()
+        self.filtered = self.targets.copy()
         self.feet = self.data.geom_xpos[self.foot_ids].copy()
         self.starts = self.feet.copy()
         self.ftargets = self.feet.copy()
@@ -80,9 +117,28 @@ class QuadSim:
         self.reference = self.data.qpos[:3].copy()
         self.reference_yaw = 0.
         self.walk_time = 0.
+        self.pitch = 0.
         # 地形盒（悬空踏板薄板也在内）：摆腿落点高度直接探测盒顶
         self.terrain_boxes = [(np.asarray(b['min'], float), np.asarray(b['max'], float))
                               for b in terrain]
+
+    def home_positions(self):
+        n = self.leg_count
+        home = np.array([fk(self.robot, i, [0, 0, 0]) for i in range(n)])
+        home[:, :2] *= self.gait['spread']
+        home[:, 2] = -self.gait['heightM'] + self.robot['links']['footRadiusM']
+        return home
+
+    def set_gait(self, mode):
+        mode, profile = gait_profile(mode)
+        if mode == self.gait_mode:
+            return
+        self.gait_mode = mode
+        self.gait = {**self.base_gait, **profile}
+        # Future swing targets use the newly selected home/spread/height. Current
+        # stance feet are deliberately not teleported; the reference height and
+        # next steps converge to the selected profile.
+        self.home = self.home_positions()
 
     def ground_z(self, x, y):
         top = 0.
@@ -133,14 +189,32 @@ class QuadSim:
             self.reference[:2] += self.velocity[:2] * period
             error = self.reference[:2] - self.data.qpos[:2]
             norm = np.linalg.norm(error)
-            if norm > .025:
-                self.reference[:2] = self.data.qpos[:2] + error * .025 / norm
+            lead = float(self.gait.get('refLeadM', .025))
+            if norm > lead:
+                self.reference[:2] = self.data.qpos[:2] + error * lead / norm
             self.reference_yaw += self.velocity[2] * period
             stance = [i for i in range(n) if not self.swing[i]]
             if stance:
                 self.reference[2] = (float(np.median(self.feet[stance, 2]))
                                      - self.robot['links']['footRadiusM'] + self.gait['heightM'])
-            rotation = rz(self.reference_yaw)
+            # 俯仰适应：用支撑足前后端高度差估计坡度，把参考系压向坡面方向。
+            # 水平机身爬楼时前后腿跨度被拉爆（前腿上阶后腿平地，腿拉到奇异），
+            # 机体俯仰贴合坡度后髋-足矢量恢复对称。pitch>0 = 抬头。
+            pitch_target = 0.
+            hspeed = float(np.linalg.norm(self.velocity[:2]))
+            if float(self.gait.get('pitchFollow', 0.)) <= 0.:
+                pitch_target = 0.
+            elif len(stance) >= 3 and hspeed > 1e-3:
+                vd = self.velocity[:2] / hspeed
+                projs = sorted((float((self.feet[i, :2] - self.reference[:2]) @ vd),
+                                float(self.feet[i, 2])) for i in stance)
+                (bp, bz), (fp, fz) = projs[0], projs[-1]
+                dh = fp - bp
+                if dh > .05:
+                    pitch_target = float(np.clip(math.atan2(fz - bz, dh), -.5, .5))
+            self.pitch += float(np.clip(pitch_target - self.pitch, -.6 * period, .6 * period))
+            cp, sp = math.cos(self.pitch), math.sin(self.pitch)
+            rotation = rz(self.reference_yaw) @ np.array([[1, 0, 0], [0, cp, sp], [0, -sp, cp]])
             for i in range(n):
                 slot = self.gait['order'].index(i)
                 phase = (self.walk_time / self.gait['periodS'] - slot / n) % 1
@@ -149,16 +223,60 @@ class QuadSim:
                     self.starts[i] = self.feet[i]
                     self.ftargets[i] = self.reference + rotation @ self.home[i]
                     self.ftargets[i, :2] += self.velocity[:2] * (self.gait['periodS'] * self.gait['duty'] * .5)
+                    # 爬楼重心前移等效手段：落足点整体往行进方向偏置，后腿落点
+                    # 更靠近/越过竖板，机体不被前后腿跨度撑死（平地默认 0 不影响）。
+                    hspeed = float(np.linalg.norm(self.velocity[:2]))
+                    if hspeed > 1e-4:
+                        direction = self.velocity[:2] / hspeed
+                        self.ftargets[i, :2] += direction * float(self.gait.get('forwardBiasM', 0.))
                     self.ftargets[i, 2] = self.ground_z(*self.ftargets[i, :2]) + self.robot['links']['footRadiusM']
+                    # 前向地形扫描（相当于高度计/教师的作弊感知）：盲爬时固定步幅
+                    # 够不到踏板（速度小→步幅小→目标点永远落在竖板前的死循环），
+                    # 扫到前进方向 probeAheadM 内有更高地面就把落点延进踏板内。
+                    ahead = float(self.gait.get('probeAheadM', 0.))
+                    hspeed = float(np.linalg.norm(self.velocity[:2]))
+                    if ahead > 0. and hspeed > 1e-4:
+                        direction = self.velocity[:2] / hspeed
+                        tx, ty = self.ftargets[i, 0], self.ftargets[i, 1]
+                        base_z = self.ground_z(tx, ty)
+                        best_d, best_z = 0., base_z
+                        for k in range(1, int(ahead / .01) + 1):
+                            d = k * .01
+                            z = self.ground_z(tx + direction[0] * d, ty + direction[1] * d)
+                            if z > base_z + .015 and z >= best_z:
+                                best_z, best_d = z, d
+                        if best_d > 0.:
+                            land = best_d + float(self.gait.get('probeLandM', .05))
+                            self.ftargets[i, 0] = tx + direction[0] * land
+                            self.ftargets[i, 1] = ty + direction[1] * land
+                            self.ftargets[i, 2] = best_z + self.robot['links']['footRadiusM']
                 if swing_now:
                     u = float(np.clip((phase - self.gait['duty']) / (1 - self.gait['duty']), 0, 1))
-                    blend = u ** 3 * (10 + u * (-15 + 6 * u))
-                    self.feet[i] = self.starts[i] + blend * (self.ftargets[i] - self.starts[i])
-                    self.feet[i, 2] += self.gait['liftM'] * 64 * u ** 3 * (1 - u) ** 3
+                    uh = min(u / .9, 1.)
+                    blend = uh ** 3 * (10 + uh * (-15 + 6 * uh))
+                    start, target = self.starts[i], self.ftargets[i]
+                    self.feet[i, :2] = start[:2] + blend * (target[:2] - start[:2])
+                    # 抬腿-平移-落下三段式竖直轨迹：先竖直抬到越障高度再前送，
+                    # 避免半程凸包轨迹撞台阶竖板（平地时退化为普通高抬腿摆动）。
+                    apex = max(start[2], target[2]) + self.gait['liftM']
+                    if u < .3:
+                        w = u / .3
+                        w = w * w * (3 - 2 * w)
+                        self.feet[i, 2] = start[2] + w * (apex - start[2])
+                    elif u < .55:
+                        self.feet[i, 2] = apex
+                    elif u < .9:
+                        w = (u - .55) / .35
+                        w = w * w * (3 - 2 * w)
+                        self.feet[i, 2] = apex + w * (target[2] - apex)
+                    else:
+                        self.feet[i, 2] = target[2]
                 elif self.swing[i]:
                     self.feet[i] = self.ftargets[i].copy()
                 self.swing[i] = swing_now
             desired = []
+            # 开环参考系 IK：推进力正来自“参考系领先机体”的错位，闭环换算会
+            # 把支撑腿指令变成实际足位、推进力归零（已验证会瘫痪，勿改回闭环）。
             for i in range(n):
                 q, _ = ik(self.robot, i, rotation.T @ (self.feet[i] - self.reference))
                 desired.extend(q)
@@ -168,7 +286,9 @@ class QuadSim:
         while self.queue and self.queue[0][0] <= self.time + 1e-9:
             _, self.desired = self.queue.popleft()
 
-    def step(self, seconds, targets=None, walk=None):
+    def step(self, seconds, targets=None, walk=None, gait=None):
+        if gait is not None:
+            self.set_gait(gait)
         if walk is not None:
             w = np.asarray(walk, dtype=float)
             if w.shape != (3,) or not np.isfinite(w).all():
@@ -218,6 +338,7 @@ class QuadSim:
                 'feet': self.data.geom_xpos[self.foot_ids].tolist(),
                 'contactForces': self.contact_forces.tolist(),
                 'fallen': self.fallen,
+                'gaitMode': self.gait_mode, 'gait': dict(self.gait),
                 'modelHash': model_hash(self.robot), 'calibrated': False,
                 'controllerRevision': CONTROLLER_REVISION}
 
@@ -237,13 +358,15 @@ def serve():
                 if len(sessions) >= 8 and sid not in sessions:
                     raise ValueError('too many simulation sessions')
                 sessions[sid] = (QuadSim(robot, terrain=request.get('terrain', []),
-                                         start=request.get('start', [0, 0, 0])), time.monotonic())
+                                         start=request.get('start', [0, 0, 0]),
+                                         gait_mode=request.get('gait', DEFAULT_GAIT_MODE)), time.monotonic())
                 result = sessions[sid][0].state()
             else:
                 if sid not in sessions:
                     raise ValueError('simulation session missing; reset required')
                 sim, _ = sessions[sid]
-                result = sim.step(request.get('seconds', .1), request.get('targets'), request.get('walk'))
+                result = sim.step(request.get('seconds', .1), request.get('targets'), request.get('walk'),
+                                  request.get('gait'))
                 sessions[sid] = (sim, time.monotonic())
             print(json.dumps({'id': request.get('id'), 'state': result}), flush=True)
         except Exception as exc:
