@@ -137,7 +137,6 @@ function buildFrame(): Manifold {
 
   const cuts: Manifold[] = [];
   for (const sgn of [1, -1]) cuts.push(chamferCutBox(sgn));
-  for (const sgn of [1, -1]) cuts.push(sideBevelWedge(sgn));   // 侧面斜切
   // 中段大镂空：手柄只骑两条唇边，台面中心永远不接触手柄，x±13 从底脚到台面整层切穿。
   // 留 y42..56 一根横梁连接两侧（端头挡块段和夹持颊板段本身也是横梁），抗扭防筷子腿。
   cuts.push(box(-13, 20, -0.1, 13, 42, PAD_BOTTOM_Z + 0.1));
@@ -197,8 +196,6 @@ function chamferWedgeRef(): Manifold {
   return unionAll(parts);
 }
 const chamferRefSolid = chamferWedgeRef();
-// 侧面斜切参照：与被削掉的楔形完全同一个形状（sideBevelWedge 重新生成一份）
-const sideBevelRefSolid = unionAll([sideBevelWedge(1), sideBevelWedge(-1)]);
 const padRefSolid = buildPadRef();
 const tableRefSolid = box(-130, -100, -TABLE_T, 130, EDGE_Y, 0);
 
@@ -212,12 +209,34 @@ const framePieces = frameSolid.decompose().length;
 if (framePieces !== 1) throw new Error(`一体架没有连成单一实体，decompose=${framePieces}`);
 console.log("干涉检查：一体架×桌板/手柄 均为 0；连通体数量 1");
 
+// 斜切候选参照（只画不切，用户指着选，选完才动刀）：y-z 平面内顺梁长的斜削楔形。
+// 楔形 = y-z 截面三角形 (y0,0)-(y1,0)-(y1,zRise) 沿 x±20 拉伸的三角棱柱，直接写顶点构造。
+function taperPrismMesh(y0: number, y1: number, zRise: number) {
+  const xs = [-20, 20];
+  const positions: number[] = [];
+  for (const x of xs) positions.push(x, y0, 0, x, y1, 0, x, y1, zRise);
+  // 顶点序：0,1,2 = x-20 侧三角形；3,4,5 = x+20 侧
+  const indices = [
+    0, 2, 1, 3, 4, 5,       // 两端三角面
+    0, 1, 4, 0, 4, 3,       // 底面 z0
+    1, 2, 5, 1, 5, 4,       // 立面 y1
+    0, 3, 5, 0, 5, 2,       // 斜面
+  ];
+  const volumeMm3 = 0.5 * (y1 - y0) * zRise * 40;
+  return { positions, indices, volumeMm3 };
+}
+// 候选A（品红）：悬出端局部斜削 y80..111 底边斜升 z0→z10，悬臂梁楔形，不影响桌面接触段
+// 候选B（橙色）：全长浅斜 y-4..111 底边斜升 z0→z10，侧看整条长斜线（桌面接触会变近桌边单线支撑）
+const taperAMesh = taperPrismMesh(80, 111, 10);
+const taperBMesh = taperPrismMesh(-4, 111, 10);
+
 const meshes = new Map<string, { positions: number[]; indices: number[]; volumeMm3: number }>();
+meshes.set("斜切候选A悬臂楔形", taperAMesh);
+meshes.set("斜切候选B全长斜底", taperBMesh);
 for (const [name, solid] of [
   ["手柄一体桌边低架", frameSolid],
   ["手柄参照Q34B", padRefSolid],
   ["斜口切痕参照", chamferRefSolid],
-  ["侧面斜切参照", sideBevelRefSolid],
   ["桌板参照16.5", tableRefSolid],
 ] as const) {
   const mesh = meshOf(solid);
@@ -233,14 +252,16 @@ const components = [
   { id: "手柄参照-1", parentId: "", name: "手柄参照Q34B（不打印）", path: "feudal3d:手柄参照Q34B", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
   { id: "桌板参照-1", parentId: "", name: "桌板参照16.5（不打印）", path: "feudal3d:桌板参照16.5", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
   { id: "斜口切痕参照-1", parentId: "", name: "斜口切痕参照（不打印·被削掉的两条三角棱柱）", path: "feudal3d:斜口切痕参照", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
-  { id: "侧面斜切参照-1", parentId: "", name: "侧面斜切参照（不打印·侧面被削掉的两条大楔形）", path: "feudal3d:侧面斜切参照", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
+  { id: "斜切候选A-1", parentId: "", name: "斜切候选A参照（不打印·悬出端楔形 y80-111 底斜升10）", path: "feudal3d:斜切候选A悬臂楔形", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
+  { id: "斜切候选B-1", parentId: "", name: "斜切候选B参照（不打印·全长斜底 z0斜升10）", path: "feudal3d:斜切候选B全长斜底", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
 ];
 const colors: Record<string, { color: string; opacity?: number }> = {
   手柄一体桌边低架: { color: "#3d6ea5" },
   手柄参照Q34B: { color: "#8fbf6f", opacity: 0.34 },
   "桌板参照16.5": { color: "#b8b8b8", opacity: 0.24 },
   "斜口切痕参照": { color: "#e6550d", opacity: 0.75 },
-  "侧面斜切参照": { color: "#c51f5d", opacity: 0.6 },
+  "斜切候选A悬臂楔形": { color: "#c51f5d", opacity: 0.6 },
+  "斜切候选B全长斜底": { color: "#f2a33c", opacity: 0.4 },
 };
 const parts: Record<string, { nativeBodies: NativeBody[] }> = {};
 for (const [name, rc] of Object.entries(colors)) {
