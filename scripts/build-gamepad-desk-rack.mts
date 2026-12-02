@@ -93,35 +93,47 @@ function chamferCutBox(sgn: number): Manifold {
   return t;
 }
 
-// 前端雪橇形斜切（y-z 面内顺梁长）：主斜线 (y60,z24) 一路降到 (y100,z4) 割到底，
-// 末端 y100..111 反向斜削成小勾唇 (y100,z4)→(y111,z9)——只在底部兜手柄端面底沿，
-// 唇尖只比坡底高5mm，上面全部删干净不挡。
+// 前端雪橇形斜切（y-z 面内顺梁长）：主斜线 (y60,z24) 更陡更深降到 (y104,z1) 彻底割到底，
+// 末端双折勾：第一折 y104..108 缓起到 z4，第二折 y108..111 陡起到 z10——
+// 折两节的勾抱住手柄端面底沿，上面全部删干净不挡。
 function frontTaperCut(): Manifold {
-  // 主斜面：割掉斜线以上
-  const tang = new THREE.Vector3(0, 40, -20).normalize();   // 斜线方向（向端头降到底）
-  const nrml = new THREE.Vector3(0, 20, 40).normalize();    // 指向斜线以上（被削侧）
+  // 主斜面：割掉斜线以上，斜线 (y60,z24)→(y104,z1)，降23/44
+  const tang = new THREE.Vector3(0, 44, -23).normalize();
+  const nrml = new THREE.Vector3(0, 23, 44).normalize();
   const cut = M.cube([90, 90, 90]);
   const m = new THREE.Matrix4().makeBasis(tang, new THREE.Vector3(1, 0, 0), nrml);
   const p0 = new THREE.Vector3(-45, 60, 24).addScaledVector(tang, -25);
   m.setPosition(p0);
   const half = cut.transform(m.elements as Mat4);
   cut.delete();
-  const band = box(-45, 59.9, -25, 45, 100.1, 60);
+  const band = box(-45, 59.9, -25, 45, 104.1, 60);
   const main = half.intersect(band);
   half.delete(); band.delete();
-  // 末端反向勾唇：割掉上勾斜线以上，唇尖 z9、唇根 z4
-  const tang2 = new THREE.Vector3(0, 11, 5).normalize();
-  const nrml2 = new THREE.Vector3(0, -5, 11).normalize();
+  // 末端双折勾：第一折 (y104,z1)→(y108,z4) 缓，第二折 (y108,z4)→(y111,z10) 陡
+  // 割掉折线以上的材料。第一段法向朝上即可，两段用两个半空间相并后对 y104..111 带取交
+  const tang2 = new THREE.Vector3(0, 4, 3).normalize();
+  const nrml2 = new THREE.Vector3(0, -3, 4).normalize();
   const cut2 = M.cube([70, 90, 70]);
   const m2 = new THREE.Matrix4().makeBasis(tang2, new THREE.Vector3(1, 0, 0), nrml2);
-  const p2 = new THREE.Vector3(-45, 100, 4).addScaledVector(tang2, -20);
+  const p2 = new THREE.Vector3(-45, 104, 1).addScaledVector(tang2, -20);
   m2.setPosition(p2);
   const half2 = cut2.transform(m2.elements as Mat4);
   cut2.delete();
-  const band2 = box(-45, 100, -25, 45, FRAME_Y1 + 1, 60);
-  const hook = half2.intersect(band2);
-  half2.delete(); band2.delete();
-  return unionAll([main, hook]);
+  const band2a = box(-45, 104, -25, 45, 108.1, 60);
+  const hook1 = half2.intersect(band2a);
+  half2.delete(); band2a.delete();
+  const tang3 = new THREE.Vector3(0, 3, 6).normalize();
+  const nrml3 = new THREE.Vector3(0, -6, 3).normalize();
+  const cut3 = M.cube([70, 90, 70]);
+  const m3 = new THREE.Matrix4().makeBasis(tang3, new THREE.Vector3(1, 0, 0), nrml3);
+  const p3 = new THREE.Vector3(-45, 108, 4).addScaledVector(tang3, -20);
+  m3.setPosition(p3);
+  const half3 = cut3.transform(m3.elements as Mat4);
+  cut3.delete();
+  const band3 = box(-45, 108, -25, 45, FRAME_Y1 + 1, 60);
+  const hook2 = half3.intersect(band3);
+  half3.delete(); band3.delete();
+  return unionAll([main, hook1, hook2]);
 }
 
 // 侧面斜切（省料+外观，跟承托无关）：梁体 z0..14 侧条的上外侧沿长度方向整条削成斜坡面。
