@@ -79,6 +79,20 @@ function meshOf(solid: Manifold): { positions: number[]; indices: number[]; volu
 const PED_X = 20;
 const CLAMP_X = 40;
 
+// 唇顶内侧 45° 斜口切割盒：两条唇从平顶变 V 形 cradle，手柄圆肚皮被斜面往中间咬、防侧滚。
+// 右唇斜面过线 (x16,z26)-(x20,z30) 即 z-x=10；左唇镜像 z+x=10。切割盒宽/y 都放大，只削唇顶。
+function chamferCutBox(sgn: number): Manifold {
+  const cut = M.cube([40, 82, 40]);
+  const d = new THREE.Vector3(1, 0, sgn).normalize();    // 沿斜面线方向（与 n 正交）
+  const n = new THREE.Vector3(-sgn, 0, 1).normalize();   // 指向要切除的半空间
+  const m = new THREE.Matrix4().makeBasis(d, new THREE.Vector3(0, 1, 0), n);
+  const p0 = new THREE.Vector3(sgn * 18, -1, 28).addScaledVector(d, -20);
+  m.setPosition(p0);
+  const t = cut.transform(m.elements as Mat4);
+  cut.delete();
+  return t;
+}
+
 function buildFrame(): Manifold {
   const adds: Manifold[] = [];
   // 窄台梁：底脚 z0..4 通长 + 台面 z11..14 通长，几段竖肋连接（中间留镂空省料）
@@ -103,19 +117,7 @@ function buildFrame(): Manifold {
   adds.push(box(-CLAMP_X, CLAMP_LIP_Y0, CLAMP_LIP_BOTTOM, CLAMP_X, EDGE_Y + CLAMP_CHEEK_T, CLAMP_LIP_TOP));
 
   const cuts: Manifold[] = [];
-  // 唇顶内侧 45° 斜口：两条唇从平顶变 V 形 cradle，手柄圆肚皮被斜面往中间咬、防侧滚。
-  // 右唇斜面过线 (x16,z26)-(x20,z30) 即 z-x=10；左唇镜像 z+x=10。切割盒宽/y 都放大，只削唇顶。
-  for (const sgn of [1, -1]) {
-    const cut = M.cube([40, 82, 40]);
-    const d = new THREE.Vector3(1, 0, sgn).normalize();    // 沿斜面线方向（与 n 正交）
-    const n = new THREE.Vector3(-sgn, 0, 1).normalize();   // 指向要切除的半空间
-    const m = new THREE.Matrix4().makeBasis(d, new THREE.Vector3(0, 1, 0), n);
-    const p0 = new THREE.Vector3(sgn * 18, -1, 28).addScaledVector(d, -20);
-    m.setPosition(p0);
-    const t = cut.transform(m.elements as Mat4);
-    cut.delete();
-    cuts.push(t);
-  }
+  for (const sgn of [1, -1]) cuts.push(chamferCutBox(sgn));
   // 中段大镂空：手柄只骑两条唇边，台面中心永远不接触手柄，x±13 从底脚到台面整层切穿。
   // 留 y42..56 一根横梁连接两侧（端头挡块段和夹持颊板段本身也是横梁），抗扭防筷子腿。
   cuts.push(box(-13, 20, -0.1, 13, 42, PAD_BOTTOM_Z + 0.1));
@@ -162,6 +164,19 @@ function buildPadRef(): Manifold {
 }
 
 const frameSolid = buildFrame();
+// 斜口切痕参照：唇原矩形（x±16..20, y0..80, z26..30）与斜切半空间的交集，正是被削掉的三角棱柱
+function chamferWedgeRef(): Manifold {
+  const parts: Manifold[] = [];
+  for (const sgn of [1, -1]) {
+    const rect = box(sgn > 0 ? 16 : -20, 0, 26, sgn > 0 ? 20 : -16, 80, 30);
+    const cutBox = chamferCutBox(sgn);
+    const w = rect.intersect(cutBox);
+    rect.delete(); cutBox.delete();
+    parts.push(w);
+  }
+  return unionAll(parts);
+}
+const chamferRefSolid = chamferWedgeRef();
 const padRefSolid = buildPadRef();
 const tableRefSolid = box(-130, -100, -TABLE_T, 130, EDGE_Y, 0);
 
@@ -179,6 +194,7 @@ const meshes = new Map<string, { positions: number[]; indices: number[]; volumeM
 for (const [name, solid] of [
   ["手柄一体桌边低架", frameSolid],
   ["手柄参照Q34B", padRefSolid],
+  ["斜口切痕参照", chamferRefSolid],
   ["桌板参照16.5", tableRefSolid],
 ] as const) {
   const mesh = meshOf(solid);
@@ -193,11 +209,13 @@ const components = [
   { id: "手柄一体桌边低架-1", parentId: "", name: "手柄一体桌边低架（打印 1 件）", path: "feudal3d:手柄一体桌边低架", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
   { id: "手柄参照-1", parentId: "", name: "手柄参照Q34B（不打印）", path: "feudal3d:手柄参照Q34B", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
   { id: "桌板参照-1", parentId: "", name: "桌板参照16.5（不打印）", path: "feudal3d:桌板参照16.5", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
+  { id: "斜口切痕参照-1", parentId: "", name: "斜口切痕参照（不打印·被削掉的两条三角棱柱）", path: "feudal3d:斜口切痕参照", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
 ];
 const colors: Record<string, { color: string; opacity?: number }> = {
   手柄一体桌边低架: { color: "#3d6ea5" },
   手柄参照Q34B: { color: "#8fbf6f", opacity: 0.34 },
   "桌板参照16.5": { color: "#b8b8b8", opacity: 0.24 },
+  "斜口切痕参照": { color: "#e6550d", opacity: 0.75 },
 };
 const parts: Record<string, { nativeBodies: NativeBody[] }> = {};
 for (const [name, rc] of Object.entries(colors)) {
