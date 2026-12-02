@@ -94,8 +94,8 @@ function chamferCutBox(sgn: number): Manifold {
 }
 
 // 前端雪橇形斜切（y-z 面内顺梁长）：主斜线 (y60,z24) 一路降到 (y100,z4) 割到底，
-// 末端 y100..111 反向斜削成上勾唇 (y100,z4)→(y111,z14)——手柄顺斜面滑到底，
-// 端面底沿被勾起的唇兜住，不用高挡墙，上面完全不挡。
+// 末端 y100..111 反向斜削成小勾唇 (y100,z4)→(y111,z9)——只在底部兜手柄端面底沿，
+// 唇尖只比坡底高5mm，上面全部删干净不挡。
 function frontTaperCut(): Manifold {
   // 主斜面：割掉斜线以上
   const tang = new THREE.Vector3(0, 40, -20).normalize();   // 斜线方向（向端头降到底）
@@ -109,9 +109,9 @@ function frontTaperCut(): Manifold {
   const band = box(-45, 59.9, -25, 45, 100.1, 60);
   const main = half.intersect(band);
   half.delete(); band.delete();
-  // 末端反向勾唇：割掉上勾斜线以上，唇尖 z14、唇根 z4
-  const tang2 = new THREE.Vector3(0, 11, 10).normalize();
-  const nrml2 = new THREE.Vector3(0, -10, 11).normalize();
+  // 末端反向勾唇：割掉上勾斜线以上，唇尖 z9、唇根 z4
+  const tang2 = new THREE.Vector3(0, 11, 5).normalize();
+  const nrml2 = new THREE.Vector3(0, -5, 11).normalize();
   const cut2 = M.cube([70, 90, 70]);
   const m2 = new THREE.Matrix4().makeBasis(tang2, new THREE.Vector3(1, 0, 0), nrml2);
   const p2 = new THREE.Vector3(-45, 100, 4).addScaledVector(tang2, -20);
