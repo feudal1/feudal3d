@@ -103,6 +103,10 @@ function buildFrame(): Manifold {
   adds.push(box(-CLAMP_X, CLAMP_LIP_Y0, CLAMP_LIP_BOTTOM, CLAMP_X, EDGE_Y + CLAMP_CHEEK_T, CLAMP_LIP_TOP));
 
   const cuts: Manifold[] = [];
+  // 中段大镂空：手柄只骑两条唇边，台面中心永远不接触手柄，x±13 从底脚到台面整层切穿。
+  // 留 y42..56 一根横梁连接两侧（端头挡块段和夹持颊板段本身也是横梁），抗扭防筷子腿。
+  cuts.push(box(-13, 20, -0.1, 13, 42, PAD_BOTTOM_Z + 0.1));
+  cuts.push(box(-13, 56, -0.1, 13, 78, PAD_BOTTOM_Z + 0.1));
   for (const x of [-32, 32]) for (const y of [60, 74]) {
     cuts.push(cylAt(x, y, CLAMP_LIP_BOTTOM - 0.1, [0, 0, 1], CLAMP_LIP_T + 0.8, 2.2));
     cuts.push(cylAt(x, y, CLAMP_LIP_BOTTOM - 0.1, [0, 0, 1], 3.7, 4.3, 6));
@@ -264,7 +268,7 @@ const note = `Q34B 手柄桌边低架（一体打印·中间窄台版）打印�
 
 打印：
 - STL 已按躺平方向摆正，打印高度只有约 80mm，床面占地约 115×63mm，普通机器随便打。
-- 建议 PETG/ASA/PLA+，0.4 喷嘴，4 圈墙、30% 以上填充。体积约 92cm³，估 PETG 90~110g、3~4 小时。
+- 建议 PETG/ASA/PLA+，0.4 喷嘴，4 圈墙、30% 以上填充。体积约 83cm³（中段两大镂空省料），估 PETG 80~100g、3 小时上下。
 - 窄台竖肋之间的镂空在躺平方向是竖墙开孔，正常桥接即可，一般不用支撑。
 
 五金：
