@@ -93,6 +93,25 @@ function chamferCutBox(sgn: number): Manifold {
   return t;
 }
 
+// 侧面斜切（省料+外观，跟承托无关）：梁体 z0..14 侧条的上外侧沿长度方向整条削成斜坡面。
+// 右侧平面 x+z=26（外立面 x20 处 z6 以上开削，斜升到 x13 处 z13）；左侧镜像 -x+z=26。
+// 唇根以下全是斜坡，槽唇 z14 以上不受影响。
+function sideBevelWedge(sgn: number): Manifold {
+  const boxLen = 40;
+  const cut = M.cube([boxLen, 120, boxLen]);
+  const tang = new THREE.Vector3(1, 0, -sgn).normalize();  // 斜面线在 x-z 面内的切向
+  const nrml = new THREE.Vector3(sgn, 0, 1).normalize();   // 斜面法向，指向被削半空间
+  const m = new THREE.Matrix4().makeBasis(tang, new THREE.Vector3(0, 1, 0), nrml);
+  const p0 = new THREE.Vector3(sgn * 20, -6, 6).addScaledVector(tang, -boxLen / 2);
+  m.setPosition(p0);
+  const half = cut.transform(m.elements as Mat4);
+  cut.delete();
+  const band = box(sgn > 0 ? 13 : -20, FRAME_Y0, 0, sgn > 0 ? 20 : -13, FRAME_Y1, 14);
+  const w = half.intersect(band);
+  half.delete(); band.delete();
+  return w;
+}
+
 function buildFrame(): Manifold {
   const adds: Manifold[] = [];
   // 窄台梁：底脚 z0..4 通长 + 台面 z11..14 通长，几段竖肋连接（中间留镂空省料）
@@ -118,6 +137,7 @@ function buildFrame(): Manifold {
 
   const cuts: Manifold[] = [];
   for (const sgn of [1, -1]) cuts.push(chamferCutBox(sgn));
+  for (const sgn of [1, -1]) cuts.push(sideBevelWedge(sgn));   // 侧面斜切
   // 中段大镂空：手柄只骑两条唇边，台面中心永远不接触手柄，x±13 从底脚到台面整层切穿。
   // 留 y42..56 一根横梁连接两侧（端头挡块段和夹持颊板段本身也是横梁），抗扭防筷子腿。
   cuts.push(box(-13, 20, -0.1, 13, 42, PAD_BOTTOM_Z + 0.1));
@@ -177,6 +197,8 @@ function chamferWedgeRef(): Manifold {
   return unionAll(parts);
 }
 const chamferRefSolid = chamferWedgeRef();
+// 侧面斜切参照：与被削掉的楔形完全同一个形状（sideBevelWedge 重新生成一份）
+const sideBevelRefSolid = unionAll([sideBevelWedge(1), sideBevelWedge(-1)]);
 const padRefSolid = buildPadRef();
 const tableRefSolid = box(-130, -100, -TABLE_T, 130, EDGE_Y, 0);
 
@@ -195,6 +217,7 @@ for (const [name, solid] of [
   ["手柄一体桌边低架", frameSolid],
   ["手柄参照Q34B", padRefSolid],
   ["斜口切痕参照", chamferRefSolid],
+  ["侧面斜切参照", sideBevelRefSolid],
   ["桌板参照16.5", tableRefSolid],
 ] as const) {
   const mesh = meshOf(solid);
@@ -210,12 +233,14 @@ const components = [
   { id: "手柄参照-1", parentId: "", name: "手柄参照Q34B（不打印）", path: "feudal3d:手柄参照Q34B", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
   { id: "桌板参照-1", parentId: "", name: "桌板参照16.5（不打印）", path: "feudal3d:桌板参照16.5", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
   { id: "斜口切痕参照-1", parentId: "", name: "斜口切痕参照（不打印·被削掉的两条三角棱柱）", path: "feudal3d:斜口切痕参照", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
+  { id: "侧面斜切参照-1", parentId: "", name: "侧面斜切参照（不打印·侧面被削掉的两条大楔形）", path: "feudal3d:侧面斜切参照", configuration, assembly: false, suppressed: false, hidden: false, fixed: true, transformSI: tId },
 ];
 const colors: Record<string, { color: string; opacity?: number }> = {
   手柄一体桌边低架: { color: "#3d6ea5" },
   手柄参照Q34B: { color: "#8fbf6f", opacity: 0.34 },
   "桌板参照16.5": { color: "#b8b8b8", opacity: 0.24 },
   "斜口切痕参照": { color: "#e6550d", opacity: 0.75 },
+  "侧面斜切参照": { color: "#c51f5d", opacity: 0.6 },
 };
 const parts: Record<string, { nativeBodies: NativeBody[] }> = {};
 for (const [name, rc] of Object.entries(colors)) {
@@ -299,7 +324,7 @@ const note = `Q34B 手柄桌边低架（一体打印·中间窄台版）打印�
 
 打印：
 - STL 已按躺平方向摆正，打印高度只有约 80mm，床面占地约 115×63mm，普通机器随便打。
-- 建议 PETG/ASA/PLA+，0.4 喷嘴，4 圈墙、30% 以上填充。体积约 81cm³（中段大镂空 + 唇顶斜口），估 PETG 80~95g、3 小时上下。
+- 建议 PETG/ASA/PLA+，0.4 喷嘴，4 圈墙、30% 以上填充。体积约 74cm³（中段大镂空 + 唇顶斜口 + 侧面斜切），估 PETG 70~90g、3 小时上下。
 - 窄台竖肋之间的镂空在躺平方向是竖墙开孔，正常桥接即可，一般不用支撑。
 
 五金：
