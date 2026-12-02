@@ -4021,7 +4021,14 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       if (!mesh.isMesh || mesh.userData.isCut || !ids.has(String(mesh.userData.componentId || ""))) return;
       let node: THREE.Object3D | null = mesh;
       while (node) { if (!node.visible) return; node = node.parent; }
-      const item = meshFromGeometry(comp.name, mesh.geometry, mesh.matrixWorld, false);
+      let matrix = mesh.matrixWorld;
+      if (!comp.assembly) {
+        const componentId = String(mesh.userData.componentId || "");
+        let owner: THREE.Object3D | null = mesh;
+        while (owner && !(owner.name === componentId && owner.userData.componentId === componentId)) owner = owner.parent;
+        if (owner) matrix = owner.matrixWorld.clone().invert().multiply(mesh.matrixWorld);
+      }
+      const item = meshFromGeometry(comp.name, mesh.geometry, matrix, false);
       if (item) objects.push(item);
     });
     if (!objects.length) { setMessage("这个零件没有可切的实体网格"); return; }
