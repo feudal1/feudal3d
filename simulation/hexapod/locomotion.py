@@ -59,7 +59,20 @@ def xml_model(robot, terrain=(), friction=.9, mass_scale=1., effort_scale=1.):
     links=robot['links']; actuator=robot['actuators']; c,u,l=vectors(robot)
     vec=lambda p:' '.join(f'{float(x):.9g}' for x in p)
     geoms=['<geom name="ground" type="plane" size="100 100 .1" friction="%s .02 .002"/>'%friction]
+    assets=[]
     for i,box in enumerate(terrain):
+        if box.get('type')=='hfield':
+            nrow=int(box['nrow']);ncol=int(box['ncol'])
+            size=np.array(box['size'],dtype=float);pos=np.array(box.get('pos',[0,0,0]),dtype=float)
+            data=np.array(box['elevation'],dtype=float)
+            if (nrow<2 or ncol<2 or data.size!=nrow*ncol or not np.isfinite(size).all()
+                    or not np.isfinite(pos).all() or not np.isfinite(data).all() or np.any(size[:2]<=0) or size[2]<=0):
+                raise ValueError('invalid terrain hfield')
+            if np.any((data<0)|(data>1)): raise ValueError('invalid terrain hfield elevation')
+            # MJCF 行序为 +Y → -Y；MuJoCo 编译后内部会翻成 +Y 递增，前端/步态采样仍按 XML 行序传。
+            assets.append(f'<hfield name="terrain_h{i}" nrow="{nrow}" ncol="{ncol}" size="{vec(size)}" elevation="{vec(data)}"/>')
+            geoms.append(f'<geom name="terrain{i}" type="hfield" hfield="terrain_h{i}" pos="{vec(pos)}"/>')
+            continue
         lo=np.array(box['min'],dtype=float);hi=np.array(box['max'],dtype=float)
         if not np.isfinite([lo,hi]).all() or np.any(hi<=lo): raise ValueError('invalid terrain box')
         geoms.append(f'<geom name="terrain{i}" type="box" pos="{vec((lo+hi)/2)}" size="{vec((hi-lo)/2)}"/>')
@@ -84,6 +97,7 @@ def xml_model(robot, terrain=(), friction=.9, mass_scale=1., effort_scale=1.):
     return f'''<mujoco model="cad_hexapod_v1"><compiler angle="radian" autolimits="true"/>
     <option timestep=".002" integrator="implicitfast" gravity="0 0 -9.81"/>
     <default><geom friction="{friction} .02 .002" condim="3" solref=".008 1"/></default>
+    <asset>{''.join(assets)}</asset>
     <worldbody>{''.join(geoms)}<body name="torso" pos="0 0 {robot['body']['heightM']}"><freejoint/>
     <geom name="chassis" type="box" pos="0 0 .04" size="{vec(size)}" mass="{robot['body']['massKg']*mass_scale}"/>
     {''.join(parts)}</body></worldbody><actuator>{''.join(act)}</actuator></mujoco>'''

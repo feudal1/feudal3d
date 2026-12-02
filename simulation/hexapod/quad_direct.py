@@ -118,9 +118,17 @@ class QuadSim:
         self.reference_yaw = 0.
         self.walk_time = 0.
         self.pitch = 0.
-        # 地形盒（悬空踏板薄板也在内）：摆腿落点高度直接探测盒顶
-        self.terrain_boxes = [(np.asarray(b['min'], float), np.asarray(b['max'], float))
-                              for b in terrain]
+        # 地形盒（悬空踏板薄板也在内）+ 连续高度场：摆腿落点高度直接探测支撑顶面。
+        self.terrain_boxes = []
+        self.terrain_hfields = []
+        for b in terrain:
+            if b.get('type') == 'hfield':
+                nrow, ncol = int(b['nrow']), int(b['ncol'])
+                data = np.asarray(b['elevation'], float).reshape(nrow, ncol)
+                self.terrain_hfields.append((np.asarray(b.get('pos', [0, 0, 0]), float),
+                                             np.asarray(b['size'], float), data))
+            else:
+                self.terrain_boxes.append((np.asarray(b['min'], float), np.asarray(b['max'], float)))
 
     def home_positions(self):
         n = self.leg_count
@@ -145,6 +153,20 @@ class QuadSim:
         for lo, hi in self.terrain_boxes:
             if lo[0] - 1e-6 <= x <= hi[0] + 1e-6 and lo[1] - 1e-6 <= y <= hi[1] + 1e-6:
                 top = max(top, hi[2])
+        for pos, size, data in self.terrain_hfields:
+            hx, hy, ztop = size[:3]
+            if abs(x - pos[0]) > hx + 1e-9 or abs(y - pos[1]) > hy + 1e-9:
+                continue
+            nrow, ncol = data.shape
+            # XML/资产行序：row 0 在 +Y 边，最后一行在 -Y 边；列沿 +X。
+            fx = (x - (pos[0] - hx)) / (2 * hx) * (ncol - 1)
+            fy = ((pos[1] + hy) - y) / (2 * hy) * (nrow - 1)
+            x0 = int(np.clip(np.floor(fx), 0, ncol - 1)); y0 = int(np.clip(np.floor(fy), 0, nrow - 1))
+            x1 = min(x0 + 1, ncol - 1); y1 = min(y0 + 1, nrow - 1)
+            tx = min(1., max(0., fx - x0)); ty = min(1., max(0., fy - y0))
+            h = ((1 - tx) * (1 - ty) * data[y0, x0] + tx * (1 - ty) * data[y0, x1]
+                 + (1 - tx) * ty * data[y1, x0] + tx * ty * data[y1, x1])
+            top = max(top, pos[2] + ztop * float(h))
         return top
 
     def body_yaw(self):
