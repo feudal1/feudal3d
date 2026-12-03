@@ -58,7 +58,15 @@ def ik(robot, i, point):
 def xml_model(robot, terrain=(), friction=.9, mass_scale=1., effort_scale=1.):
     links=robot['links']; actuator=robot['actuators']; c,u,l=vectors(robot)
     vec=lambda p:' '.join(f'{float(x):.9g}' for x in p)
-    geoms=['<geom name="ground" type="plane" size="100 100 .1" friction="%s .02 .002"/>'%friction]
+    # 连续地形允许低于 0（河岸/坡谷）。hfield 自身用 pos.z 做基准，
+    # 兜底平面也跟着下放到最低地形基准，否则负高度区域仍会被 z=0 平面托住。
+    plane_z = 0.
+    for box in terrain:
+        if box.get('type') == 'hfield':
+            pos = np.array(box.get('pos', [0, 0, 0]), dtype=float)
+            if np.isfinite(pos).all():
+                plane_z = min(plane_z, float(pos[2]))
+    geoms=[f'<geom name="ground" type="plane" pos="0 0 {plane_z:.9g}" size="100 100 .1" friction="{friction} .02 .002"/>']
     assets=[]
     for i,box in enumerate(terrain):
         if box.get('type')=='hfield':

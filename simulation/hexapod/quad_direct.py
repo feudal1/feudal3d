@@ -63,6 +63,14 @@ class QuadSim:
     def __init__(self, robot=None, terrain=(), start=(0, 0, 0), gait_mode=DEFAULT_GAIT_MODE):
         self.robot = robot or load_robot()
         self.model = mj.MjModel.from_xml_string(xml_model(self.robot, terrain))
+        # MuJoCo 3.1 的 MJCF 编译器不会读 hfield 的 elevation 属性（只分配零矩阵）。
+        # 高度数据按官方支持的运行时通道直接写进 mjModel.hfield_data。
+        hfield_pieces = [b for b in terrain if b.get('type') == 'hfield']
+        for index, piece in enumerate(hfield_pieces[:self.model.nhfield]):
+            nrow, ncol = int(piece['nrow']), int(piece['ncol'])
+            values = np.asarray(piece['elevation'], np.float32).reshape(nrow, ncol)
+            adr = int(self.model.hfield_adr[index])
+            self.model.hfield_data[adr:adr + nrow * ncol] = values.reshape(-1)
         self.data = mj.MjData(self.model)
         self.dt = self.model.opt.timestep
         a = self.robot['actuators']
@@ -121,12 +129,15 @@ class QuadSim:
         # 地形盒（悬空踏板薄板也在内）+ 连续高度场：摆腿落点高度直接探测支撑顶面。
         self.terrain_boxes = []
         self.terrain_hfields = []
+        self.plane_z = 0.
         for b in terrain:
             if b.get('type') == 'hfield':
                 nrow, ncol = int(b['nrow']), int(b['ncol'])
                 data = np.asarray(b['elevation'], float).reshape(nrow, ncol)
-                self.terrain_hfields.append((np.asarray(b.get('pos', [0, 0, 0]), float),
-                                             np.asarray(b['size'], float), data))
+                pos = np.asarray(b.get('pos', [0, 0, 0]), float)
+                self.terrain_hfields.append((pos, np.asarray(b['size'], float), data))
+                if np.isfinite(pos).all():
+                    self.plane_z = min(self.plane_z, float(pos[2]))
             else:
                 self.terrain_boxes.append((np.asarray(b['min'], float), np.asarray(b['max'], float)))
 
@@ -149,7 +160,7 @@ class QuadSim:
         self.home = self.home_positions()
 
     def ground_z(self, x, y):
-        top = 0.
+        top = self.plane_z
         for lo, hi in self.terrain_boxes:
             if lo[0] - 1e-6 <= x <= hi[0] + 1e-6 and lo[1] - 1e-6 <= y <= hi[1] + 1e-6:
                 top = max(top, hi[2])
