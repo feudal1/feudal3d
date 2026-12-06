@@ -17,3 +17,6 @@ android/*.keystore
 android/default-server.txt
 
 Temp/
+
+# 机构页面实测的截图
+scripts/test-motor-mechanisms/out/

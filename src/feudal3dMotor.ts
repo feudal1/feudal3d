@@ -141,13 +141,17 @@ export function applyMotorAngle<T extends HingeAssembly & { motors?: AssemblyMot
       : c);
     return { ...snap, components };
   };
-  const hinge = solvePlanarHinges(snapshot, motor.componentId, delta);
+  // 电机真正转过的角（没折叠到 ±180°）也交给求解器：页面每帧都从基准位姿解到绝对目标角，
+  // 槽轮、非整数速比的从动件要知道走了哪边、转了几圈才摆得对。
+  const hinge = solvePlanarHinges(snapshot, motor.componentId, delta, { componentId: motor.componentId, deg: clamped - motor.angleDeg, axis: motorAxisVector(motor) });
   if (hinge) {
     const pos = new THREE.Vector3();
     const quat = new THREE.Quaternion();
     hinge.drivenDelta.decompose(pos, quat, new THREE.Vector3());
     const turned = 2 * Math.acos(Math.min(1, Math.abs(quat.w)));
-    const asked = Math.abs(clamped - motor.angleDeg);
+    // 转过整圈时驱动件的位姿和原来一样，但速比不是整数的从动件已经换了位置，这一步不能当成「转不动」丢掉：
+    // 问的是不是真在转，按折叠到 ±180° 的角算
+    const asked = Math.abs((((clamped - motor.angleDeg) % 360) + 540) % 360 - 180);
     if (asked > 0.05 && turned < 1e-4 && pos.lengthSq() < 1e-6) return null;
     return {
       snapshot: withExtras(hinge.snapshot, hinge.drivenDelta),
