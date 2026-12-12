@@ -58,6 +58,22 @@ npx tsx scripts/check-luffa-shredder.mts
 
 按快照里的求值网格逐对求交：推料器（装入位 / 推到底 +70 mm）× 机架 / 压刀盖 / 刀片 / 丝杆、螺母 × 丝杆、摇柄 × 机架 / 压刀盖 / 刀片 / 丝杆 / 推料器、把手 × 摇柄、丝瓜试样 × 全部，全部 0 mm³；同时核对每个打印件都是单连通体。
 
+## 动作渲染（运动源）
+
+![动作](动作.mp4)
+
+摇柄转、丝杆进给、1/4 丝瓜被推过刀片——这段动作由一个脚本当**运动源**逐帧驱动真实 Feudal3D 页面渲染：
+
+```powershell
+npx tsx scripts/render-luffa-shredder.mts
+```
+
+- 摇柄/把手绕丝杆轴线（X 轴，过 y=0 / z=52）转，转速 1.2 转/秒；
+- 推料器/螺母/丝瓜沿 +X 走 **8 mm/圈**（T8×8 导程），8.75 圈推完 70 mm；
+- 每帧截一次 1080×720 图，最后用 ffmpeg 合成 `动作.mp4`（219 帧 / 30 fps / 7.3 s）。
+
+为什么运动源是脚本：Feudal3D 的机构求解器只认平面铰链/滑块/销槽/槽轮/万向节，**丝杆是「绕 X 转 → 沿 X 平移」的螺旋副**，不在求解器里；所以应用内「运行仿真」只能空转摇柄，完整动作由这个渲染脚本驱动（和 `mech_course_3d` 的逐帧渲染一个路子）。
+
 ## 打开模型
 
 启动 Feudal3D（`npm run dev`，页面 5183）后在「最近项目」里选本目录的 [丝瓜切丝器.f3d.json](丝瓜切丝器.f3d.json)；所有零件都是原生实体（拉伸 + 切槽 + 圆柱 + 草图挤出），可以直接在应用里改尺寸。
@@ -76,3 +92,4 @@ npm exec --package=tsx -- tsx scripts/build-luffa-shredder.mts examples/luffa-sh
 |---|---|
 | 参数化建模 + 分件 STL 导出 | [build-luffa-shredder.mts](../../scripts/build-luffa-shredder.mts) |
 | 干涉 / 连通体自验 | [check-luffa-shredder.mts](../../scripts/check-luffa-shredder.mts) |
+| 动作渲染（运动源） | [render-luffa-shredder.mts](../../scripts/render-luffa-shredder.mts) |

@@ -1,0 +1,109 @@
+// 手摇切丝器的动作渲染：脚本当运动源，逐帧驱动真实 Feudal3D 装配页
+// （摇柄/把手绕丝杆轴线 X 转、推料器/螺母/丝瓜沿 +X 进给 8 mm/圈），截帧后拼成 mp4。
+// 用法：npx tsx scripts/render-luffa-shredder.mts [输出.mp4] [--fps 30] [--revs 8.75]
+import { mkdirSync, writeFileSync, rmSync, existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { spawn, execFileSync } from "node:child_process";
+import { chromium } from "playwright";
+
+const PAGE = "http://127.0.0.1:5183/";
+const SNAP = "examples/luffa-shredder/丝瓜切丝器.f3d.json";
+const argv = process.argv.slice(2);
+const out = argv.find((a) => a.endsWith(".mp4") || a.endsWith(".webm")) || "examples/luffa-shredder/动作.mp4";
+const fps = Number(argv[argv.indexOf("--fps") + 1]) || 30;
+const STROKE = 70;                                                     // 推料行程 mm
+const LEAD = 8;                                                        // T8×8 导程：一圈 8 mm
+const revs = Number(argv[argv.indexOf("--revs") + 1]) || STROKE / LEAD;
+const RPS = 1.2;                                                       // 摇柄转速（转/秒，只影响出片快慢）
+const frameDir = join(dirname(out), "帧缓存");
+
+const up = () => fetch(PAGE, { signal: AbortSignal.timeout(2000) }).then((r) => r.ok).catch(() => false);
+if (!(await up())) {
+  spawn("npx", ["vite", "--host", "127.0.0.1"], { cwd: process.cwd(), detached: true, stdio: "ignore", shell: true });
+  for (let i = 0; i < 120 && !(await up()); i++) await new Promise((r) => setTimeout(r, 500));
+}
+if (!(await up())) throw new Error("Vite 5183 起不来");
+
+const snap = JSON.parse(readFileSync(SNAP, "utf8"));
+const browser = await chromium.launch({ headless: true, args: ["--use-angle=d3d11", "--enable-gpu", "--ignore-gpu-blocklist", "--enable-unsafe-swiftshader"] });
+const page = await browser.newPage({ viewport: { width: 1500, height: 1000 }, deviceScaleFactor: 2 });
+const errors: string[] = [];
+page.on("pageerror", (e) => errors.push(e.message));
+await page.route("**/api/**", (route) => route.fulfill({ status: 503, contentType: "application/json", body: '{"success":false}' }));
+await page.goto(PAGE, { waitUntil: "domcontentloaded", timeout: 120000 });
+await page.waitForFunction(() => (document.querySelector("#root")?.childElementCount ?? 0) > 0, null, { timeout: 120000 });
+await page.evaluate(() => window.dispatchEvent(new CustomEvent("feudal3d-view", { detail: "assembly" })));
+await page.waitForFunction(() => !!(window as any).__feudal3dAssembly?.setTransforms, null, { timeout: 120000 });
+await page.evaluate((s) => window.dispatchEvent(new CustomEvent("feudal3d-open-assembly", { detail: { snapshot: s, requestId: "anim-" + Date.now() } })), snap);
+await page.waitForFunction(() => (window as any).__feudal3dR3f?.view?.()?.root?.children?.length > 0, null, { timeout: 120000 });
+await page.waitForTimeout(1200);
+await page.evaluate(() => (window as any).__feudal3dAssembly.setStudio?.(false));
+await page.evaluate(() => {
+  const v = (window as any).__feudal3dR3f.view();
+  const t = [62, 0, 26];
+  v.camera.position.set(300, -360, 300);
+  v.controls.target.set(t[0], t[1], t[2]);
+  v.camera.lookAt(t[0], t[1], t[2]);
+  v.controls.update();
+});
+await page.waitForTimeout(500);
+
+const clip = { x: 230, y: 140, width: 1080, height: 720 };
+rmSync(frameDir, { recursive: true, force: true });
+mkdirSync(frameDir, { recursive: true });
+
+const total = Math.round((fps * revs) / RPS);
+const ROD_Z = 0.052;
+
+for (let i = 0; i < total; i++) {
+  const theta = (i / fps) * RPS * 360;             // 摇柄转角（度）
+  const feed = (theta / 360) * LEAD;               // 推料器前进（mm）
+  await page.evaluate(({ theta, feed }) => {
+    const root = (window as any).__feudal3dR3f.view().root;
+    const half = (theta * Math.PI) / 360;                // 半角
+    const q = [Math.sin(half), 0, 0, Math.cos(half)];    // 绕 X 轴的四元数
+    const r = 52;                                        // 丝杆轴线高度（场景单位 mm）
+    const a = (theta * Math.PI) / 180;
+    const rotPos = [0, r * Math.sin(a), r * (1 - Math.cos(a))];   // c - R·c，绕 (0,0,52) 转
+    const ops: [string, number[], number[] | null][] = [
+      ["摇柄-1", rotPos, q],
+      ["摇柄把手-1", rotPos, q],
+      ["推料器-1", [8 + feed, 0, 0], null],
+      ["螺母-1", [8 + feed, 0, 0], null],
+      ["丝瓜试样-1", [feed, 0, 0], null],
+    ];
+    for (const [name, p, qq] of ops) {
+      let node: any = null;
+      root.traverse((o: any) => { if (!node && o.name === name) node = o; });
+      if (!node) continue;
+      node.position.set(p[0], p[1], p[2]);
+      if (qq) node.quaternion.set(qq[0], qq[1], qq[2], qq[3]);
+    }
+    root.updateMatrixWorld(true);
+    (window as any).__feudal3dR3f?.renderOnce?.();
+  }, { theta, feed });
+  await page.waitForTimeout(24);
+  writeFileSync(join(frameDir, `f${String(i).padStart(4, "0")}.png`), await page.screenshot({ clip }));
+  if (i % 40 === 0) console.log(`帧 ${i}/${total}（摇柄 ${(theta / 360).toFixed(2)} 圈，推 ${feed.toFixed(1)} mm）`);
+}
+await browser.close();
+
+function findFfmpeg(): string | null {
+  try {
+    const p = execFileSync("python", ["-c", "import imageio_ffmpeg;print(imageio_ffmpeg.get_ffmpeg_exe())"], { encoding: "utf8" }).trim();
+    if (p && existsSync(p)) return p;
+  } catch { /* 没有 imageio-ffmpeg */ }
+  try { execFileSync("ffmpeg", ["-version"], { stdio: "ignore" }); return "ffmpeg"; } catch { return null; }
+}
+const ffmpeg = findFfmpeg();
+if (!ffmpeg) {
+  console.log(`没找到 ffmpeg，${total} 帧留在 ${frameDir}，可自己合成 ${out}`);
+} else {
+  const args = ["-y", "-framerate", String(fps), "-i", join(frameDir, "f%04d.png")];
+  if (out.endsWith(".webm")) args.push("-vf", "scale=1080:-2", "-c:v", "libvpx-vp9", "-b:v", "2M", out);
+  else args.push("-vf", "scale=1080:-2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", "-movflags", "+faststart", out);
+  execFileSync(ffmpeg, args, { stdio: "inherit" });
+  rmSync(frameDir, { recursive: true, force: true });
+  console.log(`已输出 ${out}（${total} 帧 / ${revs.toFixed(2)} 圈 / 推 ${(revs * LEAD).toFixed(0)} mm）`);
+}
+if (errors.length) console.log("页面报错", JSON.stringify(errors.slice(0, 5)));
