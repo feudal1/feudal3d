@@ -97,6 +97,39 @@ if (SLICE) {
 const total = SLICE ? Math.round(fps * 7.2) : Math.round((fps * revs) / RPS);
 const ROD_Z = 0.052;
 
+// ===== 动力源标注：HTML 覆盖层（截图一起带上）=====
+await page.evaluate(({ slice }) => {
+  const style = document.createElement("style");
+  style.textContent = [
+    ".ds-badge{position:fixed;transform:translate(-50%,-50%);padding:5px 12px;border-radius:16px;font:700 19px/1.25 'Microsoft YaHei',system-ui;color:#fff;background:#d92b2b;box-shadow:0 3px 10px #0006;white-space:nowrap;pointer-events:none;z-index:99999}",
+    ".ds-badge.blue{background:#1f6fd0}",
+    ".ds-ring{position:fixed;width:74px;height:74px;margin:-37px 0 0 -37px;border:4px solid #d92b2b;border-radius:50%;box-shadow:0 0 0 2px #ffffffaa;pointer-events:none;z-index:99998}",
+    ".ds-legend{position:fixed;padding:8px 14px;border-radius:10px;font:600 17px/1.45 'Microsoft YaHei',system-ui;color:#123;background:#ffffffe8;box-shadow:0 2px 8px #0003;pointer-events:none;z-index:99997}",
+  ].join("");
+  document.head.appendChild(style);
+  const v = (window as any).__feudal3dR3f.view();
+  const c = v.camera.position.clone().set(146, 0, 52).project(v.camera);   // 摇柄轮毂中心
+  const sx = (c.x * 0.5 + 0.5) * innerWidth, sy = (-c.y * 0.5 + 0.5) * innerHeight;
+  const ring = document.createElement("div");
+  ring.className = "ds-ring";
+  ring.style.left = sx + "px"; ring.style.top = sy + "px";
+  document.body.appendChild(ring);
+  const b1 = document.createElement("div");
+  b1.className = "ds-badge";
+  b1.style.left = (sx - 130) + "px"; b1.style.top = (sy - 74) + "px";
+  b1.textContent = "① 动力源：手摇摇柄";
+  document.body.appendChild(b1);
+  const legend = document.createElement("div");
+  legend.className = "ds-legend";
+  legend.style.left = "252px"; legend.style.top = "168px";
+  legend.innerHTML = slice
+    ? "唯一动力源 ① 手摇摇柄<br>→ 丝杆 8 mm/圈（进给）+ 齿轮副 1:1 → 中间轴曲柄销 → 刀座横扫 40 mm（切片）"
+    : "动力源 ① 手摇摇柄 → 丝杆 8 mm/圈 → 推料器<br>梳刀 10 片固定不动，只负责剖丝";
+  document.body.appendChild(legend);
+  if (slice) {
+  }
+}, { slice: SLICE });
+
 for (let i = 0; i < total; i++) {
   if (SLICE) {
     // 切片：刀座横扫 40 mm 拉过去再回位，每切一片丝瓜进给 2.8 mm（摇柄跟着转 0.35 圈）
@@ -106,10 +139,9 @@ for (let i = 0; i < total; i++) {
       const t = i / fps;
       const k = Math.floor(t / cycle);
       const ph = (t - k * cycle) / cycle;
-      const sweep = ph < 0.6 ? ph / 0.6 : 1 - (ph - 0.6) / 0.4;
-      const carY = -29 + 40 * sweep;                       // 刀尖 -20 → +20
-      const feed = 2 + k * 2.8;                            // 先到刀口，再每片 2.8 mm
-      const theta = (feed / 8) * 360;                      // 摇柄跟着转（8 mm/圈）
+      const theta = ph * 360;                              // 摇柄一圈 = 横扫一个来回
+      const carY = -20 * Math.sin(ph * 2 * Math.PI);       // 中间轴曲柄销带着刀座横扫 ±20
+      const feed = 2 + (k + ph) * 8;                       // 匀速进给（每圈 8 mm，导程定的）
       const half = (theta * Math.PI) / 360;
       const q = [Math.sin(half), 0, 0, Math.cos(half)];
       const a = (theta * Math.PI) / 180;
@@ -118,6 +150,7 @@ for (let i = 0; i < total; i++) {
         ["切片刀座-1", [0, carY, 0], null],
         ["摇柄-1", [0, r * Math.sin(a), r * (1 - Math.cos(a))], q],
         ["摇柄把手-1", [0, r * Math.sin(a), r * (1 - Math.cos(a))], q],
+        ["传动轴-1", [0, 82 * Math.sin(-a), 82 * (1 - Math.cos(-a))], [Math.sin(-half), 0, 0, Math.cos(-half)]],
         ["推料器-1", [8 + feed, 0, 0], null],
         ["螺母-1", [8 + feed, 0, 0], null],
         ["丝瓜试样-1", [feed, 0, 0], null],
@@ -182,6 +215,6 @@ if (!ffmpeg) {
   else args.push("-vf", "scale=1080:-2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", "-movflags", "+faststart", out);
   execFileSync(ffmpeg, args, { stdio: "inherit" });
   rmSync(frameDir, { recursive: true, force: true });
-  console.log(`已输出 ${out}（${total} 帧${SLICE ? ` / 6 片、每片 2.8 mm、切刀横扫 40 mm` : ` / ${revs.toFixed(2)} 圈 / 推 ${(revs * LEAD).toFixed(0)} mm`}）`);
+  console.log(`已输出 ${out}（${total} 帧${SLICE ? ` / 6 片、每片 8 mm（导程）、切刀横扫 40 mm` : ` / ${revs.toFixed(2)} 圈 / 推 ${(revs * LEAD).toFixed(0)} mm`}）`);
 }
 if (errors.length) console.log("页面报错", JSON.stringify(errors.slice(0, 5)));
