@@ -1181,6 +1181,16 @@ export async function handleFeudal3dApi(req, res) {
           json(res, 404, { success: false, message: "项目文件不存在，未新建" });
           return true;
         }
+        try {
+          const prev = JSON.parse(await fs.readFile(filePath, "utf8"));
+          if (prev && prev.readOnly) {
+            const note = String(prev.readOnlyNote || "打印件已按此版加工").trim();
+            json(res, 403, { success: false, message: `项目已标为只读（${note}），不能写回磁盘` });
+            return true;
+          }
+        } catch {
+          /* 读失败不挡写 */
+        }
         const stored = { ...document };
         delete stored.thumbnail;
         delete stored.thumbnailFile;

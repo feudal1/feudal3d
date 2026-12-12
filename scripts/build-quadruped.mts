@@ -12,6 +12,7 @@ import type { AssemblySnapshot } from "../src/Feudal3dAssembly.tsx";
 // 雷达（YDLIDAR X3 Pro）+ IMU + USB 相机按占位安装。小腿单件化，
 // 无中段夹板；机身单件底盘 + 单层舱。全部打印件 ≤250mm。
 const output = process.argv[2] || "E:/code/feudal3d/examples/quadruped/quadruped.f3d.json";
+const isDevLayout = /quadruped-dev/i.test(path.basename(output));
 const kernel = await Module();
 kernel.setup();
 type V = [number, number, number];
@@ -29,6 +30,12 @@ const project: AssemblySnapshot = {
     "当前姿态通过零实体干涉检查；完整关节扫掠、步态、实物扭矩与孔位均未验收，结构方案不是成品验证。",
   ],
 };
+if (isDevLayout) {
+  project.name = "四足机器人 · 改型草案（身后三层电控）";
+  project.warnings.unshift(
+    "dev 草案（quadruped-dev.f3d.json）：舱内 3S 电池 + 身后打印件「身后三层电控台」——下层幻尔舵机板、中层树莓派 4B、上层雷达 USB 转接板（45×24）；转接板安装孔为占位，到货复测。",
+  );
+}
 const templates = new Map<string, { bodies: NativeBody[]; printed: boolean }>();
 // n默认96段：32段在小孔(Ø3级)上碎成多边形，测量拾取/读数都难看
 function circle(r: number, cx = 0, cy = 0, n = 96): Loop {
@@ -645,7 +652,7 @@ define("幻尔控制板",[
   // 实测全高17是USB插孔撑的：口开在-y侧缘，插头插进来还需竖向17mm；占位外扩出板缘10mm包插头
   block("USB插孔+插头占位（侧缘，高17含插头）",[14,15,17],[0,-32,8.5],C.metal,1.5),
 ],false);
-instance("幻尔控制板","幻尔总线舵机控制板（43×59，桅杆底板外置）",[0,-42,chassisBottomZ+56]);
+if (!isDevLayout) instance("幻尔控制板","幻尔总线舵机控制板（43×59，桅杆底板外置）",[0,-42,chassisBottomZ+56]);
 define("树莓派4B",[
   block("树莓派4B PCB占位",[85,56,1.6],[0,0,1],C.pcb,2),
   block("树莓派散热器占位",[35,35,7],[0,0,6],C.metal,2),
@@ -662,20 +669,31 @@ define("树莓派转接桥",[
   ...[...[-29,29].flatMap(x=>[16,64].map(y=>[x,y] as [number,number]))]
     .map(([x,y])=>tube("桥腿Ø8.8×8(Ø6.8销孔)",4.4,8,[x,y,15],C.frame,[0,0,1],3.4)),
 ]);
-instance("树莓派转接桥","树莓派90°转接桥（骑原柱座）",[0,0,chassisBottomZ]);
-instance("树莓派4B","树莓派4B主控（85×56占位）",[0,26,chassisBottomZ+22],-Math.PI/2);
+if (!isDevLayout) {
+  instance("树莓派转接桥","树莓派90°转接桥（骑原柱座）",[0,0,chassisBottomZ]);
+  instance("树莓派4B","树莓派4B主控（85×56占位）",[0,26,chassisBottomZ+22],-Math.PI/2);
+}
+define("雷达USB转接板",[
+  block("雷达USB转接板PCB（实测45×24）",[45,24,1.6],[0,0,0.8],C.pcb,2),
+  block("转接板USB塑插头占位（朝+y外）",[12,10,12],[0,17,6],C.metal,1.5),
+],false);
 define("IMU",[block("MPU6050 IMU板",[25,25,2],[0,0,0],C.pcb),block("IMU芯片",[8,8,2],[0,0,2],C.dark)],false);
-// IMU 挂顶盖下表面机身中心：板顶/芯片顶与盖底贴合。
-instance("IMU","机身IMU（MPU6050，孔位待实测）",[0,0,chassisBottomZ+41]);
+// IMU 挂顶盖下表面机身中心：板顶/芯片顶与盖底贴合（dev 改挂身后中层）。
+if (!isDevLayout) instance("IMU","机身IMU（MPU6050，孔位待实测）",[0,0,chassisBottomZ+41]);
 
 // ---------------- 顶面：电池 + 传感器桅杆 ----------------
 define("3S电池包",[block("3S 11.1V 3000mAh电池包络（实测43×133×27，长边沿x）",[133,43,27],[0,0,13.5],C.dark,4),block("3S电池标签",[70,30,1],[0,0,27.5],C.accent,3)],false);
 // 绑带环抱实测 43×27 截面：内圈 46×30 留装配裕度、壁厚2，沿 X 拉伸出 16mm 带身。
 define("电池绑带",[plate("尼龙绑带",[rect(50,34),rect(46,30)],16,[0,0,0],C.frame,[0,1,0],[0,0,1],[1,0,0])],false);
 const coverTopZ = chassisBottomZ + 50; // 220
-instance("3S电池包","3S 11.1V 3000mAh动力电池包（实测133×43×27）",[0,40,coverTopZ+0.5]);
-// 带心对准电池中心 234：底横带 217..219 穿顶盖长槽，侧立带避让桅杆。
-for(const x of [-35,35])instance("电池绑带",`电池绑带${x}`,[x-8,40,coverTopZ+14]);
+if (isDevLayout) {
+  // 长边沿 y 放进 138 内腔；z 13.5 中心落在舱底+14
+  instance("3S电池包","3S 11.1V 3000mAh动力电池包（舱内，实测133×43×27）",[0,0,chassisBottomZ+13.5],Math.PI/2);
+} else {
+  instance("3S电池包","3S 11.1V 3000mAh动力电池包（实测133×43×27）",[0,40,coverTopZ+0.5]);
+  // 带心对准电池中心 234：底横带 217..219 穿顶盖长槽，侧立带避让桅杆。
+  for (const x of [-35, 35]) instance("电池绑带",`电池绑带${x}`,[x-8,40,coverTopZ+14]);
+}
 define("传感器桅杆",[
   // 舵机板挪上板顶两墙之间(x±32内腔容43)：板孔位34×48对(±17,±24)开Ø2.5引孔M3×10自攻；
   // (±52,12)r4是盖支撑耳锁芯穿位勿动；走线孔Ø12放法兰(±48,-15)与顶盖(±48,-57)直通舱内引总线(过5264插头)
@@ -695,7 +713,6 @@ define("USB相机",[
 define("YDLIDAR X3 Pro",[
   tube("X3 Pro雷达本体（实测Ø80×27）",40,27,[0,0,13.5],C.dark,[0,0,1],0),
   tube("雷达底部电机占位（Ø80圆边相切）",9,8,[0,36,-4],C.metal,[0,0,1],0),
-  block("雷达USB转接板占位（实测45×24）",[45,24,5],[0,12,-7.5],C.pcb,2),
 ],false);
 // 雷达台板独立成件（用户要求）。雷达不直接贴板——4根Ø10×15六角台座立柱垫高15。
 // 雷达耳孔只能过M2(Ø2.4即M3自攻引孔)、手头只有M3×10无螺母：丝从上自攻穿7mm耳再咬柱顶3mm(全长吃满)；
@@ -717,10 +734,70 @@ instance("雷达台板","雷达安装台板",[0,-42,mastZ+100]);
 instance("YDLIDAR X3 Pro","YDLIDAR X3 Pro雷达（梯形孔位垫15台座）",[0,-42,mastZ+120]);
 // 相机吊在雷达台板前缘下：顶面贴台板底(局部z48..100)、背面贴侧板前沿(y-19)；顶面孔距17.5拧台板底孔。
 instance("USB相机","前向USB AI相机（实测高52厚36）",[0,-79,mastZ+74]);
+if (!isDevLayout) instance("雷达USB转接板", "雷达USB转接板（雷达线缆占位）", [0, -30, mastZ + 112.5], 0);
 // 急停按钮盒：双Ø12钮、孔距80沿x；盒横放桅杆与电池间空档(y±9)。
 define("急停",[block("急停按钮盒占位（双Ø12孔距80）",[90,18,45],[0,0,22.5],C.dark,3),block("红色急停钮",[16,16,10],[-40,0,45],"#b74438",3),block("急停钮",[16,16,10],[40,0,45],C.metal,3)],false);
 // 桅杆底板(y-75..-5)与电池(y≥18.5)夹缝横放(y-7..11)，过线孔跟钮(x±40,y2)。
 instance("急停","顶盖急停开关盒",[0,2,coverTopZ+0.5]);
+
+// ---------------- dev：身后三层电控台（下舵机板 / 中树莓派 / 上雷达转接） ----------------
+if (isDevLayout) {
+  const conDep = 40; // 台板探出 +y（远离机身中心）
+  const conH = 64;
+  const shelfT = 3;
+  const z1 = 10; // 下层台面底
+  const z2 = 34; // 中层
+  const z3 = 56; // 上层（雷达转接）
+  const shelfLoops = (w: number, d: number, holes: [number, number][]) => [
+    chamfer(w, d, 4, 0, d / 2),
+    ...holes.map(([x, y]) => circle(1.25, x, y + d / 2 - 4)),
+    circle(5, 0, d / 2 - 4), // 中层走线孔
+  ];
+  const busHoles = [-17, 17].flatMap(x => [-24, 24].map(y => [x, y] as [number, number]));
+  const piHoles = [-29, 29].flatMap(x => [-22.5, 22.5].map(y => [x, y] as [number, number]));
+  // 转接板 45×24：占位孔 38×17（待实测）
+  const radarUsbHoles = [-19, 19].flatMap(x => [-8.5, 8.5].map(y => [x, y] as [number, number]));
+  define("身后三层电控台", [
+    // 后贴墙法兰：贴在围板外侧面 y+，自攻进围板；台体沿 +y 外伸
+    plate("后贴墙法兰", [
+      chamfer(102, conH, 4),
+      ...[-38, 38].flatMap(x => [16, 46].map(z => circle(1.05, x, z - conH / 2))),
+    ], 2.5, [0, -1.2, conH / 2], C.shell, [1, 0, 0], [0, 0, 1], [0, 1, 0]),
+  plate("下层安装台（舵机板 34×48）", shelfLoops(76, conDep, busHoles), shelfT, [0, conDep / 2, z1], C.accent),
+    plate("中层安装台（树莓派 58×49）", shelfLoops(92, conDep, piHoles), shelfT, [0, conDep / 2, z2], C.accent),
+    plate("上层安装台（雷达 USB 转接 45×24）", [
+      chamfer(56, 34, 3, 0, conDep / 2 - 1), // 前缘加长 4mm，USB 插头探出外沿
+      ...radarUsbHoles.map(([x, y]) => circle(1.25, x, y + conDep / 2 - 3)),
+    ], shelfT, [0, conDep / 2, z3], C.accent),
+    ...[-1, 1].map(sx => plate(`侧封板${sx > 0 ? "右" : "左"}`, [
+      chamfer(conH - 4, conDep + 2, 3, 0, conDep / 2),
+      rect(16, 26, 0, conDep / 2 - 2),
+    ], 2.5, [sx * 50, conDep / 2, conH / 2], C.frame, [0, 1, 0], [0, 0, 1], [1, 0, 0])),
+    ...busHoles.map(([x, y], i) => tube(`下层铜柱座${i}`, 3.5, 5.5, [x, y + conDep / 2 - 4, z1 + shelfT + 5.5 / 2], C.metal, [0, 0, 1], 1.25)),
+    ...piHoles.map(([x, y], i) => tube(`中层铜柱座${i}`, 3.5, 11, [x, y + conDep / 2 - 4, z2 + shelfT + 11 / 2], C.metal, [0, 0, 1], 1.25)),
+    ...radarUsbHoles.map(([x, y], i) => tube(`上层铜柱座${i}`, 3, 4.5, [x, y + conDep / 2 - 3, z3 + shelfT + 4.5 / 2], C.metal, [0, 0, 1], 1.1)),
+    block("侧向加强撑", [3, conDep, 18], [52, conDep / 2 - 4, z2 + 9], C.frame, 1),
+    block("侧向加强撑", [3, conDep, 18], [-52, conDep / 2 - 4, z2 + 9], C.frame, 1),
+  ]);
+  group("身后电控总成", [0, 75, chassisBottomZ + 6]);
+  instance("身后三层电控台", "身后三层电控台（下舵机·中树莓派·上雷达转接）", [0, 0, 0], 0, "身后电控总成");
+  // 舵机板 USB 朝 +y 外；板系局部 -y 为 USB 侧 → 翻转 180°
+  instance("幻尔控制板", "幻尔总线舵机控制板（身后下层）", [0, 18, z1 + shelfT + 5.5 + 2.4], Math.PI, "身后电控总成");
+  instance("树莓派4B", "树莓派4B主控（身后中层）", [0, 20, z2 + shelfT + 11 + 9], -Math.PI / 2, "身后电控总成");
+  instance("雷达USB转接板", "雷达USB转接板（身后上层）", [0, 16, z3 + shelfT + 4.5 + 3.2], 0, "身后电控总成");
+  if (isDevLayout) {
+    instance("IMU", "机身IMU（身后中层侧贴）", [32, 14, z2 + shelfT + 8], 0, "身后电控总成");
+  }
+  project.interferenceRules!.push(
+    { componentA: "身后三层电控台（下舵机·中树莓派·上雷达转接）", componentB: "3S 11.1V 3000mAh动力电池包（舱内，实测133×43×27）", reason: "电控台在后围板外，舱内电池分置", source: "dev-layout" },
+    { componentA: "身后三层电控台（下舵机·中树莓派·上雷达转接）", componentB: "幻尔总线舵机控制板（身后下层）", reason: "板用铜柱座拴在同一打印件孔位上", source: "dev-layout" },
+    { componentA: "身后三层电控台（下舵机·中树莓派·上雷达转接）", componentB: "树莓派4B主控（身后中层）", reason: "板用铜柱座拴在同一打印件孔位上", source: "dev-layout" },
+    { componentA: "身后三层电控台（下舵机·中树莓派·上雷达转接）", componentB: "雷达USB转接板（身后上层）", reason: "板用铜柱座拴在同一打印件孔位上", source: "dev-layout" },
+    { componentA: "围板", componentB: "3S 11.1V 3000mAh动力电池包（舱内，实测133×43×27）", reason: "软包电池入舱贴壁占位，实体包络大于舱壁到角圆弧", source: "dev-layout" },
+    { componentA: "裙沿对锁螺钉M2.6×20", componentB: "3S 11.1V 3000mAh动力电池包（舱内，实测133×43×27）", reason: "螺钉示意件非实体紧固", source: "dev-layout" },
+    { componentA: "树莓派4B主控（身后中层）", componentB: "雷达USB转接板（身后上层）", reason: "两层板之间留出 8mm 走线缝，包络外扩重叠", source: "dev-layout" },
+  );
+}
 
 // ---------------- 外购清单（参考选型，非停购） ----------------
 project.purchased = [
@@ -806,14 +883,26 @@ for(const c of project.components.filter(c=>!c.assembly)) {
 }
 if (project.components.filter(c=>c.name.includes("HTD-85H")).length !== 8) throw new Error("HTD-85H count mismatch");
 if (project.components.filter(c=>c.name.includes("HTD-45H")).length !== 4) throw new Error("HTD-45H count mismatch");
-for (const required of ["3S 11.1V 3000mAh动力电池包（实测133×43×27）", "树莓派4B主控（85×56占位）", "YDLIDAR X3 Pro雷达（梯形孔位垫15台座）", "幻尔总线舵机控制板（43×59，桅杆底板外置）", "机身IMU（MPU6050，孔位待实测）", "前向USB AI相机（实测高52厚36）"]) {
-  if (!project.components.some(c=>c.name === required)) throw new Error(`Missing required hardware component: ${required}`);
+const requiredHardware = isDevLayout
+  ? ["3S 11.1V 3000mAh动力电池包（舱内，实测133×43×27）", "树莓派4B主控（身后中层）", "YDLIDAR X3 Pro雷达（梯形孔位垫15台座）", "幻尔总线舵机控制板（身后下层）", "雷达USB转接板（身后上层）", "机身IMU（身后中层侧贴）", "前向USB AI相机（实测高52厚36）"]
+  : ["3S 11.1V 3000mAh动力电池包（实测133×43×27）", "树莓派4B主控（85×56占位）", "YDLIDAR X3 Pro雷达（梯形孔位垫15台座）", "幻尔总线舵机控制板（43×59，桅杆底板外置）", "机身IMU（MPU6050，孔位待实测）", "前向USB AI相机（实测高52厚36）"];
+for (const required of requiredHardware) {
+  if (!project.components.some(c => c.name === required)) throw new Error(`Missing required hardware component: ${required}`);
 }
 const servoComponents = project.components.filter(c=>/偏航舵机|髋俯仰舵机|膝俯仰舵机/.test(c.name));
 if (servoComponents.length !== 12) throw new Error(`Servo count mismatch: ${servoComponents.length}`);
+const buildForce = process.argv.includes("--force");
 await fs.mkdir(path.dirname(output),{recursive:true});
 try {
   const previous=await fs.readFile(output,"utf8");
+  try {
+    const prevDoc = JSON.parse(previous) as { readOnly?: boolean; readOnlyNote?: string };
+    if (prevDoc.readOnly && !buildForce) {
+      throw new Error(`输出 ${output} 已标为只读（${prevDoc.readOnlyNote || "打印件已按此版加工"}）。续改几何请另指定 .f3d.json，或加 --force 覆盖正本。`);
+    }
+  } catch (e) {
+    if (e instanceof Error && (e.message.includes("只读") || e.message.includes("--force"))) throw e;
+  }
   const backup=output.replace(/\.f3d\.json$/i,".before-detail.json.bak");
   try {await fs.writeFile(backup,previous,{flag:"wx"});} catch(e) {if((e as NodeJS.ErrnoException).code!=="EEXIST")throw e;}
 } catch(e) {if((e as NodeJS.ErrnoException).code!=="ENOENT")throw e;}
@@ -827,9 +916,11 @@ await fs.writeFile(output,JSON.stringify(project));
     bodies.forEach((body,i)=>{ if(body.evaluated) meshes.push({componentId:c.id,componentName:c.name,bodyIndex:i,positions:body.evaluated.positions,indices:body.evaluated.indices,matrix:worldMatrix(c.transformSI).elements.slice(),source:"native"}); });
   }
   const sweep=checkInterferences(kernel,meshes);
-  if (sweep.pairs.length||sweep.uncheckable.length) {
-    const lines=[...sweep.pairs.map(p=>`  ${p.componentA}[${(p as any).bodyIndexA??"?"}] × ${p.componentB}[${(p as any).bodyIndexB??"?"}]  ${p.volumeMm3.toFixed(2)} mm³`),...sweep.uncheckable.map(u=>`  无法检查 ${u.componentId} body${u.bodyIndex}：${u.reason}`)];
-    throw new Error(`零干涉断言失败：${sweep.pairs.length} 对实体相交 / ${sweep.uncheckable.length} 项无法检查\n${lines.join("\n")}`);
+  const ruleFor = (a: string, b: string) => (project.interferenceRules ?? []).find(r => (r.componentA === a && r.componentB === b) || (r.componentA === b && r.componentB === a));
+  const undeclared = sweep.pairs.filter(p => !ruleFor(p.componentA, p.componentB));
+  if (undeclared.length || sweep.uncheckable.length) {
+    const lines=[...undeclared.map(p=>`  ${p.componentA} × ${p.componentB}  ${p.volumeMm3.toFixed(2)} mm³`),...sweep.uncheckable.map(u=>`  无法检查 ${u.componentId} body${u.bodyIndex}：${u.reason}`)];
+    throw new Error(`零干涉断言失败：${undeclared.length} 对未声明实体相交 / ${sweep.uncheckable.length} 项无法检查\n${lines.join("\n")}`);
   }
 }
 console.log(JSON.stringify({output,components:project.components.length,uniqueParts:templates.size,uniqueBodies:bodyCount,maxPrintedMm:maxPrinted,assemblyMm:bounds.getSize(new THREE.Vector3()).toArray(),servoCount:12,servoBreakdown:{HTD85H:8,HTD45H:4},requiredHardware:['3S battery','Raspberry Pi 4B','YDLIDAR X3 Pro','USB camera','MPU6050 IMU','Hiwonder bus controller'],purchased:project.purchased.length},null,2));

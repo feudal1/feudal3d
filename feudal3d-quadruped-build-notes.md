@@ -1,7 +1,9 @@
 # 四足机器人构建脚本经验（build-quadruped.mts）
 
-四足项目全部几何由 `scripts/build-quadruped.mts` 参数化生成 → `examples/quadruped/quadruped.f3d.json`。
-跑：`npx tsx scripts/build-quadruped.mts`（全量重建+验收，写 JSON）。
+四足项目全部几何由 `scripts/build-quadruped.mts` 参数化生成。
+
+- **正本** `examples/quadruped/quadruped.f3d.json` 已 `readOnly`（对应已打印实物），`build-quadruped.mts` 默认写这个路径会被拒绝。
+- **续改** 请：`npx tsx scripts/build-quadruped.mts examples/quadruped/quadruped-dev.f3d.json`（或任意新路径）。
 
 ## 多特征共面 → 轮廓并集，不要叠实体
 

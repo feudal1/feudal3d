@@ -29,7 +29,7 @@ import numpy as np
 from locomotion import xml_model, model_hash, ik, fk, rz
 
 ROOT = Path(__file__).resolve().parent
-CONTROLLER_REVISION = 'quad-direct-v1.1-crawl-select'
+CONTROLLER_REVISION = 'quad-direct-v1.2-ref-yaw-walk'
 
 # Selectable gait profiles. `crawl` is the flat-ground champion tuned in
 # quadruped-stairs/seeds/flat-creep-walk.json (8 s: 0.733 m forward,
@@ -327,7 +327,7 @@ class QuadSim:
             if w.shape != (3,) or not np.isfinite(w).all():
                 raise ValueError('finite walk[3] required')
             # 体坐标指令 → 世界系速度：前进 = 机体 -y 方向
-            vxy = rz(self.body_yaw())[:2, :2] @ np.array([w[1], -w[0]])
+            vxy = rz(self.reference_yaw)[:2, :2] @ np.array([w[1], -w[0]])
             speed = np.linalg.norm(vxy)
             if speed > self.gait['speedMps']:
                 vxy *= self.gait['speedMps'] / speed

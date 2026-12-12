@@ -1,0 +1,20 @@
+{
+  "policy": "flat-quad-locomotion-20261206.json",
+  "reachEval1_2m": {
+    "trials": 20,
+    "successRate": 0.4,
+    "arriveM": 0.18,
+    "maxSeconds": 60,
+    "navigator": { "posGain": 1.0, "yawGain": 2.8, "syncReference": true }
+  },
+  "reachEval2_0m": {
+    "trials": 16,
+    "successRate": 0.188,
+    "detailFile": "../runs/flat-quad-reach-final.json"
+  },
+  "commands": {
+    "trainStraight": ".venv-hexapod/Scripts/python.exe simulation/hexapod/flat_walk.py train --straight-only --output simulation/hexapod/runs/my-policy.json",
+    "reachEval": ".venv-hexapod/Scripts/python.exe simulation/hexapod/flat_reach.py evaluate --policy simulation/hexapod/results/flat-quad-locomotion-20261206.json --radius 1.2",
+    "waypointVideo": ".venv-hexapod/Scripts/python.exe simulation/hexapod/flat_reach.py record --policy simulation/hexapod/results/flat-quad-locomotion-20261206.json --output simulation/hexapod/runs/quad-waypoints.mp4 --waypoints 0,-1.5;1,0;-0.8,0.9;0,0"
+  }
+}

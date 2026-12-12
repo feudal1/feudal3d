@@ -10,16 +10,28 @@
 
 这是结构设计快照，不是行走验收的成品：当前姿态通过零实体干涉检查，关节扫掠、步态、实物扭矩与舵机孔位均未验证。外购件仍是包络占位，下单前按 `warnings` 逐项核对。
 
+## 只读正本（已打印实物）
+
+[`quadruped.f3d.json`](quadruped.f3d.json) 已标 `readOnly`：对应当前已打印的机身与腿部，Feudal3D 装配页与 `feudal3d-project-write` 都不会再往这个文件写回。电机仿真、测量、查看仍可用。
+
+续改几何时请输出到新文件，不要覆盖正本：
+
+```powershell
+npm exec --package=tsx -- tsx scripts/build-quadruped.mts examples/quadruped/quadruped-dev.f3d.json
+```
+
+在应用里也可打开正本后「保存项目」选新路径，并把副本 JSON 里的 `readOnly` / `readOnlyNote` 删掉再改。只有确要废弃实物版时才对正本加 `--force` 重建。
+
 ## 从参数化源码重新生成
 
 在仓库根目录安装 Node.js 依赖，另安装脚本运行时 `tsx`，然后指定输出位置：
 
 ```powershell
 npm install
-npm exec --package=tsx -- tsx scripts/build-quadruped.mts examples/quadruped/quadruped.f3d.json
+npm exec --package=tsx -- tsx scripts/build-quadruped.mts examples/quadruped/quadruped-dev.f3d.json
 ```
 
-重新生成会覆盖指定模型，覆盖前保存一份 `.before-detail.json.bak` 备份。脚本内建断言：全部唯一实体 Manifold 求值为正体积、打印件单件包围框 ≤250mm、舵机计数 12（HTD-85H×8 / HTD-45H×4）、必备硬件在位、全装配零实体干涉；任何一条不满足即非零退出。
+重新生成会覆盖**指定路径**的模型（正本已 `readOnly` 时会拒绝，除非加 `--force`），覆盖前保存一份 `.before-detail.json.bak` 备份。脚本内建断言：全部唯一实体 Manifold 求值为正体积、打印件单件包围框 ≤250mm、舵机计数 12（HTD-85H×8 / HTD-45H×4）、必备硬件在位、全装配零实体干涉；任何一条不满足即非零退出。
 
 ## 导出打印件
 

@@ -23,7 +23,7 @@ import { loopHighlightGeometry, operationHighlightGeometry, partialFeatureGeomet
 import { copyFeudal3dText, feudal3dPartNameOf } from "./feudal3dLog";
 import { getElectronApi } from "./electronApi";
 import { getChatProxyDefaultOrigin, isCapacitorNative } from "./chatProxyUrl";
-import { fetchFeudal3dProjectSize, getFeudal3dProjectFilePath, noteFeudal3dFileStat, notePublishedProject, projectPathKey, publishOpenFeudal3dProject, readFeudal3dProjectText, resolveOpenedFeudal3dProjectPath, revealFeudal3dProjectFolder, savePastedFeudal3dProject, setFeudal3dProjectFilePath, writeOpenFeudal3dProject } from "./feudal3dProjectFile";
+import { fetchFeudal3dProjectSize, formatProjectReadOnlyMessage, getFeudal3dProjectFilePath, noteFeudal3dFileStat, notePublishedProject, projectDocReadOnly, projectPathKey, projectReadOnlyNote, publishOpenFeudal3dProject, readFeudal3dProjectText, resolveOpenedFeudal3dProjectPath, revealFeudal3dProjectFolder, savePastedFeudal3dProject, setFeudal3dProjectFilePath, writeOpenFeudal3dProject } from "./feudal3dProjectFile";
 import type { InterferenceCheckResult, InterferenceMesh, TravelRangeResult } from "./feudal3dSolidKernel";
 import Feudal3dPurchasedPanel, { normalizePurchased, type PurchasedItem } from "./Feudal3dPurchasedPanel";
 import { partsFromAssembly, saveFeudal3dOpenSession, type Feudal3dLiveWindow, type Feudal3dOpenSession } from "./feudal3dOpenSession";
@@ -53,6 +53,9 @@ type PartRow = { bodies?: number; mesh?: SourceMesh; bodyMeshes?:SourceMesh[]; n
 export type AssemblySnapshot = {
   format: "feudal3d-assembly-2";
   name: string; sourcePath: string; configuration: string; capturedAt: string;
+  /** 只读：对应打印件已加工/实物已按此版装配，禁止写回磁盘与改装配（电机仿真、测量仍可用） */
+  readOnly?: boolean;
+  readOnlyNote?: string;
   components: Component[]; mates: Mate[]; warnings: string[];
   /** 电机：零件绑在一个旋转变量（度）上 */
   motors?: AssemblyMotor[];
@@ -4477,7 +4480,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
         disabled: item.disabled,
         run: item.run,
       })),
-      { id: "save", label: "保存项目", group: "项目", disabled: !snapshot || busy, run: () => { void saveProjectToDisk(); } },
+      { id: "save", label: "保存项目", group: "项目", disabled: !snapshot || busy || projectDocReadOnly(snapshot), run: () => { void saveProjectToDisk(); } },
       { id: "close-project", label: "关闭项目", group: "项目", disabled: busy || (!snapshot && !projectFilePath), run: () => { void closeProject(); } },
       { id: "purchased", label: purchasedOpen ? "关闭外购清单" : `外购清单（${snapshot?.purchased?.length ?? 0}）`, group: "项目", disabled: busy, run: () => setPurchasedOpen(open => !open) },
       { id: "copy", label: "复制模型", group: "项目", disabled: !snapshot || busy, run: () => onCopyModel?.() },
@@ -4495,7 +4498,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       { id: "motor-run", label: motorPlaying ? "停止电机仿真" : "运行电机仿真", group: "电机", disabled: !(snapshot?.motors?.length ?? 0), run: () => { if (motorPlaying) stopMotorSim(); else startMotorSim(); } },
       { id: "motor-collide", label: motorCollide ? "碰撞检测：开" : "碰撞检测：关", group: "电机", disabled: !(snapshot?.motors?.length ?? 0), run: () => { const next = !motorCollide; setMotorCollide(next); if (next) void measureMotorRanges(); else { motorPhysLimits.current.clear(); setMessage("碰撞检测已关闭，电机自由旋转（可能穿模）"); } } },
     ];
-    actions.push({ id: "pose-save", label: multiSelectedIds.size ? `保存位姿快照（选中 ${multiSelectedIds.size} 件）` : "保存位姿快照", group: "项目", disabled: !snapshot || busy, run: () => { const name = window.prompt("快照名称", `快照 ${(snapshot?.snapshots?.length ?? 0) + 1}`)?.trim(); if (name) void savePoseSnapshot(name); } });
+    actions.push({ id: "pose-save", label: multiSelectedIds.size ? `保存位姿快照（选中 ${multiSelectedIds.size} 件）` : "保存位姿快照", group: "项目", disabled: !snapshot || busy || projectDocReadOnly(snapshot), run: () => { const name = window.prompt("快照名称", `快照 ${(snapshot?.snapshots?.length ?? 0) + 1}`)?.trim(); if (name) void savePoseSnapshot(name); } });
     for (const s of snapshot?.snapshots ?? []) {
       actions.push(
         { id: `pose-open-${s.id}`, label: `▶ ${s.name}`, group: "快照", disabled: busy, run: () => { void applyPoseSnapshot(s.id); } },
@@ -4823,6 +4826,10 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   async function savePoseSnapshot(name: string) {
     const cur = snapshotRef.current;
     if (!cur) { setMessage("先打开项目再存快照"); return; }
+    if (projectDocReadOnly(cur)) {
+      setMessage(formatProjectReadOnlyMessage(projectReadOnlyNote(cur)));
+      return;
+    }
     // Ctrl+点选 / 多选模式选中的模型：快照只记这些件（选中子装配会展开到它全部零件后代），存完立即只显示它们
     const scope = multiSelectedIds.size ? [...multiSelectedIds] : null;
     const scoped = scope ? new Set(cur.components.filter(c => {
@@ -4906,6 +4913,10 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   }
   async function saveProjectToDisk() {
     if (!snapshot || busy) return;
+    if (projectDocReadOnly(snapshot)) {
+      setMessage(formatProjectReadOnlyMessage(projectReadOnlyNote(snapshot)));
+      return;
+    }
     const suggested = `${(snapshot.name || "未命名项目").replace(/\.[^.]+$/, "")}.f3d.json`;
     try {
       let p = getFeudal3dProjectFilePath();
@@ -5616,6 +5627,10 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   async function commitAssembly(next: AssemblySnapshot, verb: string) {
     const cur = snapshotRef.current;
     if (!cur) return;
+    if (projectDocReadOnly(cur)) {
+      setMessage(formatProjectReadOnlyMessage(projectReadOnlyNote(cur)));
+      return;
+    }
     try { validate(next); } catch (e) { setMessage(String(e)); return; }
     snapshotRef.current = next;
     try { await save(next); }
@@ -6040,7 +6055,13 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     });
   };
 
+  const assemblyReadOnly = projectDocReadOnly(snapshot);
   return <div style={{ position: "absolute", inset: 0, zIndex: 30, background: "#e8edf4" }}>
+    {assemblyReadOnly ? (
+      <div style={{ position: "absolute", top: 8, left: "50%", transform: "translateX(-50%)", zIndex: 40, padding: "6px 14px", borderRadius: 8, background: "#fef3c7", border: "1px solid #f59e0b", color: "#92400e", fontSize: 12, fontWeight: 600, pointerEvents: "none", maxWidth: "min(92vw, 520px)", textAlign: "center" }}>
+        只读 · {projectReadOnlyNote(snapshot) || "打印件已按此版加工"}（另存为新文件或改 build 输出路径后可继续改几何）
+      </div>
+    ) : null}
     <Canvas gl={{ antialias: true, preserveDrawingBuffer: true, logarithmicDepthBuffer: true }} camera={{ position: [2, 2, 2], fov: 42 }} style={{ position: "absolute", inset: 0, touchAction: "none" }}>
       <color attach="background" args={["#edf1f7"]} />
       <OrthoCamera active={!persp} />
@@ -6158,7 +6179,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
                 sameDoc: (row) => sameOpenDoc(row.path),
                 openWindow: openWindowRow,
               }),
-              { id: "save", section: "项目", label: "保存项目", disabled: !snapshot || busy, run: () => { void saveProjectToDisk(); } },
+              { id: "save", section: "项目", label: "保存项目", disabled: !snapshot || busy || assemblyReadOnly, run: () => { void saveProjectToDisk(); } },
               { id: "close-project", section: "项目", label: "关闭项目", title: "关闭当前项目但保留项目文件和最近项目记录", disabled: busy || (!snapshot && !projectFilePath), run: () => { void closeProject(); } },
               sharedPurchasedOverflowItem({ section: "项目", open: purchasedOpen, count: snapshot?.purchased?.length ?? 0, disabled: busy, onToggle: () => setPurchasedOpen(open => !open) }),
               ...sharedClipboardOverflowItems({

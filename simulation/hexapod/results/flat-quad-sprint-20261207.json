@@ -1,0 +1,45 @@
+{
+  "score": 2.182,
+  "parameters": [
+    1.1,
+    0.76,
+    0.05352533,
+    0.12,
+    0.89722531,
+    0.18710347
+  ],
+  "gait": {
+    "periodS": 1.1,
+    "duty": 0.76,
+    "liftM": 0.05352533,
+    "speedMps": 0.12,
+    "spread": 0.89722531,
+    "heightM": 0.18710347
+  },
+  "seconds": 10.0,
+  "omnidirectional": false,
+  "sprintStraight": true,
+  "robot": "robot-quad.json",
+  "controller": "creep-ik",
+  "controllerRevision": "quad-direct-v1.2-ref-yaw-walk",
+  "evaluation": {
+    "mode": "sprint-straight",
+    "progressM": 1.084,
+    "expectedM": 1.2,
+    "actualSpeedMps": 0.108,
+    "pathM": 1.209,
+    "spiralExcessM": 0.125,
+    "lateralM": 0.001,
+    "maxLateralM": 0.018,
+    "yawRad": -0.006,
+    "supportFraction": 0.551,
+    "minSupport": 2,
+    "flightFraction": 0.0,
+    "peakActuatorForce": 6.37,
+    "durationS": 10.0,
+    "fallen": false,
+    "success": true
+  },
+  "status": "complete",
+  "note": "Sprint straight: locked reference_yaw + yaw P-control; tuned grid on locomotion base."
+}

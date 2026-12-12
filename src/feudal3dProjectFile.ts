@@ -82,6 +82,34 @@ export function notePublishedProject(filePath: string, project: unknown): void {
   publishedText.set(projectPathKey(filePath), JSON.stringify(project));
 }
 
+export function projectDocReadOnly(project: unknown): boolean {
+  return !!(project && typeof project === "object" && !Array.isArray(project) && (project as { readOnly?: boolean }).readOnly);
+}
+
+export function projectReadOnlyNote(project: unknown): string {
+  if (!project || typeof project !== "object" || Array.isArray(project)) return "";
+  const note = (project as { readOnlyNote?: string }).readOnlyNote;
+  return typeof note === "string" ? note.trim() : "";
+}
+
+export function formatProjectReadOnlyMessage(note?: string): string {
+  return `项目已标为只读（${note?.trim() || "打印件已按此版加工"}），不能写回磁盘。请「另存为」新文件，或让 build 脚本输出到别的路径。`;
+}
+
+/** 目标文件在磁盘上已标 readOnly 时抛出，避免覆盖已打印实物正本。 */
+export async function assertFeudal3dProjectWritable(filePath: string): Promise<void> {
+  if (!isF3dProjectPath(filePath)) return;
+  try {
+    const text = await readFeudal3dProjectText(filePath);
+    if (!looksLikeProjectJson(text)) return;
+    const doc = JSON.parse(text) as unknown;
+    if (projectDocReadOnly(doc)) throw new Error(formatProjectReadOnlyMessage(projectReadOnlyNote(doc)));
+  } catch (err) {
+    if (err instanceof Error && err.message.includes("只读")) throw err;
+    /* 尚无文件或读失败：允许首次写入 */
+  }
+}
+
 function markProjectShared(filePath: string, mtimeMs?: number): void {
   const mtime = mtimeMs || notedProjectMtime(filePath);
   if (mtime) rememberSelfProjectWrite(filePath, mtime);
@@ -590,6 +618,7 @@ export type Feudal3dProjectWriteResult = { synced: boolean };
 export async function writeOpenFeudal3dProject(filePath: string, project: unknown): Promise<Feudal3dProjectWriteResult> {
   const path = normalizeProjectPath(filePath);
   if (!isF3dProjectPath(path)) throw new Error("不是 Feudal3D 项目文件");
+  await assertFeudal3dProjectWritable(path);
   const text = JSON.stringify(project);
   if (/^browser-feudal3d[\\/]/i.test(path)) {
     // 手机/纯浏览器本地项目：本地就是真相源
@@ -643,6 +672,7 @@ export async function writeOpenFeudal3dProject(filePath: string, project: unknow
 export async function publishOpenFeudal3dProject(project: unknown): Promise<void> {
   const filePath = getFeudal3dProjectFilePath();
   if (!isF3dProjectPath(filePath)) return;
+  if (projectDocReadOnly(project)) return;
   const key = projectPathKey(filePath);
   const text = JSON.stringify(project);
   if (publishedText.get(key) === text) return;
@@ -659,6 +689,7 @@ export async function publishOpenFeudal3dProject(project: unknown): Promise<void
 export async function writeFeudal3dProjectJson(filePath: string, content: string): Promise<void> {
   const api = getElectronApi();
   if (!api?.writeTextFile) throw new Error("当前环境不能写项目文件");
+  await assertFeudal3dProjectWritable(filePath);
   const known = fileStamps.get(filePath);
   if (known && api.statFile) {
     const st = await api.statFile(filePath);

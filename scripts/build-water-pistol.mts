@@ -1,5 +1,5 @@
 // 机械水枪（3D 打印）→ Feudal3D 装配 + 分件 STL
-// 目标：徒手一握，连贯水柱大约 2 m。缸径 Ø20、行程 30 mm、喷口 Ø2.2（收敛锥进口，水柱更聚）。
+// 目标：徒手一握，稳定淋湿 ≥2 m（平举约 15°）。缸径 Ø20、行程 30 mm、喉部 Ø2.0（收敛锥，水柱更聚）。
 // 互换版：阀腔 Ø6 钢珠或 Ø10 胶片通用（台阶/限位柱/挡销限位），活塞 O 圈槽或胶碗通用，静密封槽或平垫通用。
 // 用法：npx tsx scripts/build-water-pistol.mts <输出.f3d.json>
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -22,7 +22,10 @@ const BARREL_R = 13.5;
 const OUTLET_X = 74;
 const INLET_X = 50;
 const NOZZLE_Y = 8.5;
+const NOZZLE_THROAT = 2.0; // 2.0–2.2：更聚；收到 1.8 可再远一点但单发变细
 const MUZZLE = 106;
+const TARGET_WET_M = 2;
+const WETTING_FACTOR = 0.32; // 散水柱相对真空弹道的经验比例
 const PIVOT = { x: -30, y: -28 };
 const PIN = { x: FACE - 68, y: 0 }; // 活塞销，待发（后移 4 mm 换 30 mm 行程）
 const BAND_A = { x: FACE - 76, y: -8, z: 0 };
@@ -190,8 +193,8 @@ const nozzle: NativeBody = {
   loops: [circleLoop(0, 0, 4.075)],
   operations: [
     cylOp("flange", "喷嘴凸缘", 106.15, NOZZLE_Y, 0, X, 3, 12),
-    cylOp("orifice", "喷口喉部 Ø2.2", 97.4, NOZZLE_Y, 0, X, 12, 2.2, "cutCylinder"),
-    revCut("funnel", "收敛锥", 97.6, NOZZLE_Y, 0, X, Y, [[1.08, 0.4], [1.08, 5.8], [2.32, 0.4]]),
+    cylOp("orifice", `喷口喉部 Ø${NOZZLE_THROAT}`, 97.4, NOZZLE_Y, 0, X, 12, NOZZLE_THROAT, "cutCylinder"),
+    revCut("funnel", "收敛锥", 97.6, NOZZLE_Y, 0, X, Y, [[NOZZLE_THROAT * 0.49, 0.4], [NOZZLE_THROAT * 0.49, 5.8], [NOZZLE_THROAT * 1.05, 0.4]]),
   ],
 };
 
@@ -312,8 +315,8 @@ const nozzleLong: NativeBody = {
   profile: [[1.0, 0], [4.075, 0], [4.075, 8.4], [6, 8.4], [6, 11.4], [2.5, 47], [1.0, 47]],
   segments: 40,
   operations: [
-    cylOp("bore", "细孔 Ø2.2", 97.4, NOZZLE_Y, 38, X, 51, 2.2, "cutCylinder"),
-    revCut("funnel", "收敛锥", 97.6, NOZZLE_Y, 38, X, Y, [[1.08, 0.4], [1.08, 5.8], [2.32, 0.4]]),
+    cylOp("bore", `细孔 Ø${NOZZLE_THROAT}`, 97.4, NOZZLE_Y, 38, X, 51, NOZZLE_THROAT, "cutCylinder"),
+    revCut("funnel", "收敛锥", 97.6, NOZZLE_Y, 38, X, Y, [[NOZZLE_THROAT * 0.49, 0.4], [NOZZLE_THROAT * 0.49, 5.8], [NOZZLE_THROAT * 1.05, 0.4]]),
   ],
 };
 
@@ -511,21 +514,23 @@ for (const part of parts) {
 
 const area = Math.PI * (BORE / 2) ** 2;
 const volumeMl = (area * STROKE) / 1000;
-const pistonN = 40;
-const pressurePa = (pistonN / (area * 1e-6));
+const pistonNDesign = 40; // 约 20 N 握力 × 2 倍杠杆
+const pressurePa = (pistonNDesign / (area * 1e-6));
 const vIdeal = Math.sqrt((2 * pressurePa) / 1000);
 const vReal = vIdeal * 0.62;
+const wet15 = vacuumRange(vReal, 15) * WETTING_FACTOR;
 const firedPinX = PIN.x + STROKE;
 const swingDeg = (Math.atan2(pinDy, pinDx) - Math.atan2(pinDy, firedPinX - PIVOT.x)) * 180 / Math.PI;
-console.log(`\n行程 ${STROKE} mm  单发 ${volumeMl.toFixed(1)} ml`);
-console.log(`指力约 20 N → 活塞约 ${pistonN.toFixed(0)} N → ${ (pressurePa / 1e5).toFixed(2) } bar`);
+console.log(`\n行程 ${STROKE} mm  单发 ${volumeMl.toFixed(1)} ml  喉部 Ø${NOZZLE_THROAT}`);
+console.log(`指力约 20 N → 活塞约 ${pistonNDesign.toFixed(0)} N → ${ (pressurePa / 1e5).toFixed(2) } bar`);
 console.log(`理想射速 ${vIdeal.toFixed(1)} m/s，计入阀和喷口损失后约 ${vReal.toFixed(1)} m/s`);
 console.log(`真空弹道（枪口高 1 m）：15° ${vacuumRange(vReal, 15).toFixed(1)} m，25° ${vacuumRange(vReal, 25).toFixed(1)} m`);
-console.log(`水柱会散，稳定淋湿距离按 2–3.5 m 估计。活塞销距枢轴 ${pinLen.toFixed(1)} mm，待发转角 ${(phi * 180 / Math.PI).toFixed(1)}°，满扣行程转角约 ${swingDeg.toFixed(0)}°`);
+console.log(`估计淋湿距离（15°）：${wet15.toFixed(1)} m（目标 ≥${TARGET_WET_M} m）`);
+console.log(`活塞销距枢轴 ${pinLen.toFixed(1)} mm，待发转角 ${(phi * 180 / Math.PI).toFixed(1)}°，满扣行程转角约 ${swingDeg.toFixed(0)}°`);
 
 const snapshot = {
   format: "feudal3d-assembly-2",
-  name: "机械水枪",
+  name: "机械水枪·2m",
   sourcePath: "feudal3d://local",
   configuration,
   capturedAt: new Date().toISOString(),
@@ -568,7 +573,7 @@ const note = `机械水枪（买/剪两用版）  打印与装配
 打印摆放（STL 已转到推荐方向，底面在 Z=0）：
 - 泵体：缸孔竖直。支撑打在进水嘴和阀块悬空处，缸孔里不要留支撑。
 - 活塞：头部贴床，杆朝上。
-- 喷嘴：喷孔竖直。内腔是收敛锥 + Ø2.2 喉部，水柱比直孔更聚。若糊住用 2.0–2.2 mm 钻头从出口侧轻轻通，别磨到锥面，不要大于 2.8。
+- 喷嘴：喷孔竖直。内腔是收敛锥 + Ø${NOZZLE_THROAT} 喉部（按 2 m 淋湿射程收窄）。若糊住用 ${NOZZLE_THROAT}–2.2 mm 钻头从出口侧轻轻通，别磨到锥面，不要大于 2.8。
 - 水箱：开口朝上。水箱盖：吸管朝上。加水塞：孔竖直。
 - 握把、扳机、阀盖、两根销：已放平。
 
@@ -591,8 +596,8 @@ B. 剪的：自行车内胎或厚气球——Ø10 圆片 ×2（阀胶垫，替�
 6. 水箱盖进水端面静密封二选一（槽里 O 圈或 Ø13 平垫），盖子用两颗 M3 拧到泵体底面。水箱套上止口，再从盖子上面向下拧两颗 M3。加水塞：塞杆槽套 O 圈或塞沿下垫 Ø20 平垫，塞回加水口。
 7. 加水不要灌满，盖子上的小孔是通气孔，淹没了会漏，而且吸水会越来越费劲。
 
-试射：先在水桶上方抽几下直到喷出连续水柱。平举略向上 15°，一握到底约 9 ml，应在 2 米外打湿目标。
-想再远：喷口维持 2.2 或收到 1.8，握得更干脆。想更湿、近一点：钻到 2.5。超过 2.8 水柱会散、够不到 2 米。
+试射：先在水桶上方抽几下直到喷出连续水柱。平举略向上 15°，一握到底约 9 ml，应在约 2 米外打湿目标。
+想再远：喷口收到 1.8 mm、握得更干脆。想更湿、近一点：钻到 2.5。超过 2.8 水柱会散、够不到 2 米。
 若活塞发紧，只打磨台肩，别磨胶碗。若打不远或吸水慢，先查胶垫有没有垫正/被台阶卡死、喷口有没有毛刺、皮筋有没有把活塞拉不回去。
 `;
 writeFileSync(join(printDir, "打印说明.txt"), note, "utf8");

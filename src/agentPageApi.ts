@@ -7,7 +7,7 @@ export function requestFeudal3dView(view: Feudal3dView): void {
 
 export function setAgentPageState(tab: string, view = ""): void {
   const host = window as Window & { __pageState?: { tab: string; view: string } };
-  host.__pageState = { tab, view };
+  host.__pageState = { tab, view } as NonNullable<typeof host.__pageState>;
 }
 
 export async function capturePageScreenshot(options?: {
