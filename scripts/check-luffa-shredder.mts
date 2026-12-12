@@ -1,10 +1,10 @@
-// 四分丝瓜切丝器干涉抽查：该留间隙的零件对，交集体积应接近 0；
-// 并核对推料器推到底（+78 mm）时不撞机架/压刀盖/刀片。几何以快照里的求值网格为准。
+// 四分丝瓜切丝器（手摇版）干涉抽查：该留间隙的零件对，交集体积应接近 0；
+// 并核对推料器推到底（+70 mm）时不撞机架 / 压刀盖 / 刀片 / 丝杆。几何以快照里的求值网格为准。
 // 用法：npx tsx scripts/check-luffa-shredder.mts [模型.f3d.json]
 import { readFileSync } from "node:fs";
 import Module from "manifold-3d";
 
-const file = process.argv[2] || "examples/luffa-shredder/luffa-shredder.f3d.json";
+const file = process.argv[2] || "examples/luffa-shredder/丝瓜切丝器.f3d.json";
 type Man = { volume: () => number; intersect: (o: unknown) => Man; delete: () => void; add: (o: unknown) => Man };
 const snap = JSON.parse(readFileSync(file, "utf8")) as {
   components: { id: string; name: string; transformSI: number[] }[];
@@ -14,7 +14,7 @@ const snap = JSON.parse(readFileSync(file, "utf8")) as {
 const kernel = await (Module as unknown as () => Promise<{ setup: () => void; Mesh: new (o: object) => { merge: () => void }; Manifold: new (m: object) => Man }>)();
 kernel.setup();
 
-/** 世界矩阵（mm）；extra 是额外的 X 位移（mm），用来挪推料器 */
+/** 世界矩阵（mm）；extra 是额外的 X 位移（mm），用来把推料器挪到推到底 */
 function bake(pos: number[], t: number[], extraX = 0) {
   const out = new Float32Array(pos.length);
   for (let i = 0; i < pos.length; i += 3) {
@@ -45,24 +45,43 @@ function solid(name: string, extraX = 0): Man {
 }
 
 const tray = solid("机架");
-const pusher0 = solid("推料器");
-const pusher1 = solid("推料器", 78);
 const bar = solid("压刀盖");
 const blades = solid("刀片");
+const rod = solid("丝杆");
+const crank = solid("摇柄");
+const knob = solid("摇柄把手");
 const luffa = solid("丝瓜试样");
+const pushHome = solid("推料器");
+const pushEnd = solid("推料器", 70);
+const nutHome = solid("螺母");
+const nutEnd = solid("螺母", 70);
 
 const pairs: [string, Man, Man, number][] = [
-  ["推料器(装入) × 机架", pusher0, tray, 0.01],
-  ["推料器(推到底) × 机架", pusher1, tray, 0.01],
-  ["推料器(推到底) × 压刀盖", pusher1, bar, 0.01],
-  ["推料器(推到底) × 刀片", pusher1, blades, 0.01],
+  ["推料器(装入) × 机架", pushHome, tray, 0.01],
+  ["推料器(推到底) × 机架", pushEnd, tray, 0.01],
+  ["推料器(推到底) × 压刀盖", pushEnd, bar, 0.01],
+  ["推料器(推到底) × 刀片", pushEnd, blades, 0.01],
+  ["推料器(装入/推到底) × 丝杆", pushHome, rod, 0.01],
+  ["推料器(推到底) × 丝杆", pushEnd, rod, 0.01],
+  ["推料器(装入) × 螺母", pushHome, nutHome, 0.01],
   ["压刀盖 × 机架", bar, tray, 0.01],
   ["刀片 × 机架", blades, tray, 0.01],
   ["刀片 × 压刀盖", blades, bar, 0.01],
+  ["丝杆 × 机架", rod, tray, 0.01],
+  ["螺母 × 丝杆", nutHome, rod, 0.01],
+  ["螺母(推到底) × 丝杆", nutEnd, rod, 0.01],
+  ["摇柄 × 机架", crank, tray, 0.01],
+  ["摇柄 × 压刀盖", crank, bar, 0.01],
+  ["摇柄 × 刀片", crank, blades, 0.01],
+  ["摇柄 × 丝杆", crank, rod, 0.01],
+  ["摇柄 × 推料器(推到底)", crank, pushEnd, 0.01],
+  ["摇柄把手 × 摇柄", knob, crank, 0.01],
   ["丝瓜试样 × 机架", luffa, tray, 0.01],
-  ["丝瓜试样 × 推料器", luffa, pusher0, 0.01],
+  ["丝瓜试样 × 推料器", luffa, pushHome, 0.01],
   ["丝瓜试样 × 压刀盖", luffa, bar, 0.01],
   ["丝瓜试样 × 刀片", luffa, blades, 0.01],
+  ["丝瓜试样 × 丝杆", luffa, rod, 0.01],
+  ["丝瓜试样 × 摇柄", luffa, crank, 0.01],
 ];
 
 let bad = 0;
@@ -73,7 +92,7 @@ for (const [label, a, b, limit] of pairs) {
   if (v > limit) bad++;
   console.log(`${v > limit ? "撞" : "可"}  ${label}  ${v.toFixed(4)} mm³  （上限 ${limit}）`);
 }
-for (const [name, m] of [["机架", tray], ["压刀盖", bar], ["推料器", pusher0], ["刀片组", blades], ["丝瓜试样", luffa]] as const) {
+for (const [name, m] of [["机架", tray], ["压刀盖", bar], ["推料器", pushHome], ["摇柄", crank], ["摇柄把手", knob], ["刀片组", blades], ["丝瓜试样", luffa], ["丝杆", rod], ["螺母", nutHome]] as const) {
   const parts = (m as unknown as { decompose: () => Man[] }).decompose();
   console.log(`${name} 连通块 ${parts.length}`);
   parts.forEach((p) => p.delete());
