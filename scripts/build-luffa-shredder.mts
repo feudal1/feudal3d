@@ -77,6 +77,21 @@ const CRANK_ARM_T = 4;
 const CRANK_PIN_D = 5;
 const CRANK_PIN_LEN = 16;
 
+// 切片模块（换头）：拆下压刀盖，换上「切片刀架 + 切片刀座 + 一片 44 mm 美工刀片」
+const SLICE_X = BLADE_X0;              // 切刀平面 = 刀片区起点（机架上开一道横向过刀槽）
+const SLICE_NOTCH_W = 0.9;             // 过刀槽宽（沿 X）：刀片 0.5，卡得紧才好带
+const SLICE_NOTCH_BOTTOM = 0.5;        // 槽底：比谷底圆弧(1.243)低，刀尖能把 1/4 丝瓜的棱切透
+const SLICE_BAR_X0 = BLADE_X0 - 12;    // 切片刀架比压刀盖往前伸 12（切刀在 112）
+const SLICE_BAR_HALF_Y = 42;           // 刀架要够宽：刀片 18 宽、要横扫 ±20
+const SLICE_CAR_X0 = 106, SLICE_CAR_X1 = 118;
+const SLICE_CAR_Z0 = BAR_TOP, SLICE_CAR_Z1 = 46;   // 刀座（滑块）骑在刀架顶上，让开丝杆（48）
+const SLICE_CAR_HALF_Y = 12;
+const SLICE_BLADE_T = 0.5;             // 18 mm 美工刀片厚
+const SLICE_BLADE_LEN = 44;            // 掰一段（4 节）
+const SLICE_BLADE_HALF_Y = 9;          // 刀片宽 18
+const SLICE_STROKE = 40;               // 滑块横扫（刀尖从 y=-20 扫到 +20）
+const SLICE_MOD_Y = 95, SLICE_MOD_DROP = -38;   // 备用模块摆在机器旁，落在桌面
+
 // 丝瓜试样（参照件，不打印）
 const LUFFA_R = 28;
 const LUFFA_X0 = 44, LUFFA_LEN = 66;
@@ -147,6 +162,12 @@ function baseOperations(): NativeOperation[] {
     id: "rod-bore", name: "丝杆轴承孔 Ø8.2", type: "cutCylinder",
     origin: [PORTAL_X0 - 1, 0, ROD_Z], axis: [1, 0, 0],
     depth: PORTAL_X1 - PORTAL_X0 + 2, diameter: 8.2, width: 0, height: 0,
+  });
+  // 横向过刀槽：切片模块的刀片从这里横扫过去（槽底 0.5，比谷底低）
+  ops.push({
+    id: "slice-notch", name: "切片过刀槽", type: "cutBox",
+    origin: [SLICE_X, 0, SLICE_NOTCH_BOTTOM], axis: [0, 0, 1],
+    depth: 26 - SLICE_NOTCH_BOTTOM, diameter: 0, width: SLICE_NOTCH_W, height: 46,
   });
   return ops;
 }
@@ -282,6 +303,61 @@ const knobBody: NativeBody = {
   }],
 };
 
+// ========== 切片模块：切片刀架（换下压刀盖）==========
+const sliceFrameOps: NativeOperation[] = [{
+  // 横穿过刀槽：刀片在丝杆下方横扫
+  id: "slice-slot", name: "过刀长槽", type: "cutBox",
+  origin: [SLICE_X, 0, BAR_UNDER], axis: [0, 0, 1],
+  depth: BAR_TOP - BAR_UNDER, diameter: 0, width: SLICE_NOTCH_W, height: 76,
+}, {
+  // 顶面导轨槽：刀座底下的导轨在里面滑
+  id: "car-rail-slot", name: "刀座导轨槽", type: "cutBox",
+  origin: [SLICE_X, 0, BAR_TOP - 2], axis: [0, 0, 1],
+  depth: 2, diameter: 0, width: 4, height: SLICE_BAR_HALF_Y * 2,
+}];
+for (const [tag, y] of [["左", -SCREW_Y], ["右", SCREW_Y]] as const) {
+  sliceFrameOps.push({
+    id: `clear-${tag}`, name: `M3过孔·${tag}`, type: "cutCylinder",
+    origin: [SCREW_X, y, BAR_UNDER - 2], axis: [0, 0, 1],
+    depth: BAR_TOP - BAR_UNDER + 4, diameter: 3.4, width: 0, height: 0,
+  });
+  sliceFrameOps.push({
+    id: `csk-${tag}`, name: `沉头窝·${tag}`, type: "cutCylinder",
+    origin: [SCREW_X, y, BAR_TOP - 4.5], axis: [0, 0, 1],
+    depth: 6, diameter: 6.6, width: 0, height: 0,
+  });
+}
+const sliceFrameBody: NativeBody = {
+  type: "extrusion", name: "切片刀架", color: "#8e6fbf",
+  origin: [SLICE_BAR_X0, -SLICE_BAR_HALF_Y, BAR_UNDER], x: [1, 0, 0], y: [0, 1, 0], axis: [0, 0, 1],
+  depth: BAR_TOP - BAR_UNDER,
+  loops: [[[0, 0], [BAR_X1 - SLICE_BAR_X0, 0], [BAR_X1 - SLICE_BAR_X0, SLICE_BAR_HALF_Y * 2], [0, SLICE_BAR_HALF_Y * 2]]],
+  operations: sliceFrameOps,
+};
+
+// ========== 切片模块：切片刀座（导轨 + 手柄 + 刀片槽）==========
+const sliceCarCx = (SLICE_CAR_X0 + SLICE_CAR_X1) / 2;
+const sliceCarOps: NativeOperation[] = [{
+  id: "rail", name: "导轨", type: "addBox",
+  origin: [sliceCarCx, 0, BAR_TOP - 1.8], axis: [0, 0, 1],
+  depth: 1.8, diameter: 0, width: 3.8, height: SLICE_CAR_HALF_Y * 2,
+}, {
+  id: "blade-slot", name: `刀片槽 ${SLICE_BLADE_T + 0.2}`, type: "cutBox",
+  origin: [SLICE_X, 0, SLICE_CAR_Z0 - 2], axis: [0, 0, 1],
+  depth: 4.5, diameter: 0, width: SLICE_BLADE_T + 0.2, height: SLICE_BLADE_HALF_Y * 2 + 0.4,
+}, {
+  id: "grip", name: "推拉手柄", type: "addBox",
+  origin: [(SLICE_CAR_X0 + SLICE_CAR_X1) / 2, 6, SLICE_CAR_Z1], axis: [0, 0, 1],
+  depth: 10, diameter: 0, width: 10, height: 14,
+}];
+const sliceCarBody: NativeBody = {
+  type: "extrusion", name: "切片刀座", color: "#c46b9a",
+  origin: [SLICE_CAR_X0, -SLICE_CAR_HALF_Y, SLICE_CAR_Z0], x: [1, 0, 0], y: [0, 1, 0], axis: [0, 0, 1],
+  depth: SLICE_CAR_Z1 - SLICE_CAR_Z0,
+  loops: [[[0, 0], [SLICE_CAR_X1 - SLICE_CAR_X0, 0], [SLICE_CAR_X1 - SLICE_CAR_X0, SLICE_CAR_HALF_Y * 2], [0, SLICE_CAR_HALF_Y * 2]]],
+  operations: sliceCarOps,
+};
+
 // ========== 参照件：刀片 / 丝瓜试样 / 丝杆 / 螺母 ==========
 const bladeBodies: NativeBody[] = bladeYs.map((y, i) => ({
   type: "extrusion", name: `刀片${i + 1}`, color: "#c9d4de", opacity: 0.55,
@@ -332,6 +408,7 @@ const nutBody: NativeBody = {
 const bodies = new Map<string, NativeBody[]>([
   ["机架", [baseBody]], ["压刀盖", [barBody]], ["推料器", [pushBody]],
   ["摇柄", [crankBody]], ["摇柄把手", [knobBody]],
+  ["切片刀架", [sliceFrameBody]], ["切片刀座", [sliceCarBody]],
   ["刀片", bladeBodies], ["丝瓜试样", [luffaBody]], ["丝杆", [rodBody]], ["螺母", [nutBody]],
 ]);
 function evalAll(body: NativeBody): NativeBody {
@@ -353,6 +430,7 @@ for (const [name, list] of bodies) parts[`feudal3d:${name}|默认`] = { nativeBo
 const configuration = "默认";
 const tId = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1];
 const at = (dx: number) => [1, 0, 0, 0, 1, 0, 0, 0, 1, dx / 1000, 0, 0, 1];
+const at3 = (dx: number, dy: number, dz: number) => [1, 0, 0, 0, 1, 0, 0, 0, 1, dx / 1000, dy / 1000, dz / 1000, 1];
 const comp = (name: string, fixed: boolean, transformSI = tId, parentId = "") => ({
   id: `${name}-1`, parentId, name, path: `feudal3d:${name}`, configuration,
   assembly: false, suppressed: false, hidden: false, fixed, transformSI,
@@ -373,6 +451,9 @@ const snapshot = {
     comp("丝瓜试样", false, tId, "推料器-1"),
     comp("丝杆", false),
     comp("螺母", false, at(PUSH_HOME), "推料器-1"),
+    // 切片模块（换头）：备用状态摆在机器旁（+Y 95、落到桌面），装上时替下压刀盖
+    comp("切片刀架", false, at3(0, SLICE_MOD_Y, SLICE_MOD_DROP)),
+    comp("切片刀座", false, at3(0, SLICE_MOD_Y, SLICE_MOD_DROP)),
   ],
   // 运动源：摇柄绕丝杆轴线（X，过 y=0 / z=52）转，把手和丝杆跟着转；
   // 螺旋副把转角换成推料器沿 X 的进给（8 mm/圈），应用里「运行仿真」就能整机走。
@@ -402,6 +483,7 @@ const snapshot = {
     `适用 1/4 丝瓜：棱角 90°，单边 ≤ 31 mm，单段长 ≤ 11 cm（整瓜直径约 45~62 mm）。` +
     `刀片 = 单面刮脸刀片 ${BLADE_H}×${BLADE_W}×${BLADE_T} × ${BLADE_COUNT}，间距 ${BLADE_PITCH} mm（丝宽约 ${round(BLADE_PITCH - BLADE_T)} mm）。
 ` +
+    `切片模块：换下压刀盖和梳刀，把「切片刀架 + 切片刀座」装到同一对立柱上（同一组 M3×16），刀座槽里插一片 18 mm 美工刀片掰的 42 mm 一段（刃口朝推拉方向），摇柄摇 0.35 圈（≈2.8 mm）拉一次手柄就是一片。\n` +
     `五金：T8×8 导程丝杆 200 mm ×1、Ø10 T8 螺母 ×1、M3×16 自攻 ×2（压刀盖）、M3×10 ×1（螺母夹紧）、M3×8 ×1（摇柄锁紧）。` +
     `刀片 / 丝瓜试样 / 丝杆 / 螺母为参照件，不打印。`,
 };
@@ -468,7 +550,9 @@ stl("压刀盖", (x, y, z) => [x, y, z]);
 stl("推料器", (x, y, z) => [-z, y, x]);
 stl("摇柄", (x, y, z) => [-y, x, z]);
 stl("摇柄把手", (x, y, z) => [-z, y, x]);
-console.log(`STL ${printDir}\\机架.stl / 压刀盖.stl / 推料器.stl / 摇柄.stl / 摇柄把手.stl`);
+stl("切片刀架", (x, y, z) => [x, y, z]);
+stl("切片刀座", (x, y, z) => [x, y, z]);
+console.log(`STL ${printDir}\\机架.stl / 压刀盖.stl / 推料器.stl / 摇柄.stl / 摇柄把手.stl / 切片刀架.stl / 切片刀座.stl`);
 
 const stripW = round(BLADE_PITCH - BLADE_T);
 const size = (name: string) => (sizes.get(name) ?? [0, 0, 0]).map((v) => v.toFixed(0)).join("×");
@@ -481,14 +565,14 @@ const note = `四分丝瓜切丝器（手摇）· 打印说明
 2. 压刀盖.stl   ${size("压刀盖")}，平躺打（刀片盲槽朝下贴床）。
 3. 推料器.stl   已按「立板平贴床、鼻子和螺母立柱立起来」摆正。
 4. 摇柄.stl     已按「轮毂横放、摇臂竖起来」摆正（底面是 Ø20 轮毂的圆弧，建议开 brim 防倒）。
-5. 摇柄把手.stl 孔朝上打。
+5. 摇柄把手.stl 孔朝上打。\n6. 切片刀架.stl 平放（长槽/导轨槽朝上）。\n7. 切片刀座.stl 平放（导轨朝下、手柄朝上）。
 
 建议参数：0.4 喷嘴 / 0.2 层高 / 3 圈墙 / 15% 填充；机架够大够重，直接打不用底筏。
 PETG 更耐水、更不容易被刀片压出印子。
 
 五金：T8×8 导程丝杆 200 mm ×1（普通 3D 打印机 Z 轴那种，导程 8 = 转一圈走 8 mm）；
       Ø10 外径 T8 螺母 ×1（夹进推料器的螺母立柱，Ø${NUT_OD + 0.4} 孔 + 顶部 M3 夹紧螺丝）；
-      单面刮脸刀片 ${BLADE_H}×${BLADE_W}×${BLADE_T} × ${BLADE_COUNT}（可以只装 4~${BLADE_COUNT} 片，少装更省力、丝更粗）；
+      单面刮脸刀片 ${BLADE_H}×${BLADE_W}×${BLADE_T} × ${BLADE_COUNT}（可以只装 4~${BLADE_COUNT} 片，少装更省力、丝更粗）；\n      18 mm 美工刀片 1 片（切片用，掰一段 ~42 mm）；
       M3×16 自攻 ×2（压刀盖）、M3×10 ×1（螺母夹紧）、M3×8 ×1（摇柄锁紧）。
 
 装配：
