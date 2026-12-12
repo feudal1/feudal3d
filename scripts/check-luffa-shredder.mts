@@ -3,11 +3,15 @@
 // 用法：npx tsx scripts/check-luffa-shredder.mts [模型.f3d.json]
 import { readFileSync } from "node:fs";
 import Module from "manifold-3d";
+import { applyMotorAngle } from "../src/feudal3dMotor.ts";
 
 const file = process.argv[2] || "examples/luffa-shredder/丝瓜切丝器.f3d.json";
 type Man = { volume: () => number; intersect: (o: unknown) => Man; delete: () => void; add: (o: unknown) => Man };
+type Motor = { id: string; componentId: string; componentIds?: string[]; axis: "x" | "y" | "z"; angleDeg: number; speedDegPerSec?: number; pivotSI?: number[]; baseTransformSI: number[] };
 const snap = JSON.parse(readFileSync(file, "utf8")) as {
-  components: { id: string; name: string; transformSI: number[] }[];
+  components: { id: string; name: string; fixed?: boolean; parentId?: string; transformSI: number[] }[];
+  motors?: Motor[];
+  mates?: { type: string }[];
   parts: Record<string, { nativeBodies: { evaluated?: { positions: number[]; indices: number[] } }[] }>;
 };
 
@@ -85,6 +89,38 @@ const pairs: [string, Man, Man, number][] = [
 ];
 
 let bad = 0;
+
+// ===== 运动源自验：摇柄转 360°，推料器应沿 +X 走一个导程 8 mm（螺旋副），丝瓜/螺母跟着走 =====
+const motor0 = snap.motors?.[0];
+if (!motor0) {
+  bad++;
+  console.log("撞  模型里没有电机（运动源）");
+} else {
+  let sim: typeof snap = snap;
+  let motor: Motor = motor0;
+  const xOf = (s: typeof snap, name: string) => (s.components.find((c) => c.name === name)?.transformSI[9] ?? 0) * 1000;
+  const p0 = xOf(sim, "推料器");
+  const l0 = xOf(sim, "丝瓜试样");
+  let turns = true;
+  for (let a = 30; a <= 360; a += 30) {
+    const r = applyMotorAngle(sim as never, motor as never, a) as { snapshot: typeof snap; motor: Motor } | null;
+    if (!r) { turns = false; console.log(`撞  摇柄 ${a}° 就解不动`); break; }
+    sim = r.snapshot; motor = r.motor;
+  }
+  const dp = xOf(sim, "推料器") - p0;
+  const dl = xOf(sim, "丝瓜试样") - l0;
+  const dn = xOf(sim, "螺母") - xOf(sim, "推料器");
+  for (const [label, got, want] of [
+    ["摇柄 360° → 推料器位移 mm", dp, 8],
+    ["丝瓜试样跟着走 mm", dl, 8],
+    ["螺母随推料器偏置 mm", dn, 0],
+  ] as const) {
+    const ok = Math.abs(got - want) < 0.01;
+    if (!ok) bad++;
+    console.log(`${ok ? "可" : "撞"}  ${label}  ${got.toFixed(2)}（应 ${want}）`);
+  }
+  if (!turns) bad++;
+}
 for (const [label, a, b, limit] of pairs) {
   const inter = a.intersect(b);
   const v = inter.volume();

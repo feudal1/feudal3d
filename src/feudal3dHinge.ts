@@ -28,14 +28,22 @@ export const GENEVA_MATE_TYPE = "feudal3dGENEVA";
  * 十字轴约定局部 X 轴=输入叉那对臂、局部 Y 轴=输出叉那对臂。可以首尾相接（双万向节）。
  */
 export const UJOINT_MATE_TYPE = "feudal3dUJOINT";
+/**
+ * 螺旋副（丝杆 + 螺母）：entities[0]=转的丝杆（或摇柄），entities[1]=跟着走的螺母/推料器。
+ * axisSI=丝杆轴向（装配世界系），leadSI=导程（米/圈）。主动件绕该轴转 deg 度，从动件沿轴平移 lead×deg/360；
+ * 从动件下面挂的子件（螺母、工件）一起走。规划在开链前面，摇柄转、推料器就往前走。
+ */
+export const SCREW_MATE_TYPE = "feudal3dSCREW";
 
 type V = { x: number; y: number };
 type Ent = { componentId: string; parametersSI?: number[]; parametersFrame?: string; direction?: number[]; limitsSI?: number[] };
 type Mate = {
   type: string; suppressed?: boolean; entities: Ent[]; ratio?: number; dimensionSI?: number;
   driverAxis?: number[]; drivenAxis?: number[]; driverArm?: number[]; drivenArm?: number[];
+  /** 螺旋副：轴向（装配世界系）与导程（米/圈） */
+  axisSI?: number[]; leadSI?: number;
 };
-type Comp = { id: string; fixed: boolean; transformSI?: number[] };
+type Comp = { id: string; fixed: boolean; transformSI?: number[]; parentId?: string };
 
 export type HingeAssembly = { components: Comp[]; mates: Mate[] };
 
@@ -146,6 +154,24 @@ function ratioMatesOf(s: HingeAssembly): RatioMate[] {
     const k = Number(m.ratio ?? m.dimensionSI);
     if (!e0.componentId || !e1.componentId || e0.componentId === e1.componentId || !Number.isFinite(k)) continue;
     out.push({ ref: e0.componentId, driven: e1.componentId, k });
+  }
+  return out;
+}
+
+/** 收集螺旋副（丝杆 + 螺母）：driver 绕 axis 转 θ 时，driven 沿 axis 平移 lead·θ/360。 */
+type ScrewMate = { driver: string; driven: string; axis: THREE.Vector3; lead: number };
+function screwMatesOf(s: HingeAssembly): ScrewMate[] {
+  const out: ScrewMate[] = [];
+  for (const m of s.mates) {
+    if (m.suppressed || m.type !== SCREW_MATE_TYPE || m.entities.length < 2) continue;
+    const [e0, e1] = m.entities;
+    const lead = Number(m.leadSI);
+    const ax = m.axisSI;
+    if (!e0?.componentId || !e1?.componentId || e0.componentId === e1.componentId) continue;
+    if (!Number.isFinite(lead) || Math.abs(lead) < 1e-9 || !ax || ax.length < 3) continue;
+    const v = new THREE.Vector3(ax[0], ax[1], ax[2]);
+    if (v.lengthSq() < 1e-12) continue;
+    out.push({ driver: e0.componentId, driven: e1.componentId, axis: v.normalize(), lead });
   }
   return out;
 }
@@ -690,6 +716,36 @@ function solveOpenChain<T extends HingeAssembly>(s: T, drivenId: string, delta: 
 }
 
 /**
+ * 螺旋副：主动件（丝杆/摇柄）绕轴转 travel.deg 度，从动件（螺母/推料器）沿轴平移 lead×deg/360。
+ * 从动件下面挂的子件一起走；跟平面机构一样是逐帧增量（每帧从当前快照往前推）。
+ */
+function solveScrew<T extends HingeAssembly>(s: T, drivenId: string, delta: THREE.Matrix4, travel?: Travel): { snapshot: T; drivenDelta: THREE.Matrix4 } | null {
+  const screw = screwMatesOf(s).find((x) => x.driver === drivenId);
+  if (!screw) return null;
+  const driven = s.components.find((c) => c.id === screw.driven);
+  if (!driven || driven.fixed) return null;
+  const deg = travel && travel.componentId === drivenId ? travel.deg : 0;
+  if (!Number.isFinite(deg) || Math.abs(deg) < 1e-9) return null;
+  // leadSI 是米，位姿矩阵按毫米算
+  const move = (screw.lead * 1000 * deg) / 360;
+  const shift = new THREE.Matrix4().makeTranslation(screw.axis.x * move, screw.axis.y * move, screw.axis.z * move);
+  const kids = new Set<string>();
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const c of s.components) {
+      if (!c.parentId || kids.has(c.id)) continue;
+      if (c.parentId === screw.driven || kids.has(c.parentId)) { kids.add(c.id); grew = true; }
+    }
+  }
+  const components = s.components.map((c) => {
+    if (c.id === drivenId) return { ...c, transformSI: matrixToTransformSI(delta.clone().multiply(matrixOf(s, c.id))) };
+    if (c.id === screw.driven || kids.has(c.id)) return { ...c, transformSI: matrixToTransformSI(shift.clone().multiply(matrixOf(s, c.id))) };
+    return c;
+  });
+  return { snapshot: { ...s, components }, drivenDelta: delta };
+}
+
+/**
  * 把驱动件上的刚体增量投影到机构的广义坐标。
  * 不在这套铰链里的零件返回 null，调用方继续走原来的重合配合。
  * 自由移动开关不放开铰链：销钉必须留在孔里。
@@ -698,7 +754,7 @@ export function solvePlanarHinges<T extends HingeAssembly>(s: T, drivenId: strin
   // 高副排在开链前面：导杆机构的曲柄也铰在机架上，先让开链拿到会把导杆当成挂在铰点上的被动件、原地不动。
   return solveFourBarHinges(s, drivenId, delta, travel) ?? solveSliderCrank(s, drivenId, delta)
     ?? solveSlotBar(s, drivenId, delta, travel) ?? solveGeneva(s, drivenId, delta, travel) ?? solveUJoints(s, drivenId, delta)
-    ?? solveOpenChain(s, drivenId, delta, travel);
+    ?? solveScrew(s, drivenId, delta, travel) ?? solveOpenChain(s, drivenId, delta, travel);
 }
 
 function solveFourBarHinges<T extends HingeAssembly>(s: T, drivenId: string, delta: THREE.Matrix4, travel?: Travel): { snapshot: T; drivenDelta: THREE.Matrix4 } | null {

@@ -62,6 +62,7 @@ const PUSH_HOME = 8;             // 推料器「原位」：立板前沿在 x=8�
 const ROD_Z = 52;                // 丝杆轴线高度（比刀片顶 36 高 16，比压刀盖顶 40 高 12）
 const ROD_D = 8;
 const NUT_OD = 10, NUT_LEN = 15;
+const LEAD = 8;                  // T8x8 导程：摇柄一圈推 8 mm（螺旋副的 leadSI）
 const TOWER_X0 = 6, TOWER_X1 = 22;     // 推料器上的螺母立柱（沿 X 厚 16）
 const TOWER_HALF_Y = 11;
 const TOWER_Z0 = 40, TOWER_Z1 = 62;
@@ -352,8 +353,8 @@ for (const [name, list] of bodies) parts[`feudal3d:${name}|默认`] = { nativeBo
 const configuration = "默认";
 const tId = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1];
 const at = (dx: number) => [1, 0, 0, 0, 1, 0, 0, 0, 1, dx / 1000, 0, 0, 1];
-const comp = (name: string, fixed: boolean, transformSI = tId) => ({
-  id: `${name}-1`, parentId: "", name, path: `feudal3d:${name}`, configuration,
+const comp = (name: string, fixed: boolean, transformSI = tId, parentId = "") => ({
+  id: `${name}-1`, parentId, name, path: `feudal3d:${name}`, configuration,
   assembly: false, suppressed: false, hidden: false, fixed, transformSI,
 });
 const snapshot = {
@@ -369,15 +370,34 @@ const snapshot = {
     comp("摇柄", false),
     comp("摇柄把手", false),
     comp("刀片", false),
-    comp("丝瓜试样", false),
+    comp("丝瓜试样", false, tId, "推料器-1"),
     comp("丝杆", false),
-    comp("螺母", false, at(PUSH_HOME)),
+    comp("螺母", false, at(PUSH_HOME), "推料器-1"),
   ],
-  mates: [],
+  // 运动源：摇柄绕丝杆轴线（X，过 y=0 / z=52）转，把手和丝杆跟着转；
+  // 螺旋副把转角换成推料器沿 X 的进给（8 mm/圈），应用里「运行仿真」就能整机走。
+  motors: [{
+    id: "motor-摇柄", name: "摇柄", componentId: "摇柄-1",
+    componentIds: ["摇柄把手-1", "丝杆-1"],
+    axis: "x", angleDeg: 0, speedDegPerSec: 300,
+    pivotSI: [0, 0, ROD_Z / 1000],
+    baseTransformSI: tId,
+  }],
+  mates: [{
+    id: "@mate/螺旋副·丝杆推料", scope: "", name: "螺旋副·丝杆推料", type: "feudal3dSCREW",
+    alignment: "swMateAlignALIGNED", suppressed: false,
+    entities: [
+      { componentId: "摇柄-1", type: "reference" },
+      { componentId: "推料器-1", type: "reference" },
+    ],
+    axisSI: [1, 0, 0], leadSI: LEAD / 1000,
+  }],
   warnings: [],
   parts,
   notes: `90° V 导槽 + ${BLADE_COUNT} 片竖直单面刀片的梳刀 + 手摇丝杆推料。` +
     `T8×8 导程丝杆（Ø8 杆、Ø10 螺母）转一圈推 8 mm，自锁不回收；推料器也随时能用手直接推（螺母空转）。
+` +
+    `运动源：电机「摇柄」（绕丝杆轴线 X、过 y=0 / z=52，300°/s）+ 螺旋副「丝杆推料」（feudal3dSCREW，导程 8 mm）——应用里「运行仿真」摇柄转、推料器就走。
 ` +
     `适用 1/4 丝瓜：棱角 90°，单边 ≤ 31 mm，单段长 ≤ 11 cm（整瓜直径约 45~62 mm）。` +
     `刀片 = 单面刮脸刀片 ${BLADE_H}×${BLADE_W}×${BLADE_T} × ${BLADE_COUNT}，间距 ${BLADE_PITCH} mm（丝宽约 ${round(BLADE_PITCH - BLADE_T)} mm）。
