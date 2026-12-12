@@ -1,0 +1,341 @@
+﻿// 四分丝瓜切丝器（梳刀·纯手动·全 3D 打印主件）→ Feudal3D 装配 + 分件 STL
+// 机构：90° V 导槽把「去皮后切成 1/4 的丝瓜」卡成一条棱朝下的长条，只能沿槽直线滑动；
+// 出口处一排竖直单面刀片（38×19）像梳子一样把整条 1/4 丝瓜纵向剖成 11 条丝；
+// 推料器前推压料，最后 20 mm 由刀片区自己切完，手不用靠近刀刃。
+// 用法：npx tsx scripts/build-luffa-shredder.mts [输出.f3d.json]
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import Module from "manifold-3d";
+import type { ManifoldToplevel } from "manifold-3d";
+import type { NativeBody, NativeOperation } from "../src/feudal3dNative.ts";
+import { evaluateNativeBody } from "../src/feudal3dSolidKernel.ts";
+
+// ========== 主要尺寸（mm）==========
+// V 导槽：谷底 z=0，两侧 45° 槽壁升到 z=22（槽口 ±22），1/4 丝瓜的 90° 棱朝下正好落进去。
+const GROOVE_HALF = 22;          // 槽口半宽（45° 壁 → 1/4 丝瓜半径 ≤ 22√2 ≈ 31，即整瓜直径 ≤ 62）
+const BASE_W = 60;               // 机架宽（槽口两侧各留 8 肩台给压刀盖立柱 / 推料立板）
+const BASE_L = 135;              // 机架长
+const BASE_BOTTOM = -6;          // 机架底面
+const VALLEY_R = 3;              // 谷底圆弧（不留尖角，好脱模也好擦洗）
+const SHOULDER = GROOVE_HALF;    // 肩台高度 = 槽口高度
+
+// 刀片组：单面刮脸刀片 38.1×19.05×0.25，10 片，间距 4 → 11 条 3.75 mm 的丝
+const BLADE_W = 19.05;           // 刀片宽度（沿推进方向）：1.5"×0.75" 单面刀片
+const SLOT_L = 19.3;             // 刀片槽沿 X 的长度（比刀片宽 0.25，好放也好取）
+const BLADE_H = 38.1;            // 刀片长度（竖直方向 = 刃口长度）
+const BLADE_T = 0.25;            // 刀片厚
+const BLADE_COUNT = 10;
+const BLADE_PITCH = 4;
+const BLADE_TOP = 36;            // 刀片顶（相对谷底）：比最胖的 1/4 丝瓜（31）高 5
+const BLADE_BOTTOM = BLADE_TOP - BLADE_H;   // -2.1
+const SLOT_W = 0.8;              // 打印槽宽：0.25 刀片 + 余量（0.8 = 两个挤出线宽，切片器最容易漏空）
+const SLOT_BOTTOM = -2.4;        // 槽底（刀片下沿再让 0.3）
+const SLOT_TOP = 48;             // 槽切到机架上方空气里，保证槽口开透
+const BLADE_X0 = 112;            // 刀片区起点
+const BLADE_X1 = BLADE_X0 + SLOT_L;         // 131.3
+const BLADE_XC = (BLADE_X0 + BLADE_X1) / 2; // 121.65
+
+// 压刀盖（上梳，压住刀片上端并当护手）
+const BAR_UNDER = 32;            // 盖底面：比最胖 1/4 丝瓜（31）高 1
+const BAR_TOP = 40;
+const BAR_X0 = BLADE_X0;
+const BAR_X1 = BLADE_X1;
+const POST_Y_IN = 23;            // 立柱（长在机架上）内 / 外面
+const POST_Y_OUT = BASE_W / 2;   // 30
+const SCREW_Y = (POST_Y_IN + POST_Y_OUT) / 2;  // 26.5
+const SCREW_X = BLADE_XC;
+const SLIT_DEPTH = 4.5;          // 盖底盲槽深度（刀片顶端吃进 3.5~4）
+
+// 推料器
+const PUSH_NOSE_L = 30;          // 鼻长（贴槽推料、自动扶正方向）
+const PUSH_PLATE_T = 4;          // 推料立板厚
+const PUSH_PLATE_Z0 = SHOULDER + 0.3;   // 立板底：骑在肩台上，留 0.3 滑动间隙
+const PUSH_PLATE_Z1 = 44.5;
+const PUSH_PLATE_HALF = 28;      // 立板半宽 = 机架半宽
+const PUSH_CLEAR = 1.5;          // 鼻面与 V 槽壁的单边间隙
+const NOSE_Y = GROOVE_HALF - PUSH_CLEAR;    // 20.5：鼻子的半宽上限
+const NOSE_APEX = PUSH_CLEAR * Math.SQRT2;  // 2.12：45° 偏置后的鼻尖高度
+
+// 丝瓜试样（参照件，不打印）
+const LUFFA_R = 28;
+const LUFFA_LEN = 74;
+// 棱尖比谷底圆弧最高点(1.243)略高：真实丝瓜软，棱会陷进圆弧里；试样取相切偏上
+const LUFFA_Z = 1.3;
+
+const kernel = await (Module as unknown as () => Promise<ManifoldToplevel>)();
+kernel.setup();
+
+const round = (v: number) => Math.round(v * 1000) / 1000;
+const bladeYs = Array.from({ length: BLADE_COUNT }, (_, i) => round(-(BLADE_PITCH * (BLADE_COUNT - 1)) / 2 + i * BLADE_PITCH));
+
+// ========== 机架 ==========
+function baseProfile(): number[][] {
+  const c = VALLEY_R * Math.SQRT2;   // 谷底圆弧圆心高度
+  const pts: [number, number][] = [
+    [-BASE_W / 2, BASE_BOTTOM], [BASE_W / 2, BASE_BOTTOM],
+    [BASE_W / 2, SHOULDER], [GROOVE_HALF, SHOULDER],
+  ];
+  const N = 12;
+  for (let i = 0; i <= N; i++) {     // 右槽壁切线 → 谷底圆弧 → 左槽壁切线
+    const t = Math.PI / 4 - (i / N) * (Math.PI / 2);
+    pts.push([VALLEY_R * Math.sin(t), c - VALLEY_R * Math.cos(t)]);
+  }
+  pts.push([-GROOVE_HALF, SHOULDER], [-BASE_W / 2, SHOULDER]);
+  return pts.map(([y, z]) => [round(y + BASE_W / 2), round(z - BASE_BOTTOM)]);   // 相对 origin (0,-30,-6)
+}
+
+function baseOperations(): NativeOperation[] {
+  const ops: NativeOperation[] = [];
+  bladeYs.forEach((y, i) => ops.push({
+    id: `slot-${i + 1}`, name: `刀片槽${i + 1}`, type: "cutBox",
+    origin: [BLADE_XC, y, SLOT_BOTTOM], axis: [0, 0, 1],
+    depth: SLOT_TOP - SLOT_BOTTOM, diameter: 0, width: SLOT_L, height: SLOT_W,
+  }));
+  for (const [tag, y] of [["左", -SCREW_Y], ["右", SCREW_Y]] as const) {
+    ops.push({
+      id: `post-${tag}`, name: `压刀盖立柱·${tag}`, type: "addBox",
+      origin: [BLADE_XC, y, SHOULDER], axis: [0, 0, 1],
+      depth: BAR_UNDER - SHOULDER, diameter: 0, width: BAR_X1 - BAR_X0, height: POST_Y_OUT - POST_Y_IN,
+    });
+    ops.push({
+      id: `pilot-${tag}`, name: `M3自攻底孔·${tag}`, type: "cutCylinder",
+      origin: [SCREW_X, y, BAR_UNDER], axis: [0, 0, -1],
+      depth: 13, diameter: 2.6, width: 0, height: 0,
+    });
+  }
+  return ops;
+}
+
+const baseBody: NativeBody = {
+  type: "extrusion", name: "机架", color: "#3f7bb6",
+  origin: [0, -BASE_W / 2, BASE_BOTTOM], x: [0, 1, 0], y: [0, 0, 1], axis: [1, 0, 0],
+  depth: BASE_L, loops: [baseProfile()], operations: baseOperations(),
+};
+
+// ========== 压刀盖 ==========
+const barOps: NativeOperation[] = [];
+bladeYs.forEach((y, i) => barOps.push({
+  // 盲槽：只从盖底往上吃 4.5，盖上留 3.5 连成一片（开透会把盖切成 10 个齿）
+  id: `slit-${i + 1}`, name: `刀片过槽${i + 1}`, type: "cutBox",
+  origin: [BLADE_XC, y, BAR_UNDER], axis: [0, 0, 1],
+  depth: SLIT_DEPTH, diameter: 0, width: BAR_X1 - BAR_X0, height: SLOT_W,
+}));
+for (const [tag, y] of [["左", -SCREW_Y], ["右", SCREW_Y]] as const) {
+  barOps.push({
+    id: `clear-${tag}`, name: `M3过孔·${tag}`, type: "cutCylinder",
+    origin: [SCREW_X, y, BAR_UNDER - 2], axis: [0, 0, 1],
+    depth: BAR_TOP - BAR_UNDER + 4, diameter: 3.4, width: 0, height: 0,
+  });
+  barOps.push({
+    id: `csk-${tag}`, name: `沉头窝·${tag}`, type: "cutCylinder",
+    origin: [SCREW_X, y, BAR_TOP - 4.5], axis: [0, 0, 1],
+    depth: 6, diameter: 6.6, width: 0, height: 0,
+  });
+}
+const barBody: NativeBody = {
+  type: "extrusion", name: "压刀盖", color: "#e0813b",
+  origin: [BAR_X0, -BASE_W / 2, BAR_UNDER], x: [1, 0, 0], y: [0, 1, 0], axis: [0, 0, 1],
+  depth: BAR_TOP - BAR_UNDER,
+  loops: [[[0, 0], [BAR_X1 - BAR_X0, 0], [BAR_X1 - BAR_X0, BASE_W], [0, BASE_W]]],
+  operations: barOps,
+};
+
+// ========== 推料器 ==========
+const PUSH_ROUND = 6;
+function plateProfile(): number[][] {
+  const pts: [number, number][] = [
+    [-PUSH_PLATE_HALF, PUSH_PLATE_Z0], [PUSH_PLATE_HALF, PUSH_PLATE_Z0],
+    [PUSH_PLATE_HALF, PUSH_PLATE_Z1 - PUSH_ROUND],
+  ];
+  const N = 8;
+  for (let i = 1; i <= N; i++) {   // 右上圆角
+    const a = (i / N) * (Math.PI / 2);
+    pts.push([PUSH_PLATE_HALF - PUSH_ROUND + PUSH_ROUND * Math.cos(a), PUSH_PLATE_Z1 - PUSH_ROUND + PUSH_ROUND * Math.sin(a)]);
+  }
+  for (let i = 1; i <= N; i++) {   // 左上圆角
+    const a = Math.PI / 2 + (i / N) * (Math.PI / 2);
+    pts.push([-(PUSH_PLATE_HALF - PUSH_ROUND) + PUSH_ROUND * Math.cos(a), PUSH_PLATE_Z1 - PUSH_ROUND + PUSH_ROUND * Math.sin(a)]);
+  }
+  return pts.map(([y, z]) => [round(y), round(z)]);
+}
+const noseProfile: number[][] = [
+  [0, NOSE_APEX], [NOSE_Y, NOSE_Y + NOSE_APEX], [NOSE_Y, 26], [-NOSE_Y, 26], [-NOSE_Y, NOSE_Y + NOSE_APEX],
+].map(([y, z]) => [round(y), round(z)]);
+const pushOps: NativeOperation[] = [{
+  // 推料立板：圆角矩形沿 X 挤出（4 mm 厚），底面骑在肩台上
+  id: "plate", name: "推料立板", type: "addSketch",
+  origin: [0, 0, 0], axis: [1, 0, 0], depth: PUSH_PLATE_T, diameter: 0, width: 0, height: 0,
+  profile: { x: [0, 1, 0], y: [0, 0, 1], loops: [plateProfile()] },
+}];
+const pushBody: NativeBody = {
+  type: "extrusion", name: "推料器", color: "#2f9e8f",
+  origin: [PUSH_PLATE_T, 0, 0], x: [0, 1, 0], y: [0, 0, 1], axis: [1, 0, 0],
+  depth: PUSH_NOSE_L, loops: [noseProfile], operations: pushOps,
+};
+
+// ========== 参照件：刀片 / 丝瓜试样 ==========
+const bladeBodies: NativeBody[] = bladeYs.map((y, i) => ({
+  type: "extrusion", name: `刀片${i + 1}`, color: "#c9d4de", opacity: 0.55,
+  origin: [BLADE_X0, round(y - BLADE_T / 2), round(BLADE_BOTTOM)], x: [0, 1, 0], y: [0, 0, 1], axis: [1, 0, 0],
+  depth: BLADE_W, loops: [[[0, 0], [BLADE_T, 0], [BLADE_T, BLADE_H], [0, BLADE_H]]],
+}));
+
+function luffaProfile(): number[][] {
+  const xz: [number, number][] = [[0, LUFFA_Z]];
+  const N = 24;
+  for (let i = 0; i <= N; i++) {
+    const t = Math.PI / 4 - (i / N) * (Math.PI / 2);
+    xz.push([LUFFA_R * Math.sin(t), LUFFA_Z + LUFFA_R * Math.cos(t)]);
+  }
+  return xz.map(([y, z]) => [round(y), round(z)]);
+}
+const luffaBody: NativeBody = {
+  type: "extrusion", name: "丝瓜试样", color: "#8dbf5a", opacity: 0.62,
+  origin: [36, 0, 0], x: [0, 1, 0], y: [0, 0, 1], axis: [1, 0, 0],
+  depth: LUFFA_LEN, loops: [luffaProfile()],
+};
+
+// ========== 求值 ==========
+const bodies = new Map<string, NativeBody[]>([
+  ["机架", [baseBody]], ["压刀盖", [barBody]], ["推料器", [pushBody]],
+  ["刀片", bladeBodies], ["丝瓜试样", [luffaBody]],
+]);
+function evalAll(body: NativeBody): NativeBody {
+  const ev = evaluateNativeBody(kernel, body);
+  const xs: number[][] = [[], [], []];
+  for (let i = 0; i < ev.positions.length; i += 3) { xs[0].push(ev.positions[i]); xs[1].push(ev.positions[i + 1]); xs[2].push(ev.positions[i + 2]); }
+  console.log(`${body.name}  体积 ${ev.volumeMm3.toFixed(0)} mm³  三角 ${ev.indices.length / 3}  ` +
+    `x ${Math.min(...xs[0]).toFixed(1)}..${Math.max(...xs[0]).toFixed(1)}  ` +
+    `y ${Math.min(...xs[1]).toFixed(1)}..${Math.max(...xs[1]).toFixed(1)}  ` +
+    `z ${Math.min(...xs[2]).toFixed(1)}..${Math.max(...xs[2]).toFixed(1)}`);
+  return { ...body, evaluated: ev };
+}
+const parts: Record<string, { nativeBodies: NativeBody[] }> = {};
+for (const [name, list] of bodies) parts[`feudal3d:${name}|默认`] = { nativeBodies: list.map(evalAll) };
+
+// ========== 装配文档 ==========
+const configuration = "默认";
+const tId = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1];
+const comp = (name: string, fixed: boolean, transformSI = tId) => ({
+  id: `${name}-1`, parentId: "", name, path: `feudal3d:${name}`, configuration,
+  assembly: false, suppressed: false, hidden: false, fixed, transformSI,
+});
+const snapshot = {
+  format: "feudal3d-assembly-2",
+  name: "四分丝瓜切丝器（梳刀·纯打印）",
+  sourcePath: "feudal3d://local",
+  configuration,
+  capturedAt: new Date().toISOString(),
+  components: [
+    comp("机架", true),
+    comp("压刀盖", false),
+    comp("推料器", false),
+    comp("刀片", false),
+    comp("丝瓜试样", false),
+  ],
+  mates: [],
+  warnings: [],
+  parts,
+  notes: `90° V 导槽 + ${BLADE_COUNT} 片竖直单面刀片的梳刀，手动推料把去皮切成 1/4 的丝瓜纵向剖成 ${BLADE_COUNT + 1} 条丝。\n` +
+    `适用 1/4 丝瓜：棱角 90°，单边 ≤ ${GROOVE_HALF}√2 ≈ 31 mm（整瓜直径约 45~62 mm）。刀片 = 单面刮脸刀片 ${BLADE_H}×${BLADE_W}×${BLADE_T} mm × ${BLADE_COUNT}，` +
+    `间距 ${BLADE_PITCH} mm（丝宽约 ${round(BLADE_PITCH - BLADE_T)} mm）。机架与推料器、压刀盖留 0.3~1.5 mm 滑动间隙；M3×16 自攻螺丝 ×2 固定压刀盖。` +
+    `刀片与丝瓜试样为参照件，不打印。`,
+};
+
+const out = process.argv[2] || "examples/luffa-shredder/luffa-shredder.f3d.json";
+mkdirSync(dirname(out), { recursive: true });
+writeFileSync(out, JSON.stringify(snapshot));
+console.log(`已写出 ${out}`);
+
+// ========== 分件 STL（打印摆放已摆正）==========
+function dropToBed(pos: number[], map: (x: number, y: number, z: number) => [number, number, number]) {
+  const out: number[] = [];
+  for (let i = 0; i < pos.length; i += 3) {
+    const p = map(pos[i], pos[i + 1], pos[i + 2]);
+    out.push(p[0], p[1], p[2]);
+  }
+  let minZ = Infinity;
+  for (let i = 2; i < out.length; i += 3) minZ = Math.min(minZ, out[i]);
+  for (let i = 2; i < out.length; i += 3) out[i] -= minZ;
+  return out;
+}
+function writeBinarySTL(path: string, positions: number[], indices: number[]) {
+  const triCount = indices.length / 3;
+  const buffer = new ArrayBuffer(84 + triCount * 50);
+  const view = new DataView(buffer);
+  view.setUint32(80, triCount, true);
+  const px = (t: number, v: number) => positions[indices[t * 3 + v] * 3];
+  const py = (t: number, v: number) => positions[indices[t * 3 + v] * 3 + 1];
+  const pz = (t: number, v: number) => positions[indices[t * 3 + v] * 3 + 2];
+  let off = 84;
+  for (let t = 0; t < triCount; t++) {
+    const ux = px(t, 1) - px(t, 0), uy = py(t, 1) - py(t, 0), uz = pz(t, 1) - pz(t, 0);
+    const vx = px(t, 2) - px(t, 0), vy = py(t, 2) - py(t, 0), vz = pz(t, 2) - pz(t, 0);
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const len = Math.hypot(nx, ny, nz);
+    if (len > 1e-12) { nx /= len; ny /= len; nz /= len; } else nx = ny = nz = 0;
+    view.setFloat32(off, nx, true); view.setFloat32(off + 4, ny, true); view.setFloat32(off + 8, nz, true);
+    off += 12;
+    for (let v = 0; v < 3; v++) {
+      view.setFloat32(off, px(t, v), true); view.setFloat32(off + 4, py(t, v), true); view.setFloat32(off + 8, pz(t, v), true);
+      off += 12;
+    }
+    view.setUint16(off, 0, true);
+    off += 2;
+  }
+  writeFileSync(path, Buffer.from(buffer));
+}
+
+// 打印摆放：
+// 机架：V 槽朝上直接打（45° 槽壁、竖直刀片槽都不用支撑）
+// 压刀盖：平躺（19×60 面朝下），刀片盲槽开口正对床面
+// 推料器：绕 Y 转 -90°（x→z），推料立板平贴床面，鼻子像楔子立起来，全程无悬垂
+const printDir = join(dirname(out), "打印件");
+mkdirSync(printDir, { recursive: true });
+const stl = (name: string, map: (x: number, y: number, z: number) => [number, number, number]) => {
+  const body = parts[`feudal3d:${name}|默认`].nativeBodies[0];
+  const ev = body.evaluated!;
+  writeBinarySTL(join(printDir, `${name}.stl`), dropToBed(ev.positions, map), ev.indices);
+};
+stl("机架", (x, y, z) => [x, y, z]);
+stl("压刀盖", (x, y, z) => [x, y, z]);
+stl("推料器", (x, y, z) => [-z, y, x]);
+console.log(`STL ${printDir}\\机架.stl / 压刀盖.stl / 推料器.stl`);
+
+const stripW = round(BLADE_PITCH - BLADE_T);
+const note = `四分丝瓜切丝器 · 打印说明
+
+三件全部 FDM 打印（PLA / PETG 都行，不用支撑）：
+1. 机架.stl     ${BASE_L}×${BASE_W}×38，V 槽朝上直接打。
+   刀片槽是 ${SLOT_W} mm 竖缝，切片预览里要确认缝是空的（别被 gap fill 糊住）；
+   打毛了就趁热用美工刀沿缝划一遍，或用 ${SLOT_W} mm 钻头 / 锉刀通一下。
+2. 压刀盖.stl   ${round(BAR_X1 - BAR_X0)}×${BASE_W}×${BAR_TOP - BAR_UNDER}，平躺打（刀片盲槽朝下贴床，不用支撑）。
+3. 推料器.stl   42.4×56×34，已按「立板平贴床、鼻子立起来」摆正。
+
+建议参数：0.4 喷嘴 / 0.2 层高 / 3 圈墙 / 15% 填充；机架够大够重，直接打不用底筏。
+PETG 更耐水、更不容易被刀片压出印子。
+
+五金：M3×16 自攻螺丝 ×2（立柱上 Ø2.6 底孔直接攻丝）；
+      单面刮脸刀片 ${BLADE_H}×${BLADE_W}×${BLADE_T} mm × ${BLADE_COUNT}（可以只装 4~${BLADE_COUNT} 片，少装更省力、丝更粗）。
+
+装配：
+1. 机架平放，刀片从刀片区上方逐片插进 ${SLOT_W} mm 槽。刃口（薄的那条长边）朝进料端 / 推料方向；
+   戴手套，用尖嘴钳夹住刀背往下送，插到底（槽底会挡住）。
+2. 压刀盖扣到两根立柱上，让刀片上端进入盖底盲槽（${SLIT_DEPTH} mm 深），拧紧 2 颗 M3×16。
+   压刀盖既是上梳（压住刀片不乱晃）也是护手。
+3. 推料器从进料端塞进 V 槽。
+
+使用：
+- 丝瓜去皮，纵向切成 4 条 1/4（棱角 90°）。整瓜直径约 45~62 mm 最合适（1/4 的单边 ≤ ${GROOVE_HALF}√2 ≈ 31 mm）。
+- 1/4 丝瓜棱角朝下卧进 V 槽，推料器顶住尾端，匀速往前推，${stripW} mm 宽的丝从出口掉下去。
+- 推到底会顶到刀片停住：最后 ${round(SLOT_L)} mm 已经在刀片区里剖成 ${BLADE_COUNT + 1} 段短丝，
+  留在刀片区里，下一根推过去会顶出来（或拿筷子捅一下）。
+- 想更省力就少装几片刀片；想更细就 ${BLADE_COUNT} 片全装（丝宽 ${stripW} mm）。
+
+注意：
+- 刀片很利，装拆戴手套；清洗时先拧下压刀盖、把刀片取出来再冲。
+- 别拿推料器砸；匀速推最顺，猛推容易把丝挤断。
+- 机架别进洗碗机高温洗（PLA 会变形），40 ℃ 以下水冲即可。
+`;
+writeFileSync(join(printDir, "打印说明.md"), note, "utf8");
+console.log(`说明 ${printDir}\\打印说明.md`);
