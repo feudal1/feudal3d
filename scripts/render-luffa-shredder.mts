@@ -9,7 +9,9 @@ import { chromium } from "playwright";
 const PAGE = "http://127.0.0.1:5183/";
 const SNAP = "examples/luffa-shredder/丝瓜切丝器.f3d.json";
 const argv = process.argv.slice(2);
-const out = argv.find((a) => a.endsWith(".mp4") || a.endsWith(".webm")) || "examples/luffa-shredder/动作.mp4";
+const SLICE_MODE = argv.includes("--slice");
+const out = argv.find((a) => a.endsWith(".mp4") || a.endsWith(".webm"))
+  || (SLICE_MODE ? "examples/luffa-shredder/切片动作.mp4" : "examples/luffa-shredder/动作.mp4");
 const fps = Number(argv[argv.indexOf("--fps") + 1]) || 30;
 const STROKE = 70;                                                     // 推料行程 mm
 const LEAD = 8;                                                        // T8×8 导程：一圈 8 mm
@@ -52,13 +54,88 @@ const clip = { x: 230, y: 140, width: 1080, height: 720 };
 rmSync(frameDir, { recursive: true, force: true });
 mkdirSync(frameDir, { recursive: true });
 
-const total = Math.round((fps * revs) / RPS);
+const SLICE = SLICE_MODE;
+if (SLICE) {
+  // 切片模式：换上切片头，显示刀片，藏掉压刀盖和梳刀；镜头拉近到刀口
+  await page.evaluate(() => {
+    const root = (window as any).__feudal3dR3f.view().root;
+    const want: Record<string, boolean> = {
+      // 刀架当成剖切（不然整块紫色把刀口挡住），只留刀座 + 刀片 + 丝瓜
+      "切片刀架-1": false, "切片刀座-1": true, "切片刀片-1": true, "压刀盖-1": false, "刀片-1": false,
+    };
+    for (const name of Object.keys(want)) {
+      let node: any = null;
+      root.traverse((o: any) => { if (!node && o.name === name) node = o; });
+      if (!node) continue;
+      node.visible = want[name];
+      if (node.visible && (name === "切片刀座-1" || name === "切片刀片-1")) {
+        node.position.set(0, 0, 0);
+        node.quaternion.set(0, 0, 0, 1);
+      }
+    }
+    root.updateMatrixWorld(true);
+    const v = (window as any).__feudal3dR3f.view();
+    v.camera.position.set(185, -215, 175);
+    v.controls.target.set(108, 0, 22);
+    v.camera.lookAt(108, 0, 22);
+    v.controls.update();
+  });
+  await page.waitForTimeout(400);
+} else {
+  // 切丝模式：切片头是备用件，画面里藏掉
+  await page.evaluate(() => {
+    const root = (window as any).__feudal3dR3f.view().root;
+    for (const name of ["切片刀架-1", "切片刀座-1", "切片刀片-1"]) {
+      let node: any = null;
+      root.traverse((o: any) => { if (!node && o.name === name) node = o; });
+      if (node) node.visible = false;
+    }
+    root.updateMatrixWorld(true);
+  });
+}
+
+const total = SLICE ? Math.round(fps * 7.2) : Math.round((fps * revs) / RPS);
 const ROD_Z = 0.052;
 
 for (let i = 0; i < total; i++) {
-  const theta = (i / fps) * RPS * 360;             // 摇柄转角（度）
-  const feed = (theta / 360) * LEAD;               // 推料器前进（mm）
-  await page.evaluate(({ theta, feed }) => {
+  if (SLICE) {
+    // 切片：刀座横扫 40 mm 拉过去再回位，每切一片丝瓜进给 2.8 mm（摇柄跟着转 0.35 圈）
+    await page.evaluate(({ i, fps }) => {
+      const root = (window as any).__feudal3dR3f.view().root;
+      const cycle = 1.2;                                   // 一片 1.2 s
+      const t = i / fps;
+      const k = Math.floor(t / cycle);
+      const ph = (t - k * cycle) / cycle;
+      const sweep = ph < 0.6 ? ph / 0.6 : 1 - (ph - 0.6) / 0.4;
+      const carY = -29 + 40 * sweep;                       // 刀尖 -20 → +20
+      const feed = 2 + k * 2.8;                            // 先到刀口，再每片 2.8 mm
+      const theta = (feed / 8) * 360;                      // 摇柄跟着转（8 mm/圈）
+      const half = (theta * Math.PI) / 360;
+      const q = [Math.sin(half), 0, 0, Math.cos(half)];
+      const a = (theta * Math.PI) / 180;
+      const r = 52;
+      const ops: [string, number[], number[] | null][] = [
+        ["切片刀座-1", [0, carY, 0], null],
+        ["摇柄-1", [0, r * Math.sin(a), r * (1 - Math.cos(a))], q],
+        ["摇柄把手-1", [0, r * Math.sin(a), r * (1 - Math.cos(a))], q],
+        ["推料器-1", [8 + feed, 0, 0], null],
+        ["螺母-1", [8 + feed, 0, 0], null],
+        ["丝瓜试样-1", [feed, 0, 0], null],
+      ];
+      for (const [name, p, qq] of ops) {
+        let node: any = null;
+        root.traverse((o: any) => { if (!node && o.name === name) node = o; });
+        if (!node) continue;
+        node.position.set(p[0], p[1], p[2]);
+        if (qq) node.quaternion.set(qq[0], qq[1], qq[2], qq[3]);
+      }
+      root.updateMatrixWorld(true);
+      (window as any).__feudal3dR3f?.renderOnce?.();
+    }, { i, fps });
+  } else {
+    const theta = (i / fps) * RPS * 360;             // 摇柄转角（度）
+    const feed = (theta / 360) * LEAD;               // 推料器前进（mm）
+    await page.evaluate(({ theta, feed }) => {
     const root = (window as any).__feudal3dR3f.view().root;
     const half = (theta * Math.PI) / 360;                // 半角
     const q = [Math.sin(half), 0, 0, Math.cos(half)];    // 绕 X 轴的四元数
@@ -82,9 +159,10 @@ for (let i = 0; i < total; i++) {
     root.updateMatrixWorld(true);
     (window as any).__feudal3dR3f?.renderOnce?.();
   }, { theta, feed });
+  }
   await page.waitForTimeout(24);
   writeFileSync(join(frameDir, `f${String(i).padStart(4, "0")}.png`), await page.screenshot({ clip }));
-  if (i % 40 === 0) console.log(`帧 ${i}/${total}（摇柄 ${(theta / 360).toFixed(2)} 圈，推 ${feed.toFixed(1)} mm）`);
+  if (i % 40 === 0) console.log(`帧 ${i}/${total}`);
 }
 await browser.close();
 
@@ -104,6 +182,6 @@ if (!ffmpeg) {
   else args.push("-vf", "scale=1080:-2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", "-movflags", "+faststart", out);
   execFileSync(ffmpeg, args, { stdio: "inherit" });
   rmSync(frameDir, { recursive: true, force: true });
-  console.log(`已输出 ${out}（${total} 帧 / ${revs.toFixed(2)} 圈 / 推 ${(revs * LEAD).toFixed(0)} mm）`);
+  console.log(`已输出 ${out}（${total} 帧${SLICE ? ` / 6 片、每片 2.8 mm、切刀横扫 40 mm` : ` / ${revs.toFixed(2)} 圈 / 推 ${(revs * LEAD).toFixed(0)} mm`}）`);
 }
 if (errors.length) console.log("页面报错", JSON.stringify(errors.slice(0, 5)));

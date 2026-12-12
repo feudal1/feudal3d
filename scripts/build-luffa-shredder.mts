@@ -87,7 +87,8 @@ const SLICE_CAR_X0 = 106, SLICE_CAR_X1 = 118;
 const SLICE_CAR_Z0 = BAR_TOP, SLICE_CAR_Z1 = 46;   // 刀座（滑块）骑在刀架顶上，让开丝杆（48）
 const SLICE_CAR_HALF_Y = 12;
 const SLICE_BLADE_T = 0.5;             // 18 mm 美工刀片厚
-const SLICE_BLADE_LEN = 44;            // 掰一段（4 节）
+const SLICE_BLADE_LEN = 42;            // 掰一段（~4 节），刀尖到 0.5、顶进刀座槽 42.5
+const SLICE_BLADE_Z0 = SLICE_NOTCH_BOTTOM;   // 刀尖落在过刀槽槽底
 const SLICE_BLADE_HALF_Y = 9;          // 刀片宽 18
 const SLICE_STROKE = 40;               // 滑块横扫（刀尖从 y=-20 扫到 +20）
 const SLICE_MOD_Y = 95, SLICE_MOD_DROP = -38;   // 备用模块摆在机器旁，落在桌面
@@ -380,6 +381,13 @@ const luffaBody: NativeBody = {
   depth: LUFFA_LEN, loops: [luffaProfile()],
 };
 
+const sliceBladeBody: NativeBody = {
+  type: "extrusion", name: "切片刀片", color: "#dfe6ec", opacity: 0.6,
+  origin: [SLICE_X - SLICE_BLADE_T / 2, -SLICE_BLADE_HALF_Y, SLICE_BLADE_Z0], x: [0, 1, 0], y: [0, 0, 1], axis: [1, 0, 0],
+  depth: SLICE_BLADE_T,
+  loops: [[[0, 0], [SLICE_BLADE_HALF_Y * 2, 0], [SLICE_BLADE_HALF_Y * 2, SLICE_BLADE_LEN], [0, SLICE_BLADE_LEN]]],
+};
+
 const rodBody: NativeBody = {
   type: "extrusion", name: "丝杆 T8", color: "#9aa4ad", opacity: 0.6,
   origin: [-45, 0, ROD_Z - ROD_D / 2], x: [0, 1, 0], y: [0, 0, 1], axis: [1, 0, 0],
@@ -408,7 +416,7 @@ const nutBody: NativeBody = {
 const bodies = new Map<string, NativeBody[]>([
   ["机架", [baseBody]], ["压刀盖", [barBody]], ["推料器", [pushBody]],
   ["摇柄", [crankBody]], ["摇柄把手", [knobBody]],
-  ["切片刀架", [sliceFrameBody]], ["切片刀座", [sliceCarBody]],
+  ["切片刀架", [sliceFrameBody]], ["切片刀座", [sliceCarBody]], ["切片刀片", [sliceBladeBody]],
   ["刀片", bladeBodies], ["丝瓜试样", [luffaBody]], ["丝杆", [rodBody]], ["螺母", [nutBody]],
 ]);
 function evalAll(body: NativeBody): NativeBody {
@@ -454,6 +462,7 @@ const snapshot = {
     // 切片模块（换头）：备用状态摆在机器旁（+Y 95、落到桌面），装上时替下压刀盖
     comp("切片刀架", false, at3(0, SLICE_MOD_Y, SLICE_MOD_DROP)),
     comp("切片刀座", false, at3(0, SLICE_MOD_Y, SLICE_MOD_DROP)),
+    { ...comp("切片刀片", false), hidden: true },
   ],
   // 运动源：摇柄绕丝杆轴线（X，过 y=0 / z=52）转，把手和丝杆跟着转；
   // 螺旋副把转角换成推料器沿 X 的进给（8 mm/圈），应用里「运行仿真」就能整机走。

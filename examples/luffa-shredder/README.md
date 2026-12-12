@@ -79,11 +79,15 @@ npx tsx scripts/check-luffa-shredder.mts
 视频用脚本渲染（跟 `mech_course_3d` 逐帧渲染一个路子，画面比录屏干净、帧率稳定）：
 
 ```powershell
-npx tsx scripts/render-luffa-shredder.mts
+npx tsx scripts/render-luffa-shredder.mts            # 切丝：8.75 圈推 70 mm → 动作.mp4
+npx tsx scripts/render-luffa-shredder.mts --slice    # 切片：6 片、每片 2.8 mm → 切片动作.mp4
 ```
 
-- 摇柄/把手绕丝杆轴线转，1.2 转/秒；推料器/螺母/丝瓜沿 +X 走 8 mm/圈（8.75 圈推 70 mm）；
-- 每帧截 1080×720，ffmpeg 合成 `动作.mp4`（219 帧 / 30 fps / 7.3 s）。
+- 切丝：摇柄/把手绕丝杆轴线转，1.2 转/秒；推料器/螺母/丝瓜沿 +X 走 8 mm/圈（8.75 圈推 70 mm）；
+- 切片：切片头当剖切显示（刀架藏掉好看见刀口），刀座横扫 40 mm 拉过去再回位，每片之间丝瓜进给 2.8 mm；
+- 每帧截 1080×720，ffmpeg 合成 mp4（219 / 216 帧，30 fps）。
+
+切片动作：[切片动作.mp4](切片动作.mp4)
 
 螺旋副是这次新加的配合类型（`src/feudal3dHinge.ts` 的 `solveScrew`）：平面求解器只认 XY 平面里的转动/滑动，丝杆是「绕 X 转 → 沿 X 平移」的 1 自由度关系，单独排在开链前面解。
 
