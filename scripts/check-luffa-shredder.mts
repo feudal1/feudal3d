@@ -59,6 +59,7 @@ const pushHome = solid("推料器");
 const pushEnd = solid("推料器", 70);
 const nutHome = solid("螺母");
 const nutEnd = solid("螺母", 70);
+const trans = solid("传动轴");
 const sliceFrame = solid("切片刀架");
 const sliceCar = solid("切片刀座");
 
@@ -89,6 +90,8 @@ const pairs: [string, Man, Man, number][] = [
   ["丝瓜试样 × 丝杆", luffa, rod, 0.01],
   ["丝瓜试样 × 摇柄", luffa, crank, 0.01],
   ["切片刀座 × 切片刀架", sliceCar, sliceFrame, 0.01],
+  ["摇柄 × 传动轴（齿轮啮合）", crank, trans, 0.01],
+  ["传动轴 × 切片刀架", trans, sliceFrame, 0.01],
   ["切片刀架 × 机架", sliceFrame, tray, 0.01],
   ["切片刀座 × 机架", sliceCar, tray, 0.01],
   ["切片刀座 × 压刀盖", sliceCar, bar, 0.01],
@@ -134,7 +137,7 @@ for (const [label, a, b, limit] of pairs) {
   if (v > limit) bad++;
   console.log(`${v > limit ? "撞" : "可"}  ${label}  ${v.toFixed(4)} mm³  （上限 ${limit}）`);
 }
-for (const [name, m] of [["机架", tray], ["压刀盖", bar], ["推料器", pushHome], ["摇柄", crank], ["摇柄把手", knob], ["刀片组", blades], ["丝瓜试样", luffa], ["丝杆", rod], ["螺母", nutHome], ["切片刀架", sliceFrame], ["切片刀座", sliceCar]] as const) {
+for (const [name, m] of [["机架", tray], ["压刀盖", bar], ["推料器", pushHome], ["摇柄", crank], ["摇柄把手", knob], ["刀片组", blades], ["丝瓜试样", luffa], ["丝杆", rod], ["螺母", nutHome], ["切片刀架", sliceFrame], ["切片刀座", sliceCar], ["传动轴", trans]] as const) {
   const parts = (m as unknown as { decompose: () => Man[] }).decompose();
   console.log(`${name} 连通块 ${parts.length}`);
   parts.forEach((p) => p.delete());

@@ -89,10 +89,10 @@ const TR_FORK_TOP = TR_Z + TR_PIN_R + 4; // 叉顶 106（销最高 102）
 /** 梯形齿廓（模数 2 左右够用）：齿顶 r+1.8、齿根 r-2.2，phaseDeg 定齿的相对角度 */
 function gearLoop(teeth: number, r: number, phaseDeg: number): number[][] {
   const p = (2 * Math.PI) / teeth, ph = (phaseDeg * Math.PI) / 180, out: number[][] = [];
-  const rTip = r + 1.8, rRoot = r - 2.2;
+  const rTip = r + 1.5, rRoot = r - 2.2;
   for (let i = 0; i < teeth; i++) {
     const a = ph + i * p;
-    for (const [da, rr] of [[-0.36, rRoot], [-0.17, rTip], [0.17, rTip], [0.36, rRoot]] as const) {
+    for (const [da, rr] of [[-0.36, rRoot], [-0.13, rTip], [0.13, rTip], [0.36, rRoot]] as const) {
       const t = a + da * p;
       out.push([round(rr * Math.cos(t)), round(rr * Math.sin(t))]);
     }
@@ -338,13 +338,14 @@ const trOps: NativeOperation[] = [{
   id: "shaft", name: `轴 Ø6`, type: "addCylinder",
   origin: [TR_X0, 0, TR_Z], axis: [1, 0, 0], depth: TR_X1 - TR_X0, diameter: 6, width: 0, height: 0,
 }, {
+  // 曲柄臂：把曲柄销和轴连起来
+  id: "web", name: "曲柄臂", type: "addBox",
+  origin: [TR_X0 + 6, 0, TR_Z + TR_PIN_R / 2], axis: [1, 0, 0],
+  depth: 10, diameter: 0, width: TR_PIN_R + 12, height: 8,
+}, {
   id: "pin", name: `曲柄销 r${TR_PIN_R}`, type: "addCylinder",
   origin: [TR_X0 + 2, 0, TR_Z + TR_PIN_R], axis: [1, 0, 0],
   depth: 8, diameter: TR_PIN_D, width: 0, height: 0,
-}, {
-  id: "axle-hole", name: "轴承段让位", type: "cutCylinder",
-  origin: [TR_GEAR_X - 1, 0, TR_Z], axis: [1, 0, 0],
-  depth: 1, diameter: 6, width: 0, height: 0,
 }];
 const trBody: NativeBody = {
   type: "extrusion", name: "传动轴", color: "#c9a227",
