@@ -1,9 +1,12 @@
-// 打开项目耗时实测（平板节流模拟）：用真实页面 + 真实 .f3d.json，走 ?project= 本地深链。
+// 打开项目耗时实测：用真实页面 + 真实 .f3d.json，走 ?project= 本地深链。
 // 页面里每段耗时会写进 Feudal3D 日志，这里直接把 window.__feudal3dOpenPerf() 的记录打出来。
 // 用法：npx tsx scripts/bench-open-perf.mts [项目文件] [CPU 节流倍数=4] [视口宽=1024] [视口高=768] [零件 key]
-//   CPU 节流 4 ≈ 中端平板；1 = 本机原速。会临时拉起 5183 的 Vite，测完关掉。
+//   不给 BENCH_CDP 时在本机 Chromium 里跑，CPU 节流 4 ≈ 中端平板（模拟，不是真机）；1 = 本机原速。
+//   BENCH_CDP=http://127.0.0.1:9222 时连真机浏览器（安卓 Edge：adb forward tcp:9222 localabstract:chrome_devtools_remote），
+//   在真机上新开一页测、不节流，测完关这页并把原来的页切回前台。
 //   给第 5 个参数时走 ?view=part 深链，测打开该零件（不给测打开整个项目）。
-import { chromium } from "playwright";
+//   BENCH_PAGE=http://192.168.1.230:5173/feudal3d + BENCH_REAL_API=1 走工作助手真接口。
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { spawn, execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -18,7 +21,8 @@ const partKey = process.argv[6] ?? "";
 const expectKind = partKey ? "part" : "project";
 const PAGE = process.env.BENCH_PAGE || "http://127.0.0.1:5183/";
 // 默认把接口 mock 掉只量页面；BENCH_PAGE 指向工作助手 5173 并设 BENCH_REAL_API=1 时走真接口
-const REAL_API = process.env.BENCH_REAL_API === "1";
+const CDP = process.env.BENCH_CDP || "";
+const REAL_API = process.env.BENCH_REAL_API === "1" || !!CDP;
 const projectText = readFileSync(projectPath, "utf8");
 
 async function ensurePage(): Promise<() => void> {
@@ -32,11 +36,27 @@ async function ensurePage(): Promise<() => void> {
   return () => { try { execSync(`taskkill /pid ${child.pid} /T /F`); } catch { /* 已退出 */ } };
 }
 
-const stopPage = await ensurePage();
-const browser = await chromium.launch();
-const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
-const cdp = await page.context().newCDPSession(page);
-if (cpuRate > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate: cpuRate });
+const stopPage = CDP ? () => {} : await ensurePage();
+let browser: Browser;
+let context: BrowserContext;
+const beforePages: Page[] = [];
+if (CDP) {
+  browser = await chromium.connectOverCDP(CDP);
+  context = browser.contexts()[0];
+  if (!context) throw new Error("连上 CDP 但没有浏览器 context");
+  beforePages.push(...context.pages());
+  console.log(`已连真机浏览器：${context.pages().map((p) => p.url()).slice(0, 3).join(" | ")}`);
+} else {
+  browser = await chromium.launch();
+  context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  beforePages.push(...context.pages());
+}
+const page = await context.newPage();
+if (CDP) await page.bringToFront().catch(() => undefined);
+else {
+  const cdp = await page.context().newCDPSession(page);
+  if (cpuRate > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate: cpuRate });
+}
 page.on("pageerror", (e) => console.log("[pageerror]", String(e).slice(0, 300)));
 page.on("console", (m) => { if (m.text().includes("打开耗时") || m.text().includes("[Feudal3D]") || m.type() === "error") console.log(`[console ${m.type()}]`, m.text().slice(0, 300)); });
 try {
@@ -53,10 +73,20 @@ try {
     ? `${PAGE}?view=part&project=${encodeURIComponent(projectPath)}&part=${encodeURIComponent(partKey)}`
     : `${PAGE}?project=${encodeURIComponent(projectPath)}`;
   await page.goto(url, { waitUntil: "domcontentloaded", timeout: 120000 });
-  await page.waitForFunction((kind) => {
+  // 上一次打开记录存在 localStorage：先记下它的 finishedAt，等这次新记录出来，别拿到旧记录
+  const previousFinishedAt = await page.evaluate(() => {
+    try {
+      const raw = window.localStorage.getItem("feudal3d_open_perf_v1");
+      const rows = raw ? JSON.parse(raw) : [];
+      return Array.isArray(rows) && rows[0] ? Number((rows[0] as { finishedAt?: number }).finishedAt ?? 0) : 0;
+    } catch {
+      return 0;
+    }
+  });
+  await page.waitForFunction(({ kind, previous }: { kind: string; previous: number }) => {
     const h = (window as any).__feudal3dOpenPerf?.();
-    return !!h?.last && h.last.kind === kind;
-  }, expectKind, { timeout: 120000 }).catch(async (err) => {
+    return !!h?.last && h.last.kind === kind && Number(h.last.finishedAt) !== previous;
+  }, { kind: expectKind, previous: previousFinishedAt }, { timeout: 120000 }).catch(async (err) => {
     const diag = await page.evaluate(() => ({
       href: location.href,
       hooks: typeof (window as any).__feudal3dOpenPerf,
@@ -68,7 +98,7 @@ try {
     throw err;
   });
   const rec = await page.evaluate(() => (window as any).__feudal3dOpenPerf().last);
-  console.log(`\n=== ${projectPath} · 视口 ${width}x${height} · CPU ×${cpuRate}（墙钟 ${((Date.now() - started) / 1000).toFixed(2)} s 到首帧记录）===`);
+  console.log(`\n=== ${projectPath} · ${CDP ? "真机" : `模拟 CPU ×${cpuRate} ${width}x${height}`}（墙钟 ${((Date.now() - started) / 1000).toFixed(2)} s 到首帧记录）===`);
   console.log(rec.summary);
   if (partKey) {
     console.log("\n（零件打开测试不等待装配干涉检查）");
@@ -88,6 +118,13 @@ try {
   }
   }
 } finally {
-  await browser.close();
+  await page.close().catch(() => undefined);
+  if (CDP) {
+    const previous = beforePages[0];
+    if (previous) await previous.bringToFront().catch(() => undefined);
+    await browser.close().catch(() => undefined); // connectOverCDP 只断开，不关真机浏览器
+  } else {
+    await browser.close();
+  }
   stopPage();
 }

@@ -5,6 +5,7 @@ import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
+import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
 import { casWrite } from "./revStore.mjs";
 import { handleFeudalExact } from "./feudal-exact-proxy.mjs";
 import { handleFeudal3dSketchTo3d } from "./feudal3dSketchTo3d.mjs";
@@ -21,9 +22,34 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const execFileAsync = promisify(execFile);
+const brotliCompressAsync = promisify(brotliCompress);
+const gzipAsync = promisify(gzip);
 const ALLOW_ORIGIN = "*";
 const REPO_ROOT = path.resolve(__dirname, "../..");
 const FEUDAL_ROOT = path.resolve(__dirname, "..");
+
+/**
+ * /api/chat-artifact 读项目文件走 WiFi 到平板时是最大瓶颈：四足机器人 .f3d.json 原文 9.8 MB，
+ * 平板上传下来要近 20 s。JSON 这类文本按 Accept-Encoding 压一下（brotli 约 1.1 MB / gzip 1.9 MB），
+ * 浏览器 fetch 会自动解压，页面读到的是同一段文本。按 路径+mtime+大小+编码 缓存，同一项目重复打开不再压。
+ */
+const ARTIFACT_COMPRESS_EXT = new Set([".json", ".svg", ".dxf"]);
+const ARTIFACT_COMPRESS_MIN_BYTES = 1024;
+const ARTIFACT_COMPRESS_CACHE_MAX = 8;
+const artifactCompressedCache = new Map();
+
+function artifactEncodingFor(req) {
+  const accept = String(req.headers["accept-encoding"] || "");
+  if (/\bbr\b/i.test(accept)) return "br";
+  if (/\bgzip\b/i.test(accept)) return "gzip";
+  return "";
+}
+
+function compressArtifact(buf, encoding) {
+  return encoding === "br"
+    ? brotliCompressAsync(buf, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 5 } })
+    : gzipAsync(buf, { level: 6 });
+}
 
 function stripBom(raw) {
   return raw && raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
@@ -1058,12 +1084,46 @@ export async function handleFeudal3dApi(req, res) {
               : ext === ".svg" ? "image/svg+xml"
                 : ext === ".json" ? "application/json; charset=utf-8"
                   : "application/octet-stream";
-        res.writeHead(200, {
+        let body = buf;
+        let contentEncoding = "";
+        if (ARTIFACT_COMPRESS_EXT.has(ext) && buf.length >= ARTIFACT_COMPRESS_MIN_BYTES) {
+          const wanted = artifactEncodingFor(req);
+          if (wanted) {
+            const key = `${filePath}|${stat.mtimeMs}|${stat.size}|${wanted}`;
+            let cached = artifactCompressedCache.get(key);
+            if (!cached) {
+              cached = compressArtifact(buf, wanted).catch((err) => {
+                artifactCompressedCache.delete(key);
+                throw err;
+              });
+              artifactCompressedCache.set(key, cached);
+              while (artifactCompressedCache.size > ARTIFACT_COMPRESS_CACHE_MAX) {
+                const oldest = artifactCompressedCache.keys().next().value;
+                if (oldest === undefined) break;
+                artifactCompressedCache.delete(oldest);
+              }
+            }
+            try {
+              body = await cached;
+              contentEncoding = wanted;
+            } catch {
+              body = buf;
+              contentEncoding = "";
+            }
+          }
+        }
+        const headers = {
           "Content-Type": type,
           "Access-Control-Allow-Origin": ALLOW_ORIGIN,
           "Cache-Control": "no-store",
-        });
-        res.end(buf);
+          "Content-Length": String(body.length),
+        };
+        if (contentEncoding) {
+          headers["Content-Encoding"] = contentEncoding;
+          headers["Vary"] = "Accept-Encoding";
+        }
+        res.writeHead(200, headers);
+        res.end(body);
       } catch (err) {
         if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
           json(res, 404, { error: "文件不存在" });
