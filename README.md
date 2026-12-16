@@ -20,10 +20,16 @@ SolidWorks「生成到 SW」需要本机插件 HTTP `127.0.0.1:8789`。没有插
 
 ## 本地直达链接
 
-工作助手的 Feudal3D 页常开，浏览器直接打开：
+工作助手的 Feudal3D 页常开，浏览器直接打开（同机）：
 
 ```
 http://localhost:5173/feudal3d?project=<URL 编码后的 .f3d.json 绝对路径>
+```
+
+局域网里的其他设备把 `localhost` 换成这台电脑的局域网 IP（当前 WLAN 为 `192.168.1.230`，变了用 `ipconfig` 查）：
+
+```
+http://192.168.1.230:5173/feudal3d?project=<URL 编码后的 .f3d.json 绝对路径>
 ```
 
 （`/?initialTab=feudal3d&view=assembly&project=...` 也兼容。）独立 Feudal3D 页（5183，需 `npm run dev`）用 `/?view=assembly&project=...`。打开后浏览器会把这个项目读进装配页，`project` 参数随后从地址栏清掉。
@@ -31,7 +37,8 @@ http://localhost:5173/feudal3d?project=<URL 编码后的 .f3d.json 绝对路径>
 例（四足机器人加车轮模型）：
 
 ```
-http://localhost:5173/feudal3d?project=E%3A%5Ccode%5Cfeudal3d%5Cexamples%5Cquadruped%5Cquadruped-wheels.f3d.json
+同机：http://localhost:5173/feudal3d?project=E%3A%5Ccode%5Cfeudal3d%5Cexamples%5Cquadruped%5Cquadruped-wheels.f3d.json
+局域网：http://192.168.1.230:5173/feudal3d?project=E%3A%5Ccode%5Cfeudal3d%5Cexamples%5Cquadruped%5Cquadruped-wheels.f3d.json
 ```
 
 ## 安卓 APK 打包（Capacitor）
