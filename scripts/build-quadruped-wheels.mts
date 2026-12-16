@@ -9,7 +9,7 @@ import type { AssemblySnapshot } from "../src/Feudal3dAssembly.tsx";
 // 四足机器人后加四轮模块（不改正本）：
 //   npx tsx scripts/build-quadruped-wheels.mts [正本.f3d.json] [输出.f3d.json]
 // 只从已打印正本读取几何，原始打印件一个顶点都不改；仅把底盘下排 10 颗 M2.6 裙沿锁钉换成加长版。
-// 四只 Ø80 全向轮吊在底盘正下方，站姿轮底比脚底高 15mm，不触地；需要轮子落地时把四腿收脚下压即可。
+// 四只 Ø80 全向轮吊在底盘正下方，轮轴沿左右（X）方向、可前后滚动，站姿轮底比脚底高 15mm，不触地；需要轮子落地时把四腿收脚下压即可。
 type V = [number, number, number];
 type Loop = number[][];
 type Pt = [number, number];
@@ -38,11 +38,16 @@ const C = {
 const WHEEL_CLEARANCE_MM = 15;
 const WHEEL_RADIUS_MM = 40;
 const WHEEL_WIDTH_MM = 40;
+// 车轮轴线沿左右（X），轮胎朝前（机器人前方为 -Y），四个轮子能前后滚动。
+// 叉架随轮子一起转 90°：顶板 60mm 长边沿 X、32mm 短边沿 Y，M4 孔位绕轮心从 (±8,±16) 转到 (±16,±8)。
+// 为避开底盘 4 个 Ø6 过线孔（±30.6,±27.6）和裙沿锁钉（y=±30），轮心改为 (±41, ±50)：
+// 叉架顶板在 X 向与 142mm 宽的安装板基本齐边，前后叉架顶板离 y=±30 的锁钉各留 4mm。
+const FORK_YAW = Math.PI / 2;
 const WHEEL_CENTERS: { id: string; x: number; y: number }[] = [
-  { id: "左前", x: -46, y: -40 },
-  { id: "右前", x: 46, y: -40 },
-  { id: "左后", x: -46, y: 40 },
-  { id: "右后", x: 46, y: 40 },
+  { id: "左前", x: -41, y: -50 },
+  { id: "右前", x: 41, y: -50 },
+  { id: "左后", x: -41, y: 50 },
+  { id: "右后", x: 41, y: 50 },
 ];
 // 底盘下裙沿 10 个现有 M2.6 对锁孔（与 build-quadruped.mts 的 rimXY 一致）
 const rimXY: Pt[] = [[-20, -71.5], [0, -71.5], [20, -71.5], [-20, 71.5], [0, 71.5], [20, 71.5], [-66.5, -15], [-66.5, 30], [66.5, -15], [66.5, 30]];
@@ -150,7 +155,11 @@ oldScrewComp.name = "裙沿上排锁钉M2.6×20（保留原上排）";
 // ---------------- 车轮模块安装板：6mm 三明治层，复用底盘 10 个下锁孔 ----------------
 // 下排螺钉头从底面沉入（M2.6 杯头 Ø4.8），上排 4 颗 M4 叉架螺栓的杯头从顶面沉入。
 // 两层沉窝分前后 2.5mm，1mm 中隔层保(1.65/2.1)通孔；另开 4 个 Ø6.4 过线孔，不堵原机走线。
-const forkHoleXY: Pt[] = WHEEL_CENTERS.flatMap(w => FORK_BOLTS.map(([dx, dy]) => [w.x + dx, w.y + dy] as Pt));
+const forkHoleXY: Pt[] = WHEEL_CENTERS.flatMap(w => FORK_BOLTS.map(([dx, dy]) => {
+  // 叉架装配时绕 Z 转 FORK_YAW，安装板上的 M4 孔必须跟着转，否则对不上叉架顶板。
+  const c = Math.cos(FORK_YAW), s = Math.sin(FORK_YAW);
+  return [w.x + dx * c - dy * s, w.y + dx * s + dy * c] as Pt;
+}));
 const ADAPTER_OUTLINE = rounded(142, 152, 20); // 比底盘每边大1mm，给M2.6杯头沉窝留壁厚
 const adapterBottomHoles = [
   ...rimXY.map(([x, y]) => circle(3.6, x, y)),
@@ -172,6 +181,21 @@ define("车轮模块安装板", [
   plate("车轮模块安装板·中隔层", [ADAPTER_OUTLINE, ...adapterMidHoles], 1, [0, 0, 2.5], C.frame),
   plate("车轮模块安装板·顶层承头（M4叉架栓沉窝）", [ADAPTER_OUTLINE, ...adapterTopHoles], 2.5, [0, 0, 3.5], C.frame),
 ]);
+
+// 安装板孔位体检：叉架孔不能和固定不动的裙沿孔/过线孔重叠，叉架顶板也不能压到向下伸出的加长锁钉。
+for (const [fx, fy] of forkHoleXY) {
+  // 圆角矩形 142×152 r20 内，孔边至少留 2mm
+  const nx = Math.max(Math.abs(fx) - (71 - 20), 0), ny = Math.max(Math.abs(fy) - (76 - 20), 0);
+  if (Math.hypot(nx, ny) > 20 - 3.8 - 2) throw new Error(`叉架孔 (${fx},${fy}) 太靠近安装板边缘`);
+  for (const [rx, ry] of rimXY) for (const [rFork, rRim] of [[2.1, 3.6], [2.1, 1.65], [3.8, 1.65]] as const) if (Math.hypot(fx - rx, fy - ry) < rFork + rRim + 0.2) throw new Error(`叉架孔 (${fx},${fy}) 与裙沿孔 (${rx},${ry}) 重叠`);
+  for (const [wx, wy] of wireXY) if (Math.hypot(fx - wx, fy - wy) < 3.8 + 3.2 + 0.2) throw new Error(`叉架孔 (${fx},${fy}) 与过线孔 (${wx},${wy}) 重叠`);
+}
+for (const w of WHEEL_CENTERS) {
+  for (const [rx, ry] of rimXY) {
+    const d = Math.hypot(Math.max(Math.abs(rx - w.x) - 30, 0), Math.max(Math.abs(ry - w.y) - 16, 0));
+    if (d < 1.5) throw new Error(`叉架顶板压到裙沿加长锁钉 (${rx},${ry})`);
+  }
+}
 
 // ---------------- 车轮叉架：顶板 5mm + 两侧叉腿 9mm，Ø80轮夹在中间 ----------------
 // 叉架零件坐标系直接按“打印姿态”建：顶板在 z=0..5 贴床，叉腿朝 +z 长到 123；
@@ -230,13 +254,15 @@ instance("车轮模块安装板", "车轮模块安装板", [0, 0, adapterBottomZ
 instance("裙沿加长下排锁钉包络（M2.6×25）", "裙沿加长下排锁钉M2.6×25（穿轮板）", [0, 0, adapterBottomZ], "车轮模块总成");
 for (const w of WHEEL_CENTERS) {
   const at: V = [w.x, w.y, wheelCenterZ];
-  // 叉架零件按打印姿态建（顶板 z=0），装配时绕 X 翻 180°，顶板贴到安装板底
-  const forkMatrix = new THREE.Matrix4().makeRotationX(Math.PI);
+  // 叉架零件按打印姿态建（顶板 z=0）：先绕 X 翻 180° 让顶板贴安装板底，
+  // 再绕 Z 转 FORK_YAW 让两片叉腿跨在左右两侧；轮子、轮轴和 M4 栓跟着转同一个角，
+  // 轮轴从前后方向（Y）转成左右方向（X），轮子就能朝前滚动。
+  const forkMatrix = new THREE.Matrix4().makeRotationZ(FORK_YAW).multiply(new THREE.Matrix4().makeRotationX(Math.PI));
   forkMatrix.setPosition(w.x, w.y, wheelCenterZ + forkTopLocal);
   placeInstance("车轮叉架", `${w.id}叉架`, "车轮模块总成", matrixToTransformSI(forkMatrix));
-  instance("全向轮包络（Ø80×40，8mm轴孔）", `${w.id}全向轮`, at, "车轮模块总成");
-  instance("全向轮轴包络（M8×70）", `${w.id}轮轴`, at, "车轮模块总成");
-  instance("叉架螺栓包络（M4×10，4颗/组）", `${w.id}叉架螺栓`, at, "车轮模块总成");
+  placeInstance("全向轮包络（Ø80×40，8mm轴孔）", `${w.id}全向轮`, "车轮模块总成", pose(at, FORK_YAW));
+  placeInstance("全向轮轴包络（M8×70）", `${w.id}轮轴`, "车轮模块总成", pose(at, FORK_YAW));
+  placeInstance("叉架螺栓包络（M4×10，4颗/组）", `${w.id}叉架螺栓`, "车轮模块总成", pose(at, FORK_YAW));
 }
 
 // ---------------- 项目元数据 ----------------
@@ -248,6 +274,7 @@ project.warnings = [
   `后加四轮模块：4×Ø80mm 全向轮（8mm轴孔、40mm宽按包络建模）吊在底盘正下方；站姿脚底 z=${footBottomZ.toFixed(1)}，轮底 z=${wheelBottomZ.toFixed(1)}，轮底比脚底高 ${WHEEL_CLEARANCE_MM.toFixed(0)}mm，站姿不触地。`,
   "四足正本（quadruped.f3d.json）未改写：所有已打印件几何原样保留；仅底盘下排10颗M2.6×20裙沿锁钉换成M2.6×25（上排10颗M2.6×20保留），以穿6mm车轮安装板。",
   "车轮模块自带打印件：车轮模块安装板×1、车轮叉架×4；叉架每只4×M4×10，安装板用底盘原10个下锁孔。安装板另对准原4个Ø6过线孔，不钻孔、不粘接。",
+  `车轮方向：轮轴沿左右（X），四轮可前后滚动；叉架装配时绕 Z 转 ${(FORK_YAW * 180 / Math.PI).toFixed(0)}°，安装板 M4 孔绕轮心从 (±8,±16) 改为 (±16,±8)，轮心位于 (±41,±50)mm；6mm 安装板与叉架 3MF 已同步重导出。`,
   "本轮为从动全向轮（未加轮毂电机/驱动）；需要轮子落地时把四腿收脚下压超过15mm，轮式步态与驱动另行验证。",
 ];
 project.purchased = [
