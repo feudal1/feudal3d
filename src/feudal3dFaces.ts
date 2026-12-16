@@ -83,11 +83,110 @@ export function mateFacesOf(geo:THREE.BufferGeometry){
   return (geo.userData.mateFaces ?? geo.userData.cadFaces) as {triFace:Int32Array;faceTris:Map<number,number[]>;surfaces:Map<number,CadSurface>}|undefined;
 }
 
+/** 装配显示/选面用共面分组；没算过就按需算（第一次点选某零件时补上，不再阻塞打开）。 */
+export function displayFacesOf(geo: THREE.BufferGeometry){
+  return mateFacesOf(geo) ?? groupCoplanarFaces(geo);
+}
+
+/**
+ * 只算显示用的平滑法线（等价 groupCadFaces 的法线部分，不做平面/圆柱面识别、不留 cadFaces 元数据）。
+ * 装配打开时每个零件都要过一遍，原实现逐三角 new Vector3、字符串边键、按面再数一遍顶点，
+ * 四足机器人 236k 三角光这一步就要好几秒；这里改成数字顶点号 + 数字边键 + 扁平累加数组。
+ */
+function smoothCadNormals(geo: THREE.BufferGeometry) {
+  const p = geo.getAttribute("position");
+  const count = Math.floor(p.count / 3);
+  const interleaved = !!(p as unknown as { isInterleavedBufferAttribute?: boolean }).isInterleavedBufferAttribute;
+  const raw = interleaved ? null : (p as THREE.BufferAttribute).array as ArrayLike<number>;
+  const at = (i: number, axis: number) => (raw ? raw[i * 3 + axis] : axis === 0 ? p.getX(i) : axis === 1 ? p.getY(i) : p.getZ(i));
+
+  // 顶点按 1e-4 量化后合并成数字编号，后面所有边键/法线累加都用数字
+  const vids = new Int32Array(p.count);
+  const idOf = new Map<string, number>();
+  let uniqueVerts = 0;
+  for (let i = 0; i < p.count; i++) {
+    const key = `${Math.round(at(i, 0) * 10000)}|${Math.round(at(i, 1) * 10000)}|${Math.round(at(i, 2) * 10000)}`;
+    let id = idOf.get(key);
+    if (id === undefined) { id = uniqueVerts++; idOf.set(key, id); }
+    vids[i] = id;
+  }
+
+  const parent = new Int32Array(count);
+  for (let i = 0; i < count; i++) parent[i] = i;
+  const find = (n: number) => {
+    let r = n;
+    while (parent[r] !== r) r = parent[r];
+    while (parent[n] !== n) { const next = parent[n]; parent[n] = r; n = next; }
+    return r;
+  };
+
+  const normals = new Float32Array(count * 3);
+  for (let t = 0; t < count; t++) {
+    const ax = at(t * 3 + 1, 0) - at(t * 3, 0), ay = at(t * 3 + 1, 1) - at(t * 3, 1), az = at(t * 3 + 1, 2) - at(t * 3, 2);
+    const bx = at(t * 3 + 2, 0) - at(t * 3, 0), by = at(t * 3 + 2, 1) - at(t * 3, 1), bz = at(t * 3 + 2, 2) - at(t * 3, 2);
+    const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+    const len = Math.hypot(nx, ny, nz);
+    if (len > 1e-20) { normals[t * 3] = nx / len; normals[t * 3 + 1] = ny / len; normals[t * 3 + 2] = nz / len; }
+  }
+
+  const COS10 = Math.cos(Math.PI / 18);
+  const edges = new Map<number, number[]>();
+  for (let t = 0; t < count; t++) {
+    const nx = normals[t * 3], ny = normals[t * 3 + 1], nz = normals[t * 3 + 2];
+    for (let j = 0; j < 3; j++) {
+      const a = vids[t * 3 + j], b = vids[t * 3 + (j + 1) % 3];
+      const key = a < b ? a * uniqueVerts + b : b * uniqueVerts + a;
+      const adjacent = edges.get(key);
+      if (!adjacent) { edges.set(key, [t]); continue; }
+      for (const other of adjacent) {
+        if (nx * normals[other * 3] + ny * normals[other * 3 + 1] + nz * normals[other * 3 + 2] > COS10) {
+          parent[find(t)] = find(other);
+        }
+      }
+      adjacent.push(t);
+    }
+  }
+
+  // 同一平滑面内的顶点共享法线：按（面根, 顶点号）累加
+  const accIndex = new Map<number, number>();
+  const sumX: number[] = [], sumY: number[] = [], sumZ: number[] = [];
+  const cornerIndex = new Int32Array(count * 3);
+  for (let t = 0; t < count; t++) {
+    const root = find(t);
+    for (let j = 0; j < 3; j++) {
+      const key = root * uniqueVerts + vids[t * 3 + j];
+      let idx = accIndex.get(key);
+      if (idx === undefined) {
+        idx = sumX.length;
+        accIndex.set(key, idx);
+        sumX.push(0); sumY.push(0); sumZ.push(0);
+      }
+      sumX[idx] += normals[t * 3];
+      sumY[idx] += normals[t * 3 + 1];
+      sumZ[idx] += normals[t * 3 + 2];
+      cornerIndex[t * 3 + j] = idx;
+    }
+  }
+  const smooth = new Float32Array(p.count * 3);
+  for (let t = 0; t < count; t++) {
+    for (let j = 0; j < 3; j++) {
+      const idx = cornerIndex[t * 3 + j];
+      const len = Math.hypot(sumX[idx], sumY[idx], sumZ[idx]);
+      const inv = len > 1e-20 ? 1 / len : 0;
+      const o = (t * 3 + j) * 3;
+      smooth[o] = sumX[idx] * inv;
+      smooth[o + 1] = sumY[idx] * inv;
+      smooth[o + 2] = sumZ[idx] * inv;
+    }
+  }
+  geo.setAttribute("normal", new THREE.BufferAttribute(smooth, 3));
+}
+
 /** Indexed meshes share vertices across 90° edges; computeVertexNormals then bows every planar face. */
 export function prepareCadDisplay(geo: THREE.BufferGeometry): THREE.BufferGeometry {
   const out = geo.index ? geo.toNonIndexed() : geo;
   if (out !== geo) geo.dispose();
-  groupCadFaces(out);
-  groupCoplanarFaces(out);
+  // 选面用的共面分组改为第一次点选时再算（displayFacesOf），这里只出平滑法线
+  smoothCadNormals(out);
   return out;
 }

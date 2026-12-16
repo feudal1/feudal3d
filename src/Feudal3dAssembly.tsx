@@ -13,14 +13,15 @@ import type { Feudal3dLoadSpec } from "./feudal3dEngine";
 import { bodyGeometry, copyNativeBody, decodeMesh, inside, kindName, matrixToTransformSI, reconstructBody, worldMatrix, type NativeBody, type NativeOperation, type SourceMesh } from "./feudal3dNative";
 import { feudal3dBodyTexture } from "./feudal3dTextures";
 import { Feudal3dSolidClient } from "./feudal3dSolidClient";
-import { loadManifoldKernel, manifoldKernelSync, unionGeometries } from "./feudal3dCsg";
-import { groupCoplanarFaces, mateFacesOf, prepareCadDisplay, type CadSurface } from "./feudal3dFaces";
+import { Feudal3dOutlineClient, type AssemblyOutlineResult } from "./feudal3dOutlineClient";
+import { displayFacesOf, prepareCadDisplay, type CadSurface } from "./feudal3dFaces";
 import { refFacesOf, worldRefSurface } from "./feudal3dReferenceMeasure";
 import { FEUDAL3D_REFERENCE_OPEN_EVENT, feudal3dReferenceState, onFeudal3dReferenceState } from "./feudal3dReference";
 import { buildSheetGeometry, sheetSpecToSheetPart, type Feudal3dSheetSpec } from "./feudal3dSheet";
 import { matchesSheetFeature, type SheetHistoryFeature } from "./feudal3dSheetFeatures";
 import { loopHighlightGeometry, operationHighlightGeometry, partialFeatureGeometry } from "./feudal3dFeatureHighlight";
-import { copyFeudal3dText, feudal3dPartNameOf } from "./feudal3dLog";
+import { appendFeudal3dLog, copyFeudal3dText, feudal3dPartNameOf } from "./feudal3dLog";
+import { abortOpenPerf, activeOpenPerfId, beginOpenPerf, cancelOpenPerf, finishOpenPerf, markOpenPerf } from "./feudal3dOpenPerf";
 import { getElectronApi } from "./electronApi";
 import { getChatProxyDefaultOrigin, isCapacitorNative } from "./chatProxyUrl";
 import { fetchFeudal3dProjectSize, formatProjectReadOnlyMessage, getFeudal3dProjectFilePath, noteFeudal3dFileStat, notePublishedProject, projectDocReadOnly, projectPathKey, projectReadOnlyNote, publishOpenFeudal3dProject, readFeudal3dProjectText, resolveOpenedFeudal3dProjectPath, revealFeudal3dProjectFolder, savePastedFeudal3dProject, setFeudal3dProjectFilePath, writeOpenFeudal3dProject } from "./feudal3dProjectFile";
@@ -1572,7 +1573,7 @@ function refFaceOutline(mesh: THREE.Mesh, faceId: number, css: string): THREE.Li
 
 function paintMeshFaces(mesh: THREE.Mesh, faces: number[], css: string) {
   const attr = mesh.geometry.getAttribute("color") as THREE.BufferAttribute | undefined;
-  const grouped = mateFacesOf(mesh.geometry) ?? groupCoplanarFaces(mesh.geometry);
+  const grouped = displayFacesOf(mesh.geometry);
   if (!attr) return;
   const c = new THREE.Color(css);
   for (const faceId of faces) {
@@ -1598,7 +1599,7 @@ function clearMateFaceOutlines(mesh: THREE.Mesh) {
 
 /** 面轮廓不参与深度测试，两个贴在一起的配合面都能看见。 */
 function mateFaceOutline(mesh: THREE.Mesh, faceId: number, css: string): THREE.LineSegments | null {
-  const grouped = mateFacesOf(mesh.geometry) ?? groupCoplanarFaces(mesh.geometry);
+  const grouped = displayFacesOf(mesh.geometry);
   const tris = grouped.faceTris.get(faceId);
   const pos = mesh.geometry.getAttribute("position");
   if (!tris?.length || !pos) return null;
@@ -1627,7 +1628,7 @@ function resetMeshColors(mesh: THREE.Mesh) {
 }
 
 function worldFaceParams(mesh: THREE.Mesh, faceId: number, kind: CadSurface["kind"]): number[] {
-  const grouped = mateFacesOf(mesh.geometry) ?? groupCoplanarFaces(mesh.geometry);
+  const grouped = displayFacesOf(mesh.geometry);
   const tris = grouped.faceTris.get(faceId);
   const pos = mesh.geometry.getAttribute("position");
   if (!tris?.length || !pos) return [];
@@ -1916,7 +1917,7 @@ function facePickFromHit(e: { object: THREE.Object3D; faceIndex?: number }): Mat
   if (!mesh || e.faceIndex == null) return null;
   const componentId = String(mesh.userData.componentId || e.object.userData.componentId || "");
   if (!componentId) return null;
-  const grouped = mateFacesOf(mesh.geometry) ?? groupCoplanarFaces(mesh.geometry);
+  const grouped = displayFacesOf(mesh.geometry);
   const faceId = grouped.triFace[e.faceIndex];
   if (faceId === undefined) return null;
   const surface = grouped.surfaces.get(faceId);
@@ -1938,7 +1939,7 @@ function meshesOfComponent(root: THREE.Object3D, componentId: string): THREE.Mes
 }
 
 function faceStillOnMesh(mesh: THREE.Mesh, faceId: number): boolean {
-  const grouped = mateFacesOf(mesh.geometry) ?? groupCoplanarFaces(mesh.geometry);
+  const grouped = displayFacesOf(mesh.geometry);
   return grouped.faceTris.has(faceId);
 }
 
@@ -1953,7 +1954,7 @@ function highlightFacesForMate(root: THREE.Object3D, mate: Mate): MateFacePick[]
         ?? meshes.find(m => faceStillOnMesh(m, e.faceId!))
       : undefined;
     if (byId && e.faceId != null) {
-      const grouped = mateFacesOf(byId.geometry) ?? groupCoplanarFaces(byId.geometry);
+      const grouped = displayFacesOf(byId.geometry);
       const kind = grouped.surfaces.get(e.faceId)?.kind ?? "plane";
       picks.push({ componentId: e.componentId, bodyIndex: Number(byId.userData.bodyIndex ?? 0), faceId: e.faceId, kind, parametersSI: e.parametersSI ?? [] });
       continue;
@@ -1963,7 +1964,7 @@ function highlightFacesForMate(root: THREE.Object3D, mate: Mate): MateFacePick[]
     try { plane = planeFromParams(e.parametersSI!); } catch { continue; }
     let best: { mesh: THREE.Mesh; faceId: number; score: number } | null = null;
     for (const mesh of meshes) {
-      const grouped = mateFacesOf(mesh.geometry) ?? groupCoplanarFaces(mesh.geometry);
+      const grouped = displayFacesOf(mesh.geometry);
       mesh.updateWorldMatrix(true, false);
       for (const [faceId, surface] of grouped.surfaces) {
         if (surface.kind !== "plane") continue;
@@ -1992,41 +1993,25 @@ function ensureMeshColorOwner(mesh: THREE.Mesh) {
 }
 
 /** feudal3d 特征 → 三维实体（盒 = BoxGeometry，圆柱 = CylinderGeometry；孔 = 半透明红标记） */
-function buildPartGroup(fitted: FittedPart): THREE.Group {
+type PartBuildTiming = { geometryMs: number; surfaceMs: number };
+
+function buildPartGroup(fitted: FittedPart, timing?: PartBuildTiming): THREE.Group {
   const g = new THREE.Group();
   g.userData.isPartInstance = true;
   if(fitted.sheet){g.add(cadMesh(buildSheetGeometry(sheetSpecToSheetPart(fitted.sheet)).geometry, bodyMat));return g;}
   if(fitted.nativeBodies){
-    // 先收集几何：同件共面的分体要布尔并成一个实体画棱线，否则交界处各自描边留下接缝。
+    // 先收集几何。并集棱线不再在主线程同步算（519 个实体要十几秒），
+    // 这里先用每个分体自己的棱线把零件画出来；后台 worker 算完再换上并集轮廓。
     const geos:(THREE.BufferGeometry|undefined)[]=[];
-    const opaqueIdx:number[]=[];
     fitted.nativeBodies.forEach((body,bodyIndex)=>{
       try{
-        const seeThrough = typeof body.opacity === "number" && body.opacity < 1;
+        const started = performance.now();
         const geo = bodyGeometry(body);
+        if (timing) timing.geometryMs += performance.now() - started;
         geos[bodyIndex]=geo;
-        if(!seeThrough)opaqueIdx.push(bodyIndex);
       }catch(e){console.warn("零件实体绘制失败",body.name,e);}
     });
-    // 并集棱线：内核在就只画并集轮廓；失败退回分体描边
-    const mergedBodies=new Set<number>();
-    let unionLines:THREE.LineSegments|null=null;
-    const kernel=manifoldKernelSync();
-    if(kernel&&opaqueIdx.length>=2){
-      try{
-        const totalTris=opaqueIdx.reduce((n,i)=>{const geo=geos[i]!;return n+(geo.index?geo.index.count/3:geo.getAttribute("position").count/3);},0);
-        if(totalTris<=200000){
-          const u=unionGeometries(kernel,opaqueIdx.map(i=>geos[i]!));
-          if(u){
-            unionLines=new THREE.LineSegments(new THREE.EdgesGeometry(u.geometry,24),edgeMat);
-            unionLines.raycast=()=>{};
-            u.geometry.dispose();
-            u.merged.forEach(k=>mergedBodies.add(opaqueIdx[k]));
-          }
-        }
-      }catch{/* 并集失败退回分体描边 */}
-    }
-    let unionHost:THREE.Mesh|null=null;
+    const surfaceStarted = performance.now();
     fitted.nativeBodies.forEach((body,bodyIndex)=>{
       try{
         const geo=geos[bodyIndex];if(!geo)return;
@@ -2039,12 +2024,11 @@ function buildPartGroup(fitted: FittedPart): THREE.Group {
           : seeThrough
           ? new THREE.MeshStandardMaterial({ color: "#b9c6d4", roughness: 0.55, metalness: 0.15, side: THREE.DoubleSide, transparent: true, opacity: Math.max(0.05, body.opacity!), depthWrite: false })
           : bodyMat;
-        const mesh=cadMesh(geo,mat,textured||vertexColored?"#ffffff":body.color,seeThrough||mergedBodies.has(bodyIndex));
+        const mesh=cadMesh(geo,mat,textured||vertexColored?"#ffffff":body.color,seeThrough);
         mesh.userData.bodyIndex=bodyIndex;g.add(mesh);
-        if(mergedBodies.has(bodyIndex)&&!unionHost)unionHost=mesh;
       }catch(e){console.warn("零件实体绘制失败",body.name,e);}
     });
-    if(unionLines)(unionHost??g).add(unionLines);
+    if (timing) timing.surfaceMs += performance.now() - surfaceStarted;
     return g;
   }
   for (const f of fitted.features) {
@@ -2075,6 +2059,36 @@ function buildPartGroup(fitted: FittedPart): THREE.Group {
     g.add(mesh);
   }
   return g;
+}
+
+/** 后台并集棱线算完：把该零件各实例的分体棱线换成并集轮廓（共面接缝消失）。 */
+function applyOutlineToInstances(nodeOf: Map<string, THREE.Object3D>, snapshot: AssemblySnapshot, key: string, result: AssemblyOutlineResult) {
+  if (!result.segments || result.segments.length < 6 || !result.merged.length) return;
+  const merged = new Set(result.merged);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(result.segments, 3));
+  for (const comp of snapshot.components) {
+    if (comp.assembly || comp.suppressed || docKeyOf(comp) !== key) continue;
+    const node = nodeOf.get(comp.id);
+    if (!node) continue;
+    let host: THREE.Mesh | null = null;
+    for (const child of node.children) {
+      if (!child.userData.isPartInstance) continue;
+      child.traverse((object) => {
+        const mesh = object as THREE.Mesh;
+        if (!mesh.isMesh || !merged.has(Number(mesh.userData.bodyIndex))) return;
+        for (const line of [...mesh.children]) {
+          if ((line as THREE.LineSegments).isLineSegments && !line.userData.isMateFaceOutline) mesh.remove(line);
+        }
+        if (!host) host = mesh;
+      });
+      break;
+    }
+    if (!host) continue;
+    const lines = new THREE.LineSegments(geometry, edgeMat);
+    lines.raycast = () => {};
+    (host as THREE.Mesh).add(lines);
+  }
 }
 
 /** 装配视图默认正交投影（与建模页一致）；active 变 false 时还原 R3F 默认透视相机 */
@@ -3440,6 +3454,9 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const fittedCache = useRef(new Map<string, FittedPart>());
   const fittedSourceCache = useRef(new Map<string, unknown>());
   const solidClient = useRef(new Feudal3dSolidClient());
+  /** 后台并集棱线：独立 worker，不占首帧 */
+  const outlineClient = useRef<Feudal3dOutlineClient | null>(null);
+  const outlineJobSeq = useRef(0);
   const scenePartTemplates = useRef(new Map<string, { source: unknown; group: THREE.Group }>());
   const retiredSceneTemplates = useRef<THREE.Group[]>([]);
   const [ignoreMateConstraints, setIgnoreMateConstraints] = useState(true);
@@ -3609,6 +3626,9 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   useEffect(()=>()=>{root?.traverse(o=>{if(o instanceof THREE.Mesh){for(const m of Array.isArray(o.material)?o.material:[o.material])m.dispose();}});},[root]);
   useEffect(() => () => {
     solidClient.current.dispose("装配视图已关闭");
+    outlineJobSeq.current++;
+    outlineClient.current?.dispose("装配视图已关闭");
+    outlineClient.current = null;
     for (const group of [...scenePartTemplates.current.values()].map(x => x.group).concat(retiredSceneTemplates.current)) group.traverse(o => {
       if (o instanceof THREE.Mesh) { o.geometry.dispose(); for (const m of Array.isArray(o.material) ? o.material : [o.material]) m.dispose(); }
     });
@@ -3703,21 +3723,31 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   useEffect(() => {
     let alive=true;
     if (incomingSnapshot) { externalOpenRef.current = true; return () => { alive = false; }; }
+    // 深链/外部打开已经在走（有打开的 trace）就别再读「上次项目」：既省一次 10MB 读盘，
+    // 也避免它后到把正在打开的项目盖回去；更不能再 cancel 掉别人的 trace。
+    if (!captureOnOpen && activeOpenPerfId()) return () => { alive = false; };
+    const perfId = captureOnOpen ? 0 : beginOpenPerf("project", "上次打开的项目");
     if(captureOnOpen){setBusy(true);setMessage("正在读取当前 SolidWorks 模型的真实边界、装配层级和配合…");initialCapture.current??=readCurrent();}
-    (captureOnOpen?initialCapture.current!:loadCurrentProject()).then(async s=>{if(!alive||externalOpenRef.current)return;if(s){await save(s);if(!alive||externalOpenRef.current)return;setSnapshot(s);setHidden(new Set(s.components.filter(c=>c.hidden).map(c=>c.id)));void recordOpen(s, "");}setMessage(s?"已打开项目":"点「更多」里的新建或打开项目；另一个窗口的项目在「窗口」里切换");}).catch(e=>{if(alive)setMessage(String(e));}).finally(()=>{if(alive)setBusy(false);});
-    return()=>{alive=false;};
+    (captureOnOpen?initialCapture.current!:loadCurrentProject()).then(async s=>{if(!alive||externalOpenRef.current)return;if(s){markOpenPerf(perfId, "读取/恢复上次项目");await save(s);markOpenPerf(perfId, "写入本地库（IndexedDB）");if(!alive||externalOpenRef.current)return;setSnapshot(s);setHidden(new Set(s.components.filter(c=>c.hidden).map(c=>c.id)));void recordOpen(s, "");}else cancelOpenPerf(perfId);setMessage(s?"已打开项目":"点「更多」里的新建或打开项目；另一个窗口的项目在「窗口」里切换");}).catch(e=>{if(alive){setMessage(String(e));abortOpenPerf(perfId, String(e));}}).finally(()=>{if(alive)setBusy(false);});
+    return()=>{alive=false;cancelOpenPerf(perfId);};
   },[captureOnOpen]);
 
   /** 反向拟合全部零件 → feudal3d 特征实体组装装配树（画出来，不依赖任何 SW 导出网格显示） */
   useEffect(() => {
     // 不在跳过时清标记：StrictMode 会把 effect 跑两遍，清掉后第二遍会多跑一次全量重建
     if (snapshot && skipRebuildFor.current === snapshot) return;
-    if (!snapshot) { setRoot(null); return; }
+    if (!snapshot) { outlineJobSeq.current++; outlineClient.current?.dispose(); outlineClient.current = null; setRoot(null); return; }
     let cancelled = false;
+    const perfId = activeOpenPerfId();
+    // 真正重建场景才作废上一次的后台并集（位姿改动不换 root，不该打断它）
+    const outlineJob = ++outlineJobSeq.current;
+    outlineClient.current?.dispose();
+    outlineClient.current = null;
     setMessage(`正在用 Feudal3D 重建 ${Object.keys(snapshot.parts).length} 个零件…`);
     const timer = window.setTimeout(() => {
       if (cancelled) return;
       void (async () => { try {
+        markOpenPerf(perfId, "等待重建调度");
         for (const [key, row] of Object.entries(snapshot.parts)) {
           const existingFit = fittedCache.current.get(key);
           const needsNativeEvaluation = row.nativeBodies?.some(body => (body.operations?.length ?? 0) > 0 && !body.evaluated) ?? false;
@@ -3741,11 +3771,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
           }
           fittedSourceCache.current.set(key, row);
         }
-        if (cancelled) return;
-        // 有分体的零件要画并集棱线（共面不留接缝），提前把 manifold 内核载进来
-        if ([...fittedCache.current.values()].some(f => (f.nativeBodies ?? []).filter(b => !(typeof b.opacity === "number" && b.opacity < 1)).length >= 2)) {
-          try { await loadManifoldKernel(); } catch { /* 加载失败退回分体描边 */ }
-        }
+        markOpenPerf(perfId, "零件求值/拟合", `${Object.keys(snapshot.parts).length} 个零件`);
         if (cancelled) return;
         const activePartKeys = new Set(Object.keys(snapshot.parts));
         for (const key of fittedSourceCache.current.keys()) if (!activePartKeys.has(key)) {
@@ -3758,6 +3784,8 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
         const templates = new Map<string,THREE.Group>();
         const nodeOf = new Map<string, THREE.Object3D>();
         const world = new Map(snapshot.components.map(c=>[c.id,siToMatrix(c.transformSI)]));
+        let templateBuildMs = 0, instanceCloneMs = 0;
+        const buildTiming: PartBuildTiming = { geometryMs: 0, surfaceMs: 0 };
         for (const comp of snapshot.components) {
           const node = new THREE.Group();
           node.name = comp.id;
@@ -3775,23 +3803,28 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
                 // Key the scene template to the fitted result, not the source row.
                 // Native bodies can gain an evaluated mesh after async feature
                 // evaluation while the persisted source row stays the same.
-                const template = cached?.source === fitted ? cached.group : buildPartGroup(fitted);
+                const templateStarted = performance.now();
+                const template = cached?.source === fitted ? cached.group : buildPartGroup(fitted, buildTiming);
+                if (cached?.source !== fitted) templateBuildMs += performance.now() - templateStarted;
                 if (cached?.source !== fitted) {
                   if (cached) retiredSceneTemplates.current.push(cached.group);
                   scenePartTemplates.current.set(key, { source: fitted, group: template });
                 }
                 templates.set(key, template);
               }
+              const cloneStarted = performance.now();
               const inst = templates.get(key)!.clone(true);
               inst.traverse(o => {
                 o.userData.componentId = comp.id;
                 if ((o as THREE.Mesh).isMesh) { const m = o as THREE.Mesh; m.material = Array.isArray(m.material) ? m.material.map(x => x.clone()) : m.material.clone(); }
               });
               node.add(inst);
+              instanceCloneMs += performance.now() - cloneStarted;
             }
           }
         }
         for(const comp of snapshot.components)(nodeOf.get(comp.parentId)??sceneRoot).add(nodeOf.get(comp.id)!);
+        markOpenPerf(perfId, "构建场景（三角化/分体棱线/实例化）", `${templates.size} 个零件模板 / ${snapshot.components.length} 个组件 · 模板 ${(templateBuildMs / 1000).toFixed(1)} s，实例克隆 ${(instanceCloneMs / 1000).toFixed(1)} s · 三角化 ${(buildTiming.geometryMs / 1000).toFixed(1)} s，表面网格 ${(buildTiming.surfaceMs / 1000).toFixed(1)} s（并集轮廓已移到首帧后后台算）`);
         if (!cancelled) {
           setRoot(sceneRoot);
           const parts = Object.keys(snapshot.parts).length;
@@ -3800,8 +3833,57 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
           const bodies=[...fittedCache.current.values()].flatMap(p=>p.nativeBodies??[]);
           const native=bodies.filter(b=>b.type==="extrusion"||b.type==="revolve"||b.type==="sprocket").length;
           setMessage(`Feudal3D 已绘制 ${snapshot.components.length} 个组件、${parts} 个零件：${sheets} 个钣金件、${native} 个参数化实体、${bodies.length-native} 个保形导入体；保留 ${snapshot.mates.length} 条配合记录${failed?`；${failed} 个零件失败`:""}${Object.values(snapshot.parts).some(p=>(p.mesh?.qMm??0)>.001)?"；旧文件精度不足，请重新读取":""}`);
+          // 首帧画完后再到后台算并集棱线（519 个实体在主线程同步并集要十几秒）
+          const startOutlineJob = () => {
+            if (outlineJob !== outlineJobSeq.current) return;
+            const plan: { key: string; bodies: NativeBody[] }[] = [];
+            for (const key of Object.keys(snapshot.parts)) {
+              const partsBodies = fittedCache.current.get(key)?.nativeBodies;
+              if (!partsBodies) continue;
+              if (partsBodies.filter((b) => !(typeof b.opacity === "number" && b.opacity < 1)).length < 2) continue;
+              plan.push({ key, bodies: partsBodies });
+            }
+            if (!plan.length) return;
+            const client = new Feudal3dOutlineClient();
+            outlineClient.current = client;
+            const startedAt = performance.now();
+            void (async () => {
+              let done = 0;
+              let reportedFailure = false;
+              for (const item of plan) {
+                if (outlineJob !== outlineJobSeq.current) return;
+                await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+                if (outlineJob !== outlineJobSeq.current) return;
+                try {
+                  const result = await client.outline(item.bodies);
+                  if (outlineJob !== outlineJobSeq.current) return;
+                  applyOutlineToInstances(nodeOf, snapshot, item.key, result);
+                  done++;
+                } catch (error) {
+                  /* 并集失败或被取消：保留分体棱线 */
+                  if (!reportedFailure && outlineJob === outlineJobSeq.current) {
+                    reportedFailure = true;
+                    console.warn("[Feudal3D] 后台并集棱线失败，保留分体棱线：", error);
+                  }
+                }
+              }
+              if (outlineJob === outlineJobSeq.current) {
+                const seconds = ((performance.now() - startedAt) / 1000).toFixed(1);
+                console.info(`[Feudal3D] 后台并集棱线完成：${done}/${plan.length} 个零件，${seconds} s`);
+                appendFeudal3dLog("info", `并集轮廓后台完成 ${seconds} s`, `${done}/${plan.length} 个零件换上共面无缝棱线（首帧打开后才算，不阻塞打开）`);
+              }
+            })();
+          };
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            if (outlineJob !== outlineJobSeq.current) return;
+            if (perfId) {
+              markOpenPerf(perfId, "首帧绘制");
+              finishOpenPerf(perfId);
+            }
+            startOutlineJob();
+          }));
         }
-      } catch (e) { if (!cancelled) setMessage(`装配绘制失败：${String(e)}`); } })();
+      } catch (e) { if (!cancelled) { setMessage(`装配绘制失败：${String(e)}`); abortOpenPerf(perfId, `装配绘制失败：${String(e)}`); } } })();
     }, 30);
     return () => { cancelled = true; window.clearTimeout(timer); };
   // Existing projects are drawn on open; pose edits are synced in place, and structural
@@ -3917,13 +3999,17 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   }
 
   async function applySnapshot(s: AssemblySnapshot, keep?: { mateId?: string; selectedId?: string }, share = true) {
+    const perfId = activeOpenPerfId();
+    markOpenPerf(perfId, "接收快照/校验");
     validate(s);
     await save(s);
+    if (perfId) markOpenPerf(perfId, "写入本地库（IndexedDB）", `${s.components.length} 个组件 / ${Object.keys(s.parts).length} 个零件`);
     if (share) shareSnapshot();
     else {
       cancelShare();
       const filePath = getFeudal3dProjectFilePath();
       if (filePath) notePublishedProject(filePath, s);
+      markOpenPerf(perfId, "发布状态准备");
     }
     // Apply pose changes to existing nodes in place. Structural edits (components or
     // part rows changed) drop skipRebuildFor so the scene effect regenerates the tree;
@@ -4643,6 +4729,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     if (incomingSnapshot === null || incomingSnapshot === undefined) return;
     externalOpenRef.current = true;
     let alive = true;
+    const perfId = activeOpenPerfId() || beginOpenPerf("project", String((incomingSnapshot as { name?: unknown }).name ?? "外部推送的装配"));
     void (async () => {
       try {
         const snap = validate(incomingSnapshot);
@@ -4652,6 +4739,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
         if (alive) setMessage("已通过接口打开项目");
       } catch (e) {
         if (alive) setMessage(`接口打开项目失败：${String(e)}`);
+        abortOpenPerf(perfId, `接口打开项目失败：${String(e)}`);
       } finally {
         onIncomingConsumed?.();
       }
@@ -4776,16 +4864,20 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   async function openProjectAt(p: string) {
     if (busy) return;
     setBusy(true);
+    const perfId = beginOpenPerf("project", p.split(/[\\/]/).pop() || p);
     try {
       const text = await readFeudal3dProjectText(p);
+      markOpenPerf(perfId, "读取项目文件", `${(text.length / 1048576).toFixed(2)} MB`);
       await noteFeudal3dFileStat(p);
       const snap = validate(JSON.parse(text));
+      markOpenPerf(perfId, "解析 JSON/校验");
       await accept(snap, undefined, false);
       rememberProjectPath(p);
       await recordOpen(snap, "");
       setRecentOpen(false);
       setMessage(`已打开 ${p}`);
     } catch (e) {
+      abortOpenPerf(perfId, String(e));
       setMessage(String(e));
     } finally {
       setBusy(false);

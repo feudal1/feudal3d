@@ -30,6 +30,7 @@ import Feudal3dViewOrientation, { FEUDAL3D_OPEN_VIEWS } from "./Feudal3dViewOrie
 import { Feudal3dStandaloneView } from "./endfield/Feudal3dStandaloneView";
 import { clearFeudal3dMeshHandoff, FEUDAL3D_EDIT_EVENT, peekFeudal3dMesh, takeFeudal3dEdit, type Feudal3dEditRequest } from "./endfield/showInFeudal3d";
 import { getFeudal3dLog, subscribeFeudal3dLog, appendFeudal3dLog, copyFeudal3dText, feudal3dPartNameOf } from "./feudal3dLog";
+import { abortOpenPerf, activeOpenPerfId, beginOpenPerf, cancelOpenPerf, finishOpenPerf, markOpenPerf } from "./feudal3dOpenPerf";
 import { FEUDAL3D_VIEW_EVENT, setAgentPageState, type Feudal3dView } from "./agentPageApi";
 import { FEUDAL3D_DEMO_DOCUMENT, feudal3dDocId, feudal3dDocKey, feudal3dDocKeyFromSessionPath, feudal3dDocSessionPath, loadLastFeudal3dDocument, saveLastFeudal3dDocument, setFeudal3dDocKey } from "./feudal3dDocument";
 import { checkFeudal3dUpdate, openFeudal3dUpdateDownload, type Feudal3dUpdate } from "./feudal3dUpdateCheck";
@@ -1207,10 +1208,13 @@ export default function Feudal3dPage() {
   assemblyOpenRef.current = assemblyOpen;
 
   const revealProject = useCallback(async (filePath: string) => {
+    const perfId = beginOpenPerf("project", filePath.split(/[\\/]/).pop() || filePath);
     try {
       const text = await readFeudal3dProjectText(filePath);
+      markOpenPerf(perfId, "读取项目文件", `${(text.length / 1048576).toFixed(2)} MB`);
       await noteFeudal3dFileStat(filePath);
       const project = JSON.parse(text) as { sourcePath?: string };
+      markOpenPerf(perfId, "解析 JSON");
       if (!/\.f3d\.json$/i.test(String(project.sourcePath ?? ""))) project.sourcePath = filePath;
       holdDiskReloadRef.current = true;
       setFeudal3dProjectFilePath(filePath);
@@ -1220,9 +1224,11 @@ export default function Feudal3dPage() {
       setRecentOnAssembly(false);
       setDeepLinkError("");
       setAssemblyIncoming(project);
+      markOpenPerf(perfId, "界面切换/快照入队");
       setAssemblyOpen(true);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
+      abortOpenPerf(perfId, message);
       setClipNote(`打不开：${message}`);
       setDeepLinkError(`${filePath}\n${message}`);
     }
@@ -1844,11 +1850,17 @@ export default function Feudal3dPage() {
     if (!pendingPart) return;
     const engine = engineRef.current;
     if (!engine) return;
+    const perfId = activeOpenPerfId();
     engine.loadFeatures(pendingPart.features);
+    markOpenPerf(perfId, "载入特征树");
     const stamp = defaultSwDocumentPath().match(/F3D-(\d+-\d+)/)?.[1] ?? "";
     const safeName = pendingPart.name.replace(/[\\/:*?"<>|\s]+/g, "-").slice(0, 40) || "零件";
     setSwPath(`C:\\my_data\\feudal3d_models\\F3D-${safeName}-${stamp}.sldprt`);
     setPendingPart(null);
+    if (perfId) requestAnimationFrame(() => requestAnimationFrame(() => {
+      markOpenPerf(perfId, "首帧绘制");
+      finishOpenPerf(perfId);
+    }));
   }, [pendingPart]);
 
   // 深链参数在挂载渲染时抓一次：写回 effect 会把 project/part 从地址栏删掉，StrictMode 双挂载后第二遍再读就空了
@@ -1866,6 +1878,7 @@ export default function Feudal3dPage() {
     const partKey = deepLinkPart?.part ?? "";
     if (!project || !partKey) return;
     let cancelled = false;
+    const perfId = beginOpenPerf("part", partKey);
     void (async () => {
       try {
         // 等建模引擎挂好（含文档档恢复）再覆盖成零件
@@ -1875,8 +1888,10 @@ export default function Feudal3dPage() {
         const engine = engineRef.current;
         if (cancelled || !engine) return;
         const text = await readFeudal3dProjectText(project);
+        markOpenPerf(perfId, "读取项目文件", `${(text.length / 1048576).toFixed(2)} MB`);
         if (cancelled) return;
         const snap = JSON.parse(text) as AssemblySnapshot;
+        markOpenPerf(perfId, "解析 JSON");
         const row = (snap.parts ?? {})[partKey] as {
           nativeBodies?: Feudal3dPartHandoff["nativeBodies"];
           sheet?: Feudal3dPartHandoff["sheet"];
@@ -1885,6 +1900,7 @@ export default function Feudal3dPage() {
         } | undefined;
         const comp = (snap.components ?? []).find((c) => `${c.path}|${c.configuration}` === partKey);
         if (!row) {
+          abortOpenPerf(perfId, "项目里找不到这个零件，可能改名或删掉了");
           setClipNote("项目里找不到这个零件，可能改名或删掉了");
           setDeepLinkError(`${project}\n项目里找不到这个零件，可能改名或删掉了`);
           return;
@@ -1921,6 +1937,11 @@ export default function Feudal3dPage() {
             dir: part.sheet.dir,
             sheet: part.sheet,
           }, `已载入钣金零件：${part.name}`);
+          markOpenPerf(perfId, "载入钣金定义");
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            markOpenPerf(perfId, "首帧绘制");
+            finishOpenPerf(perfId);
+          }));
           return;
         }
         engine.setWorkspace("solid");
@@ -1928,13 +1949,14 @@ export default function Feudal3dPage() {
         if (part.nativeBodies) setNativePart(part); else setPendingPart(part);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
+        abortOpenPerf(perfId, message);
         setClipNote(`打不开零件：${message}`);
         setDeepLinkError(`${project}\n${message}`);
       } finally {
         if (!cancelled) setPartLinkSettled(true);
       }
     })();
-    return () => { cancelled = true; };
+    return () => { cancelled = true; cancelOpenPerf(perfId); };
   }, [deepLinkPart]);
 
   // 当前视图+打开的零件写回地址栏：?view=assembly|part&project=项目&part=partKey，刷新按上面深链恢复。
@@ -2705,6 +2727,7 @@ export default function Feudal3dPage() {
           onPasteModel={() => { void pasteModel(); }}
           onClose={() => { setRecentOnAssembly(false); setPurchasedOnAssembly(false); setAssemblyOpen(false); }}
           onOpenPart={(part) => {
+            const perfId = beginOpenPerf("part", part.name);
             setAssemblyOpen(false);
             const handoffName = feudal3dPartNameOf(part.name);
             if (part.sheet && engineRef.current) {
@@ -2719,6 +2742,11 @@ export default function Feudal3dPage() {
                 dir: part.sheet.dir,
                 sheet: part.sheet,
               }, `已载入钣金零件：${part.name}`);
+              markOpenPerf(perfId, "载入钣金定义");
+              requestAnimationFrame(() => requestAnimationFrame(() => {
+                markOpenPerf(perfId, "首帧绘制");
+                finishOpenPerf(perfId);
+              }));
               return;
             }
             engineRef.current?.setWorkspace("solid");

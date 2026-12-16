@@ -7,6 +7,7 @@ import {loadCurrentProject,save,type Feudal3dPartHandoff} from "./Feudal3dAssemb
 import {getFeudal3dProjectFilePath,publishOpenFeudal3dProject} from "./feudal3dProjectFile";
 import {bodyGeometry,copyNativeBody,extrudeDepthSign,frameNormal,offsetExtrudeStart,signedExtrudeDepth,toggleNativeOperationKind,translateNativeBody,type NativeBody,type NativeOperation,type NativeSketchPrim} from "./feudal3dNative";
 import {copyFeudal3dText,feudal3dPartNameOf} from "./feudal3dLog";
+import {abortOpenPerf,activeOpenPerfId,finishOpenPerf,markOpenPerf} from "./feudal3dOpenPerf";
 import {FEUDAL3D_OPEN_VIEWS} from "./Feudal3dViewOrientation";
 import {registerFeudal3dGamepadMenu,type Feudal3dGamepadMenuAction} from "./feudal3dGamepad";
 
@@ -94,29 +95,49 @@ export default function Feudal3dNativePartEditor({part,engine,onClose,mode,tool,
   useEffect(()=>{const onKey=(e:KeyboardEvent)=>{if(mode==="sketch"||!e.ctrlKey||e.metaKey||e.altKey||e.repeat)return;const key=e.key.toLowerCase();const dir=key==="z"&&!e.shiftKey?"undo":key==="y"||(key==="z"&&e.shiftKey)?"redo":null;if(!dir)return;const t=e.target as HTMLElement|null;if(t&&(t.tagName==="INPUT"||t.tagName==="TEXTAREA"||t.isContentEditable))return;if(busy||lock.current||!history.current[dir].length)return;e.preventDefault();travel(dir);};window.addEventListener("keydown",onKey);return()=>window.removeEventListener("keydown",onKey);});
   useEffect(()=>{
     let go=true;
+    const perfId=activeOpenPerfId();
+    markOpenPerf(perfId,"零件编辑器接收");
     engine.clearGhost(true);
     setBodiesReady(false);setBusy(true);setMessage("正在计算零件特征并准备模型…");
     void (async()=>{
       let sourceBodies=part.nativeBodies??[];
-      try{
-        const s=await loadCurrentProject();
-        const loaded=part.partKey?s?.parts[part.partKey]?.nativeBodies:undefined;
-        if(loaded?.length)sourceBodies=loaded;
-      }catch{}
+      // 手上已有零件实体（从装配页/深链直接带过来）就不再重读整份项目文件：
+      // 平板局域网读 10MB + JSON.parse 每次开零件都要多等几秒，而这份定义刚刚才用过。
+      if (!Array.isArray(part.nativeBodies)) {
+        try{
+          const s=await loadCurrentProject();
+          const loaded=part.partKey?s?.parts[part.partKey]?.nativeBodies:undefined;
+          if(loaded?.length)sourceBodies=loaded;
+        }catch{}
+      }
+      markOpenPerf(perfId,"读取项目/取零件定义",`${sourceBodies.length} 个实体`);
       const prepared=await Promise.all(sourceBodies.map(async source=>{
         const body=copyNativeBody(source);
         if((body.operations?.length??0)>0&&!body.evaluated)body.evaluated=await client.current.evaluate(body);
         return body;
       }));
+      markOpenPerf(perfId,"实体求值（有追加特征的才进 worker）");
       if(!go||!alive.current)return;
       dirty.current=false;
       setBodies(prepared);setBodiesReady(true);setBusy(false);setMessage("零件模型已载入");
+      markOpenPerf(perfId,"设置零件模型（等待渲染）");
     })().catch(error=>{
       if(go&&alive.current){setBusy(false);setMessage(`零件模型计算失败：${String(error)}`);}
+      abortOpenPerf(perfId,`零件模型计算失败：${String(error)}`);
     });
     return()=>{go=false;};
   },[part.partKey]);
-  useEffect(()=>{if(!bodiesReady)return;engine.showNativeBodies(bodies,setPick,prevCount.current<=0);prevCount.current=bodies.length;},[bodies,bodiesReady,engine]);
+  useEffect(()=>{
+    if(!bodiesReady)return;
+    const perfId=activeOpenPerfId();
+    engine.showNativeBodies(bodies,setPick,prevCount.current<=0);
+    prevCount.current=bodies.length;
+    markOpenPerf(perfId,"构建建模场景（实体/面/棱线）",`${bodies.length} 个实体`);
+    if(perfId)requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      markOpenPerf(perfId,"首帧绘制");
+      finishOpenPerf(perfId);
+    }));
+  },[bodies,bodiesReady,engine]);
   // 安装孔通畅检测：孔道被同件实体填堵 >35% 时在状态栏告警（画图时即时发现，不用等装配检查）
   useEffect(()=>{
     if(!bodiesReady)return;
