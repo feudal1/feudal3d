@@ -1141,7 +1141,9 @@ export default function Feudal3dPage() {
   const [captureAssembly, setCaptureAssembly] = useState(false);
   const [assemblyOpen, setAssemblyOpen] = useState(() => {
     // 默认落在装配页，不是模型页；?view=model 直接进建模页（深链/截图分享可用）
-    const v = new URLSearchParams(window.location.search).get("view");
+    const q = new URLSearchParams(window.location.search);
+    const v = q.get("view");
+    if ((q.get("project") ?? "").trim() && v !== "part") return true;
     return v !== "model" && v !== "part";
   });
   const [standaloneMesh, setStandaloneMesh] = useState(() => peekFeudal3dMesh());
@@ -1159,6 +1161,13 @@ export default function Feudal3dPage() {
   );
   const [partSync, setPartSync] = useState(0);
   const selfInstance = useMemo(() => getInstanceId(), []);
+  // 本地装配深链：?project=<本地绝对路径>（view=part 时由下面零件深链处理）
+  const deepLinkProject = useMemo(() => {
+    const q = new URLSearchParams(window.location.search);
+    if (q.get("view") === "part") return "";
+    return (q.get("project") ?? "").trim();
+  }, []);
+  const deepLinkPendingRef = useRef(!!deepLinkProject);
   const appliedOpenSigRef = useRef("");
   const appliedMtimeRef = useRef(0);
   const holdDiskReloadRef = useRef(false);
@@ -1716,7 +1725,7 @@ export default function Feudal3dPage() {
           const partLink = new URLSearchParams(window.location.search).get("view") === "part";
           if (own && !partLink) setAssemblyOpen(true);
           setOpenBooted(true);
-        } else if (index.pending && document.hasFocus() && document.visibilityState === "visible") {
+        } else if (index.pending && !deepLinkPendingRef.current && document.hasFocus() && document.visibilityState === "visible") {
           const claim = await claimFeudal3dOpenPending(instance, index.pending.requestId);
           if (alive && claim.claimed && claim.claimedPath) await revealProject(claim.claimedPath);
         }
@@ -1756,6 +1765,26 @@ export default function Feudal3dPage() {
       window.removeEventListener("pagehide", onHide);
     };
   }, [revealProject]);
+
+  // 本地装配深链：?project=<本地路径> → 打开本地 .f3d.json（网页版经接口读盘）
+  useEffect(() => {
+    const project = deepLinkProject;
+    if (!project) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        // 等页面把上次打开记录拉完，避免被上次记住的项目盖回去
+        for (let i = 0; i < 100 && !cancelled && !openBooted; i += 1) {
+          await new Promise((r) => window.setTimeout(r, 50));
+        }
+        if (cancelled) return;
+        await revealProject(project);
+      } finally {
+        if (!cancelled) deepLinkPendingRef.current = false;
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [deepLinkProject, openBooted, revealProject]);
 
   useEffect(() => {
     if (assemblyOpen) return;

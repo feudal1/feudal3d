@@ -18,6 +18,22 @@ SolidWorks「生成到 SW」需要本机插件 HTTP `127.0.0.1:8789`。没有插
 
 工作助手里的 Feudal3D 页签仍可用：它引用本仓库源码，接口继续走 chat-proxy（8787）。
 
+## 本地直达链接
+
+工作助手的 Feudal3D 页常开，浏览器直接打开：
+
+```
+http://localhost:5173/?initialTab=feudal3d&view=assembly&project=<URL 编码后的 .f3d.json 绝对路径>
+```
+
+独立 Feudal3D 页（5183，需 `npm run dev`）同样认 `?view=assembly&project=...`。打开后浏览器会把这个项目读进装配页，`project` 参数随后从地址栏清掉。
+
+例（四足机器人加车轮模型）：
+
+```
+http://localhost:5173/?initialTab=feudal3d&view=assembly&project=E%3A%5Ccode%5Cfeudal3d%5Cexamples%5Cquadruped%5Cquadruped-wheels.f3d.json
+```
+
 ## 安卓 APK 打包（Capacitor）
 
 手机/平板装 APK 后作为客户端连电脑；**不连电脑也能用**：建模引擎在 App 内本地跑，项目存手机本地库（IndexedDB），联网时自动同步电脑。

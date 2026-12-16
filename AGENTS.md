@@ -4,6 +4,7 @@
 
 - 启动：`start-dev.bat` 或 `npm run dev`。页面 5183，接口 8794。不要占用工作助手的 5173 / 8787。
 - **接口开机自启**：计划任务 `Feudal3D-api`（登录触发，`conhost --headless cmd /c run-api.cmd` 跑 `node server\index.mjs`，无窗口无 --watch）只起 8794 接口供「打印时间」等接口功能用；注册/重注册 `powershell -ExecutionPolicy Bypass -File register-boot-task.ps1 [-Test]`。页面 5183 不在开机链里，要用再 `npm run dev`。8794 被占（比如 dev 已在跑）时任务进程绑定失败退出，无害。
+- **本地直达链接（2026-12-16）**：`/?view=assembly&project=<URL 编码后的本地 .f3d.json 绝对路径>` 会直接打开本地装配。工作助手 Feudal3D 页（`http://localhost:5173/?initialTab=feudal3d&view=assembly&project=...`）和独立页 5183 都支持；页面挂载时抓一次 `project` 参数，`revealProject` 走已有读盘（网页经 `/api/chat-artifact?path=`，Electron 直读），打开后地址栏的 `project` 会被清掉。`view=part` 的零件深链保持原样。
 - 源码在 `src/`。`ts-assistant/src` 里同名文件只是再导出，改功能改这里。
 - 项目读写、截图、参考图接口在 `server/feudalApi.mjs`。工作助手的 chat-proxy 启动时加载这份文件。
 - 安卓打包走 Capacitor：`android/` 原生工程入库，`npm run apk:debug / apk:release` 出包（需 JDK 21 + Android SDK，见 README「安卓 APK 打包」）；`src/chatProxyUrl.ts` 里 Capacitor 原生环境不取 webview 同源，接口走「接口电脑」。发布 = `npm run apk:publish`（主仓库 `scripts/publish-apks-gitee.mjs`，和考研 APK 一起挂 `feudal_1/code` 的 `apks` 发行版，不再传 InfinityFree）。
