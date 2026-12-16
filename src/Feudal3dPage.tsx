@@ -1137,13 +1137,40 @@ function modeHint(st: Feudal3dState): string {
 /** 模块重载时把已打开的特征树收起一次，页面上只留「更多」 */
 let closeModelTreeOnLoad = true;
 
+/**
+ * 规范化深链里的 project 参数（本地 .f3d.json 绝对路径）。
+ * 聊天/Markdown 自动链接常把 URL 末尾的中文逗号、句号、括号、引号一起带进来，
+ * 或把整条路径包在括号里；这里清掉这些包裹，并截到最后一个 .f3d.json 为止。
+ */
+export function normalizeFeudal3dDeepLinkProject(raw: string | null | undefined): string {
+  let v = (raw ?? "").trim();
+  if (!v) return "";
+  const wrappers: Array<[string, string]> = [
+    ["(", ")"], ["（", "）"], ["[", "]"], ["【", "】"], ["《", "》"],
+    ["<", ">"], ["“", "”"], ["‘", "’"], ['"', '"'], ["'", "'"],
+  ];
+  let changed = true;
+  while (changed && v) {
+    changed = false;
+    for (const [l, r] of wrappers) {
+      if (v.length > l.length + r.length && v.startsWith(l) && v.endsWith(r)) {
+        v = v.slice(l.length, v.length - r.length).trim();
+        changed = true;
+      }
+    }
+  }
+  const m = /^(.*\.f3d\.json)/i.exec(v);
+  if (m) v = m[1];
+  return v.trim();
+}
+
 export default function Feudal3dPage() {
   const [captureAssembly, setCaptureAssembly] = useState(false);
   const [assemblyOpen, setAssemblyOpen] = useState(() => {
     // 默认落在装配页，不是模型页；?view=model 直接进建模页（深链/截图分享可用）
     const q = new URLSearchParams(window.location.search);
     const v = q.get("view");
-    if ((q.get("project") ?? "").trim() && v !== "part") return true;
+    if (normalizeFeudal3dDeepLinkProject(q.get("project")) && v !== "part") return true;
     return v !== "model" && v !== "part";
   });
   const [standaloneMesh, setStandaloneMesh] = useState(() => peekFeudal3dMesh());
@@ -1165,9 +1192,11 @@ export default function Feudal3dPage() {
   const deepLinkProject = useMemo(() => {
     const q = new URLSearchParams(window.location.search);
     if (q.get("view") === "part") return "";
-    return (q.get("project") ?? "").trim();
+    return normalizeFeudal3dDeepLinkProject(q.get("project"));
   }, []);
   const deepLinkPendingRef = useRef(!!deepLinkProject);
+  const [deepLinkSettled, setDeepLinkSettled] = useState(!deepLinkProject);
+  const [deepLinkError, setDeepLinkError] = useState("");
   const appliedOpenSigRef = useRef("");
   const appliedMtimeRef = useRef(0);
   const holdDiskReloadRef = useRef(false);
@@ -1189,10 +1218,13 @@ export default function Feudal3dPage() {
       setPendingPart(null);
       setCaptureAssembly(false);
       setRecentOnAssembly(false);
+      setDeepLinkError("");
       setAssemblyIncoming(project);
       setAssemblyOpen(true);
     } catch (err) {
-      setClipNote(`打不开：${err instanceof Error ? err.message : String(err)}`);
+      const message = err instanceof Error ? err.message : String(err);
+      setClipNote(`打不开：${message}`);
+      setDeepLinkError(`${filePath}\n${message}`);
     }
   }, []);
   openListedWindowRef.current = (row) => {
@@ -1780,7 +1812,10 @@ export default function Feudal3dPage() {
         if (cancelled) return;
         await revealProject(project);
       } finally {
-        if (!cancelled) deepLinkPendingRef.current = false;
+        if (!cancelled) {
+          deepLinkPendingRef.current = false;
+          setDeepLinkSettled(true);
+        }
       }
     })();
     return () => { cancelled = true; };
@@ -1820,10 +1855,11 @@ export default function Feudal3dPage() {
   const [deepLinkPart] = useState(() => {
     const q = new URLSearchParams(window.location.search);
     if (q.get("view") !== "part") return null;
-    const project = (q.get("project") ?? "").trim();
+    const project = normalizeFeudal3dDeepLinkProject(q.get("project"));
     const part = (q.get("part") ?? "").trim();
     return project && part ? { project, part } : null;
   });
+  const [partLinkSettled, setPartLinkSettled] = useState(!deepLinkPart);
   // ?view=part&project=<项目路径>&part=<零件 key> 深链：新窗口建模页直接编辑装配里的零件，写回共享项目文件
   useEffect(() => {
     const project = deepLinkPart?.project ?? "";
@@ -1850,10 +1886,12 @@ export default function Feudal3dPage() {
         const comp = (snap.components ?? []).find((c) => `${c.path}|${c.configuration}` === partKey);
         if (!row) {
           setClipNote("项目里找不到这个零件，可能改名或删掉了");
+          setDeepLinkError(`${project}\n项目里找不到这个零件，可能改名或删掉了`);
           return;
         }
         holdDiskReloadRef.current = true;
         setFeudal3dProjectFilePath(project);
+        setDeepLinkError("");
         const handoffName = feudal3dPartNameOf(comp?.name || partKey.split("|")[0]?.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "") || "零件");
         // 与装配页同款还原：原生体直接用，网格零件重建成原生体进编辑器
         const nativeBodies = Array.isArray(row.nativeBodies)
@@ -1889,7 +1927,11 @@ export default function Feudal3dPage() {
         engine.setPartName(handoffName);
         if (part.nativeBodies) setNativePart(part); else setPendingPart(part);
       } catch (err) {
-        setClipNote(`打不开零件：${err instanceof Error ? err.message : String(err)}`);
+        const message = err instanceof Error ? err.message : String(err);
+        setClipNote(`打不开零件：${message}`);
+        setDeepLinkError(`${project}\n${message}`);
+      } finally {
+        if (!cancelled) setPartLinkSettled(true);
       }
     })();
     return () => { cancelled = true; };
@@ -1897,20 +1939,25 @@ export default function Feudal3dPage() {
 
   // 当前视图+打开的零件写回地址栏：?view=assembly|part&project=项目&part=partKey，刷新按上面深链恢复。
   // 声明在深链恢复 effect 之后：挂载时先让上面读到 project/part，恢复完成后 setNativePart 再触发本 effect 写回。
+  // 深链还没打开完时保留 project/part 参数，避免中途刷新/重试丢失目标。
   useEffect(() => {
     const url = new URL(window.location.href);
     const next = assemblyOpen ? "assembly" : "part";
     if (url.searchParams.get("view") !== next) url.searchParams.set("view", next);
-    const opened = nativePart ?? pendingPart;
-    if (!assemblyOpen && opened?.partKey && opened.sourcePath) {
-      url.searchParams.set("project", opened.sourcePath);
-      url.searchParams.set("part", opened.partKey);
-    } else {
-      url.searchParams.delete("project");
-      url.searchParams.delete("part");
+    const keepDeepLink =
+      (!!deepLinkProject && !deepLinkSettled) || (!!deepLinkPart && !partLinkSettled);
+    if (!keepDeepLink) {
+      const opened = nativePart ?? pendingPart;
+      if (!assemblyOpen && opened?.partKey && opened.sourcePath) {
+        url.searchParams.set("project", opened.sourcePath);
+        url.searchParams.set("part", opened.partKey);
+      } else {
+        url.searchParams.delete("project");
+        url.searchParams.delete("part");
+      }
     }
     window.history.replaceState(null, "", url.toString());
-  }, [assemblyOpen, nativePart, pendingPart]);
+  }, [assemblyOpen, nativePart, pendingPart, deepLinkProject, deepLinkSettled, deepLinkPart, partLinkSettled]);
 
   // 当前选中待编辑的特征（随特征树快照刷新，删除后自动消失）
   const selFeat =
@@ -2563,6 +2610,40 @@ export default function Feudal3dPage() {
   return (
     <div style={pageRowStyle} id="feudal3d-page-row">
     <div className="feudal3d-page" style={pageStyle}>
+      {deepLinkError ? (
+        <div
+          role="alert"
+          style={{
+            position: "fixed",
+            top: 46,
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 600,
+            maxWidth: "min(680px, calc(100vw - 32px))",
+            padding: "10px 14px",
+            borderRadius: 8,
+            border: "1px solid #d97706",
+            background: "#fffbeb",
+            color: "#92400e",
+            font: "600 13px/1.5 system-ui, sans-serif",
+            whiteSpace: "pre-wrap",
+            wordBreak: "break-all",
+            boxShadow: "0 4px 16px rgba(0,0,0,0.18)",
+          }}
+        >
+          <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+            <div style={{ flex: 1 }}>链接项目打不开\n{deepLinkError}</div>
+            <button
+              type="button"
+              title="关闭提示"
+              onClick={() => setDeepLinkError("")}
+              style={{ border: "none", background: "transparent", color: "#92400e", cursor: "pointer", fontSize: 16, lineHeight: 1, padding: 0 }}
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      ) : null}
       {embeddedInEndfield ? (
         <button
           type="button"
