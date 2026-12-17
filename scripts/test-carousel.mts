@@ -4,6 +4,7 @@
 import { chromium } from "playwright";
 import { readFileSync } from "node:fs";
 import { spawn, execSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -61,8 +62,8 @@ try {
       await new Promise((r) => requestAnimationFrame(r));
     }
   }, [...fixedIds, ...rotatingIds]);
-  if (!process.argv[2]) await page.screenshot({ path: join(DIR, "..", "examples", "carousel", "carousel-run.png") }).catch(() => {});
-  else await page.screenshot({ path: process.argv[2] });
+  const shot = process.argv[2] || join(tmpdir(), "feudal3d-carousel.png");
+  await page.screenshot({ path: shot });
 
   // 证明：机架不动；四个转动件绕 Z 转过 30° 以上；没有碰撞提示/卡死/页面报错
   const first = samples[0];
