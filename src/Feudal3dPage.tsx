@@ -99,6 +99,7 @@ const initialState: Feudal3dState = {
   selectedBodyCount: 0,
   selectedFeatureIds: [],
   selectedBodyIndexes: [],
+  selectedCylinderDiameter: null,
   selectedFeatureName: null,
   sketchPoints: 0,
   tool: "free",
@@ -1029,6 +1030,12 @@ function KeypadNumberInput(props: {
       ) : null}
     </span>
   );
+}
+
+/** 选择栏：选中圆柱面时显示直径（mm，保留两位小数） */
+function selectedCylinderDiameterText(st: Feudal3dState): string {
+  if (st.selectedSurface !== "cylinder" || st.selectedCylinderDiameter == null) return "";
+  return `（直径 ⌀${Math.round(st.selectedCylinderDiameter * 100) / 100} mm）`;
 }
 
 function modeHint(st: Feudal3dState): string {
@@ -3459,7 +3466,7 @@ export default function Feudal3dPage() {
                   ? `已选中 ${st.selectedFaceCount} 个面（#${st.selectedFaceNos.join("、#")}）${st.selectedBodyCount > 1 ? `、${st.selectedBodyCount} 个实体` : ""}`
                   : st.selectedFaceCount === 0 && st.selectedBodyCount > 1
                     ? `已选中 ${st.selectedBodyCount} 个实体`
-                  : `已选中${st.selectedFeatureName ? `「${st.selectedFeatureName}」的` : ""}${st.selectedSurface === "cylinder" ? "圆柱面" : st.selectedSurface === "curved" ? "曲面" : "面"}${st.selectedFaceNos[0] ? `#${st.selectedFaceNos[0]}` : ""}`}
+                  : `已选中${st.selectedFeatureName ? `「${st.selectedFeatureName}」的` : ""}${st.selectedSurface === "cylinder" ? "圆柱面" : st.selectedSurface === "curved" ? "曲面" : "面"}${st.selectedFaceNos[0] ? `#${st.selectedFaceNos[0]}` : ""}${selectedCylinderDiameterText(st)}`}
               </span>
               {st.hasSelection && st.selectedFaceCount <= 1 ? (
                 <button

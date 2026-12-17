@@ -95,6 +95,8 @@ export type Feudal3dState = {
   /** Ctrl 加选的原生实体序号 */
   selectedBodyIndexes: number[];
   selectedSurface?:CadSurface["kind"];
+  /** 当前选中面是圆柱面时的直径（mm）；不是圆柱面或多选时为 null */
+  selectedCylinderDiameter: number | null;
   /** 选中面所属的特征/实体名（建模页底栏显示）；多选时为第一个面的归属 */
   selectedFeatureName: string | null;
   /** 草图多边形顶点数 */
@@ -13775,6 +13777,11 @@ export class Feudal3dEngine {
       selectedFeatureIds: [...this.selectedFeatureIds],
       selectedBodyIndexes: this.selectedNativeBodies(),
       selectedSurface:this.selected?.solid.surfaces?.get(this.selected.faceId)?.kind,
+      selectedCylinderDiameter: (() => {
+        if (this.selectedFaces.length > 1 || !this.selected) return null;
+        const surface = this.selected.solid.surfaces?.get(this.selected.faceId);
+        return surface?.kind === "cylinder" ? surface.radius * 2 : null;
+      })(),
       selectedFeatureName: this.selectedFeatureNameOf(),
       sketchPoints: (() => {
         const loops = this.sketchExtrudeLoops();
