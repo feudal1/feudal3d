@@ -9,7 +9,7 @@ import type { AssemblySnapshot } from "../src/Feudal3dAssembly.tsx";
 // 四足机器人后加四轮模块（不改正本）：
 //   npx tsx scripts/build-quadruped-wheels.mts [正本.f3d.json] [输出.f3d.json]
 // 只从已打印正本读取几何，原始打印件一个顶点都不改；仅把底盘下排 10 颗 M2.6 裙沿锁钉换成加长版。
-// 四只 Ø80 全向轮紧凑挂在 6mm 一体轮架下面，轮轴沿左右（X）方向、可前后滚动；轮子不再拖长叉脚到地面，站姿轮底远高于脚底。
+// 四只 WHEELTEC 85mm 单向天然橡胶轮紧凑挂在 6mm 一体轮架下面，轮轴沿左右（X）方向、可前后滚动；轮子不再拖长叉脚到地面，站姿轮底远高于脚底。
 type V = [number, number, number];
 type Loop = number[][];
 type Pt = [number, number];
@@ -35,8 +35,11 @@ const C = {
   shell: "#dce3e9", frame: "#344855", accent: "#d97a39", dark: "#202c36",
   metal: "#91a5b4", rubber: "#34423f", blue: "#397b9d", glass: "#367b99", pcb: "#21665a",
 };
-const WHEEL_RADIUS_MM = 40;
-const WHEEL_WIDTH_MM = 40;
+// 实际选型：WHEELTEC（轮趣）85mm 天然橡胶轮，单向（非全向），8mm 抱紧式六角联轴器。
+// 卖家 2026-12-17 确认：外径 85mm、轮宽 35.4mm、轮毂直径 57.6mm、选 8mm 联轴器即可用。
+const WHEEL_RADIUS_MM = 42.5;
+const WHEEL_WIDTH_MM = 35.4;
+const WHEEL_HUB_DIAMETER_MM = 57.6;
 const WHEEL_TOP_GAP_MM = 3; // 轮胎顶面到轮架底面的间隙
 // 车轮轴线沿左右（X），轮胎朝前（机器人前方为 -Y），四个轮子能前后滚动。
 // 轮子不再用长叉架吊到地面，而是紧凑贴在 6mm 一体轮架下面：
@@ -209,19 +212,21 @@ for (const lug of LUGS) {
   if (gap < 1 - 1e-9) throw new Error(`轮耳 ${lug.wheelId}${lug.label} 与轮胎间隙不足 1mm`);
 }
 
-// ---------------- Ø80 全向轮包络（外购，8mm 轴孔，宽 40） ----------------
-// 外径 / 宽度按外购件包络建模；胎面与轮毂同轴，轴孔 Ø8.4。实际滚子轮外形以外购件为准。
+// ---------------- 单向橡胶轮包络（实际选型，8mm 轴孔） ----------------
+// WHEELTEC 85mm 天然橡胶轮：外径 85、轮宽 35.4、轮毂直径 57.6，选 8mm 抱紧式六角联轴器。
+// 只按卖家确认尺寸建包络；实心大承重款 / 花纹等外形差异以外购件为准。
+const WHEEL_HUB_RADIUS_MM = WHEEL_HUB_DIAMETER_MM / 2;
 const hubHoles = [circle(4.2), ...Array.from({ length: 6 }, (_, i) => {
   const a = i * Math.PI / 3;
   return circle(5, 19 * Math.cos(a), 19 * Math.sin(a), 48);
 })];
-define("全向轮包络（Ø80×40，8mm轴孔）", [
-  plate("全向轮·胎面包络（Ø80×40）", [circle(40), circle(28)], 40, [0, 20, 0], C.rubber, [1, 0, 0], [0, 0, 1], [0, -1, 0]),
-  plate("全向轮·轮毂包络（8mm轴孔）", [circle(28), ...hubHoles], 34, [0, 17, 0], C.metal, [1, 0, 0], [0, 0, 1], [0, -1, 0]),
+define("单向橡胶轮包络（Ø85×35.4，8mm轴孔）", [
+  plate("单向橡胶轮·胎面包络（Ø85×35.4）", [circle(WHEEL_RADIUS_MM), circle(WHEEL_HUB_RADIUS_MM)], WHEEL_WIDTH_MM, [0, WHEEL_WIDTH_MM / 2, 0], C.rubber, [1, 0, 0], [0, 0, 1], [0, -1, 0]),
+  plate("单向橡胶轮·轮毂包络（Ø57.6，8mm轴孔）", [circle(WHEEL_HUB_RADIUS_MM), ...hubHoles], WHEEL_WIDTH_MM, [0, WHEEL_WIDTH_MM / 2, 0], C.metal, [1, 0, 0], [0, 0, 1], [0, -1, 0]),
 ], false);
 
 // ---------------- 轮轴、加长裙沿钉（外购/示意） ----------------
-define("全向轮轴包络（M8×70）", [
+define("轮轴包络（M8×70）", [
   tube("M8轮轴头Ø13", 6.5, 5, [0, -33, 0], C.metal, [0, 1, 0]),
   tube("M8轮轴Ø8", 4, 61, [0, 0, 0], C.metal, [0, 1, 0]),
   tube("M8尼龙锁紧螺母Ø13", 6.5, 5, [0, 33, 0], C.metal, [0, 1, 0], 4.1),
@@ -245,26 +250,27 @@ placeInstance("四轮一体轮架", "四轮一体轮架", "车轮模块总成", 
 instance("裙沿加长下排锁钉包络（M2.6×25）", "裙沿加长下排锁钉M2.6×25（穿轮板）", [0, 0, adapterBottomZ], "车轮模块总成");
 for (const w of WHEEL_CENTERS) {
   const at: V = [w.x, w.y, wheelCenterZ];
-  placeInstance("全向轮包络（Ø80×40，8mm轴孔）", `${w.id}全向轮`, "车轮模块总成", pose(at, WHEEL_YAW));
-  placeInstance("全向轮轴包络（M8×70）", `${w.id}轮轴`, "车轮模块总成", pose(at, WHEEL_YAW));
+  placeInstance("单向橡胶轮包络（Ø85×35.4，8mm轴孔）", `${w.id}橡胶轮`, "车轮模块总成", pose(at, WHEEL_YAW));
+  placeInstance("轮轴包络（M8×70）", `${w.id}轮轴`, "车轮模块总成", pose(at, WHEEL_YAW));
 }
 
 // ---------------- 项目元数据 ----------------
-project.name = "四足机器人 · 已打印版 + 四全向轮一体轮架";
+project.name = "四足机器人 · 已打印版 + 四单向橡胶轮一体轮架";
 project.sourcePath = output.replace(/\\/g, "/");
 project.capturedAt = new Date().toISOString();
 project.warnings = [
   ...(original.warnings ?? []),
-  `后加四轮模块：4×Ø80mm 全向轮（8mm轴孔、40mm宽按包络建模）紧凑挂在 6mm 一体轮架下；站姿脚底 z=${footBottomZ.toFixed(1)}，轮底 z=${wheelBottomZ.toFixed(1)}，轮底比脚底高 ${(wheelBottomZ - footBottomZ).toFixed(1)}mm，站姿不触地；轮胎顶距轮架底面 ${WHEEL_TOP_GAP_MM}mm。`,
+  `后加四轮模块：4×WHEELTEC 85mm 天然橡胶轮（单向，含8mm抱紧式六角联轴器）紧凑挂在 6mm 一体轮架下；站姿脚底 z=${footBottomZ.toFixed(1)}，轮底 z=${wheelBottomZ.toFixed(1)}，轮底比脚底高 ${(wheelBottomZ - footBottomZ).toFixed(1)}mm，站姿不触地；轮胎顶距轮架底面 ${WHEEL_TOP_GAP_MM}mm。`,
   "四足正本（quadruped.f3d.json）未改写：所有已打印件几何原样保留；仅底盘下排10颗M2.6×20裙沿锁钉换成M2.6×25（上排10颗M2.6×20保留），以穿6mm一体轮架。",
-  `车轮模块只新增1个打印件：四轮一体轮架×1（142×152×${(axleLocalZ + LUG_HALF_WIDTH).toFixed(0)}mm），6mm顶板下面直接带8片短轮耳（每轮左右各1片，Ø8.4轴孔）；顶板复用底盘原10个下锁孔和4个Ø6过线孔，不钻孔、不粘接，不再需要叉架和16颗M4叉架螺栓。`,
+  `车轮模块只新增1个打印件：四轮一体轮架×1（142×152×${(axleLocalZ + LUG_HALF_WIDTH).toFixed(1)}mm），6mm顶板下面直接带8片短轮耳（每轮左右各1片，Ø8.4轴孔）；顶板复用底盘原10个下锁孔和4个Ø6过线孔，不钻孔、不粘接，不再需要叉架和16颗M4叉架螺栓。`,
+  `车轮实际选型：WHEELTEC 85mm 天然橡胶轮（单向），天猫 wheeltec 旗舰店，商品 id 670160152244（https://detail.tmall.com/item.htm?id=670160152244）；客服确认外径85mm、轮宽35.4mm、轮毂直径57.6mm、选8mm抱紧式六角联轴器即可用；天然橡胶款单轮负载约10kg。`,
   `车轮方向：轮轴沿左右（X），四轮可前后滚动（-Y）；轮心位于 (±39,±48)mm；一体轮架顶板贴在底盘底面，轮胎顶比顶板底面低 ${WHEEL_TOP_GAP_MM}mm，轮底 z=${wheelBottomZ.toFixed(1)}。`,
-  `本轮为从动全向轮（未加轮毂电机/驱动）；需要轮子落地时要把四腿收脚下压约 ${(wheelBottomZ - footBottomZ).toFixed(0)}mm（收脚行程与轮式步态尚未验证）。`,
+  `本轮为从动单向橡胶轮（未加轮毂电机/驱动）；四轮固定朝向，转向靠差速/滑移；需要轮子落地时要把四腿收脚下压约 ${(wheelBottomZ - footBottomZ).toFixed(0)}mm（收脚行程与轮式步态尚未验证）。`,
 ];
 project.purchased = [
   ...(original.purchased ?? []),
-  { id: "wheel-80-omni", name: "Ø80mm 全向轮（8mm轴孔，40mm宽包络）", spec: "外径80mm；宽40mm；轴孔Ø8；4只装；单只载重≥10kg", qty: "4", unit: "只", vendor: "机器人配件店", note: "按该尺寸做一体轮架；到货先量实际外径/宽度/轴孔。若宽超40mm需改轮耳间距。" },
-  { id: "wheel-m8-axle", name: "M8×70轮轴+尼龙锁紧螺母", spec: "Ø8光杆/内六角螺栓70mm，4组", qty: "4", unit: "组", vendor: "标准件商", note: "配Ø8轮毂轴承/轴套。" },
+  { id: "wheel-85-rubber", name: "WHEELTEC 85mm 天然橡胶轮（单向，含8mm抱紧式六角联轴器）", spec: "外径85mm；轮宽35.4mm；轮毂直径57.6mm；8mm抱紧式六角联轴器；4只；天然橡胶款单轮负载约10kg（实心大承重款约17kg可选）", qty: "4", unit: "只", vendor: "天猫 wheeltec 旗舰店", note: "商品 id 670160152244；https://detail.tmall.com/item.htm?id=670160152244；下单选“85mm天然橡胶轮胎*1个（含8mm孔径抱紧式六角联轴器）”或“85mm实心大承重橡胶轮胎*1个（含8mm孔径抱紧式六角联轴器）”；尺寸为2026-12-17客服确认。" },
+  { id: "wheel-m8-axle", name: "M8×70轮轴+尼龙锁紧螺母", spec: "Ø8光杆/内六角螺栓70mm，4组", qty: "4", unit: "组", vendor: "标准件商", note: "配8mm抱紧式联轴器夹紧；轮耳内侧间距42mm，轴长70mm两边各余5mm。" },
   { id: "wheel-skirtscrew", name: "M2.6×25自攻杯头螺钉", spec: "M2.6×25，替换原下排10颗M2.6×20", qty: "10", unit: "颗", vendor: "标准件商", note: "自攻进原裙沿Ø2.1引孔；上排10颗不动。" },
 ];
 
@@ -296,8 +302,8 @@ for (const [key, rec] of printedBBoxes) {
 
 if (Math.abs((adapterBottomZ - wheelTopZ) - WHEEL_TOP_GAP_MM) > 1e-6) throw new Error(`轮胎顶到轮架底面的间隙不是 ${WHEEL_TOP_GAP_MM}mm`);
 if (!(wheelBottomZ > footBottomZ + 50)) throw new Error("站姿轮子太低，不算紧凑贴底盘");
-const wheelComponents = project.components.filter(c => /全向轮$/.test(c.id));
-if (wheelComponents.length !== 4) throw new Error("全向轮数量不是4");
+const wheelComponents = project.components.filter(c => /橡胶轮$/.test(c.id));
+if (wheelComponents.length !== 4) throw new Error("单向橡胶轮数量不是4");
 for (const c of wheelComponents) {
   const bottom = componentBounds(c).min.z;
   if (Math.abs(bottom - wheelBottomZ) > 1e-6) throw new Error(`${c.id} 轮底 z=${bottom.toFixed(2)}，与计算的 ${wheelBottomZ.toFixed(2)} 不符`);
