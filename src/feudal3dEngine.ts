@@ -97,6 +97,10 @@ export type Feudal3dState = {
   selectedSurface?:CadSurface["kind"];
   /** 当前选中面是圆柱面时的直径（mm）；不是圆柱面或多选时为 null */
   selectedCylinderDiameter: number | null;
+  /** 多选两个面时的距离（mm）：平行平面=面距，两圆柱=中心距，圆柱+平面=轴面距；不是两面或量不了时为 null */
+  selectedFaceDistance: { kind: "distance" | "axisGap" | "axisPlane"; value: number } | null;
+  /** 多选两个面但量不了时的原因；能测量或不是两面时为 null */
+  selectedFaceDistanceError: string | null;
   /** 选中面所属的特征/实体名（建模页底栏显示）；多选时为第一个面的归属 */
   selectedFeatureName: string | null;
   /** 草图多边形顶点数 */
@@ -9412,8 +9416,7 @@ export class Feudal3dEngine {
   }
 
   /** 当前测量结果；error=组合量不了；null=还没选够 */
-  private measureResultOf(): MeasureResult | null {
-    const faces = this.measureFaces;
+  private measureResultOf(faces = this.measureFaces): MeasureResult | null {
     if (!faces.length || faces.length > 2) return null;
     const a = this.measureGeomOf(faces[0]);
     if (!a) return { error: "这类曲面量不了，请点平面或圆柱面" };
@@ -13756,6 +13759,7 @@ export class Feudal3dEngine {
   }
 
   private emit() {
+    const selectedFaceMeasure = this.selectedFaces.length === 2 ? this.measureResultOf(this.selectedFaces) : null;
     this.onState({
       flangeReverse: this.sheetFlangeReverse,
       mode: this.mode,
@@ -13782,6 +13786,10 @@ export class Feudal3dEngine {
         const surface = this.selected.solid.surfaces?.get(this.selected.faceId);
         return surface?.kind === "cylinder" ? surface.radius * 2 : null;
       })(),
+      selectedFaceDistance: selectedFaceMeasure && !("error" in selectedFaceMeasure) && selectedFaceMeasure.kind !== "diameter"
+        ? { kind: selectedFaceMeasure.kind, value: selectedFaceMeasure.value }
+        : null,
+      selectedFaceDistanceError: selectedFaceMeasure && "error" in selectedFaceMeasure ? selectedFaceMeasure.error : null,
       selectedFeatureName: this.selectedFeatureNameOf(),
       sketchPoints: (() => {
         const loops = this.sketchExtrudeLoops();

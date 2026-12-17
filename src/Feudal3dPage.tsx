@@ -100,6 +100,8 @@ const initialState: Feudal3dState = {
   selectedFeatureIds: [],
   selectedBodyIndexes: [],
   selectedCylinderDiameter: null,
+  selectedFaceDistance: null,
+  selectedFaceDistanceError: null,
   selectedFeatureName: null,
   sketchPoints: 0,
   tool: "free",
@@ -1036,6 +1038,16 @@ function KeypadNumberInput(props: {
 function selectedCylinderDiameterText(st: Feudal3dState): string {
   if (st.selectedSurface !== "cylinder" || st.selectedCylinderDiameter == null) return "";
   return `（直径 ⌀${Math.round(st.selectedCylinderDiameter * 100) / 100} mm）`;
+}
+
+/** 选择栏：Ctrl 多选两个面时显示距离（mm，保留两位小数）；量不了时显示原因 */
+function selectedFaceDistanceText(st: Feudal3dState): string {
+  if (st.selectedFaceCount !== 2) return "";
+  if (st.selectedFaceDistance) {
+    const label = st.selectedFaceDistance.kind === "axisGap" ? "中心距" : st.selectedFaceDistance.kind === "axisPlane" ? "轴面距" : "面距";
+    return `（${label} ${Math.round(st.selectedFaceDistance.value * 100) / 100} mm）`;
+  }
+  return st.selectedFaceDistanceError ? `（${st.selectedFaceDistanceError}）` : "";
 }
 
 function modeHint(st: Feudal3dState): string {
@@ -3463,7 +3475,7 @@ export default function Feudal3dPage() {
             <>
               <span>
                 {st.selectedFaceCount > 1
-                  ? `已选中 ${st.selectedFaceCount} 个面（#${st.selectedFaceNos.join("、#")}）${st.selectedBodyCount > 1 ? `、${st.selectedBodyCount} 个实体` : ""}`
+                  ? `已选中 ${st.selectedFaceCount} 个面（#${st.selectedFaceNos.join("、#")}）${st.selectedBodyCount > 1 ? `、${st.selectedBodyCount} 个实体` : ""}${selectedFaceDistanceText(st)}`
                   : st.selectedFaceCount === 0 && st.selectedBodyCount > 1
                     ? `已选中 ${st.selectedBodyCount} 个实体`
                   : `已选中${st.selectedFeatureName ? `「${st.selectedFeatureName}」的` : ""}${st.selectedSurface === "cylinder" ? "圆柱面" : st.selectedSurface === "curved" ? "曲面" : "面"}${st.selectedFaceNos[0] ? `#${st.selectedFaceNos[0]}` : ""}${selectedCylinderDiameterText(st)}`}
